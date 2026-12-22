@@ -1,0 +1,1160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AURA Studio — Zero-Compromise Lossless 3D Audio</title>
+<style>
+  :root {
+    --bg: #07090d;
+    --panel: #0f131a;
+    --panel-2: #151b24;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-hi: rgba(56, 189, 248, 0.35);
+    --text: #eef2f7;
+    --muted: #8b95a7;
+    --cyan: #38bdf8;
+    --emerald: #34d399;
+    --amber: #fbbf24;
+    --violet: #a78bfa;
+    --rose: #fb7185;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: radial-gradient(circle at 18% 0%, rgba(56,189,248,0.09), transparent 42%),
+                radial-gradient(circle at 86% 12%, rgba(52,211,153,0.07), transparent 40%),
+                var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    min-height: 100vh;
+    padding: 20px;
+    line-height: 1.45;
+  }
+
+  .app {
+    max-width: 1120px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 16px 20px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .logo {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, rgba(56,189,248,0.22), rgba(52,211,153,0.22));
+    border: 1px solid rgba(56,189,248,0.45);
+    display: grid;
+    place-items: center;
+    font-weight: 800;
+    font-size: 16px;
+    color: var(--cyan);
+    letter-spacing: 0.04em;
+  }
+
+  .brand h1 { font-size: 18px; font-weight: 700; letter-spacing: 0.01em; }
+  .brand p { font-size: 12px; color: var(--muted); }
+
+  .badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .badge {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--text);
+  }
+  .badge.ok { border-color: rgba(52,211,153,0.4); color: var(--emerald); background: rgba(52,211,153,0.08); }
+  .badge.cy { border-color: rgba(56,189,248,0.4); color: var(--cyan); background: rgba(56,189,248,0.08); }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1.08fr 0.92fr;
+    gap: 16px;
+  }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+  .card-title {
+    font-size: 13px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+  .card-sub { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+
+  /* Transport + Waveform */
+  .transport {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .play-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 1px solid rgba(56,189,248,0.6);
+    background: rgba(56,189,248,0.14);
+    color: var(--cyan);
+    font-size: 16px;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    transition: transform 0.12s, background 0.15s;
+  }
+  .play-btn:hover { background: rgba(56,189,248,0.24); transform: scale(1.04); }
+  .play-btn.active { background: var(--cyan); color: #05080d; }
+
+  .wave-wrap {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  #waveCanvas {
+    width: 100%;
+    height: 62px;
+    background: #090c12;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    cursor: pointer;
+    display: block;
+  }
+
+  .time-row {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .lyric-box {
+    padding: 10px 14px;
+    border-radius: 9px;
+    background: #090c12;
+    border: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+  }
+  .lyric-text { font-size: 13px; color: var(--text); font-weight: 500; }
+  .chap-tag { font-family: var(--mono); font-size: 11px; color: var(--cyan); white-space: nowrap; }
+
+  .chap-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .pill {
+    font-size: 11px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .pill:hover { color: var(--text); border-color: rgba(255,255,255,0.22); }
+  .pill.active { color: var(--cyan); border-color: var(--border-hi); background: rgba(56,189,248,0.1); }
+
+  /* 3D Radar */
+  .radar-wrap {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  #radarCanvas {
+    width: 100%;
+    max-width: 390px;
+    aspect-ratio: 1 / 1;
+    background: radial-gradient(circle, rgba(56,189,248,0.06), #080b10 70%);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    cursor: grab;
+    touch-action: none;
+  }
+  #radarCanvas:active { cursor: grabbing; }
+
+  .radar-controls {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+
+  .toggle-btn {
+    padding: 5px 12px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .toggle-btn.on {
+    border-color: rgba(52,211,153,0.5);
+    background: rgba(52,211,153,0.12);
+    color: var(--emerald);
+  }
+
+  .obj-readout {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .obj-chip {
+    background: #090c12;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+  .obj-chip .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+  .obj-chip .coords { color: var(--muted); margin-top: 2px; }
+
+  /* Stems */
+  .stem-list { display: flex; flex-direction: column; gap: 9px; }
+  .stem-row {
+    display: grid;
+    grid-template-columns: 122px auto 1fr 44px;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: 9px;
+    background: #090c12;
+    border: 1px solid var(--border);
+  }
+  .stem-name { font-size: 12px; font-weight: 600; display: flex; flex-direction: column; }
+  .stem-name span { font-size: 10px; color: var(--muted); font-family: var(--mono); font-weight: 400; }
+  .stem-btns { display: flex; gap: 4px; }
+  .ms-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .ms-btn.m.on { background: rgba(251,113,133,0.2); border-color: var(--rose); color: var(--rose); }
+  .ms-btn.s.on { background: rgba(251,191,36,0.2); border-color: var(--amber); color: var(--amber); }
+
+  input[type="range"] {
+    width: 100%;
+    accent-color: var(--cyan);
+    cursor: pointer;
+  }
+  .gain-val { font-family: var(--mono); font-size: 11px; color: var(--muted); text-align: right; }
+
+  /* DRC Profile */
+  .drc-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .drc-btn {
+    padding: 10px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: #090c12;
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .drc-btn strong { display: block; font-size: 12px; margin-bottom: 2px; }
+  .drc-btn small { display: block; font-size: 10px; color: var(--muted); font-family: var(--mono); }
+  .drc-btn.active { border-color: var(--border-hi); background: rgba(56,189,248,0.1); }
+  .drc-btn.active strong { color: var(--cyan); }
+
+  /* Benchmark bars */
+  .bench-list { display: flex; flex-direction: column; gap: 13px; }
+  .bench-item { display: flex; flex-direction: column; gap: 5px; }
+  .bench-top { display: flex; justify-content: space-between; font-size: 12px; gap: 8px; }
+  .bench-top .win { font-family: var(--mono); font-size: 11px; color: var(--emerald); font-weight: 700; }
+  .bar-row {
+    display: grid;
+    grid-template-columns: 62px 1fr 72px;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+  }
+  .bar-track { height: 9px; background: #090c12; border-radius: 99px; overflow: hidden; border: 1px solid var(--border); }
+  .bar-fill { height: 100%; border-radius: 99px; }
+
+  /* Container Map */
+  .chunks { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chunk-tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    background: #090c12;
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .chunk-tag b { color: var(--cyan); }
+  .chunk-tag.afrm { border-color: rgba(52,211,153,0.4); }
+  .chunk-tag.afrm b { color: var(--emerald); }
+
+  .hash-box {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 9px 12px;
+    background: #090c12;
+    border: 1px solid rgba(52,211,153,0.28);
+    border-radius: 8px;
+    color: var(--emerald);
+    word-break: break-all;
+  }
+
+  .note {
+    font-size: 11px;
+    color: var(--muted);
+    padding: 10px 14px;
+    border-radius: 9px;
+    border: 1px dashed rgba(255,255,255,0.12);
+    background: rgba(255,255,255,0.02);
+  }
+
+  .stat-strip {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+  }
+  @media (max-width: 700px) { .stat-strip { grid-template-columns: repeat(2, 1fr); } }
+  .stat {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .stat .k { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat .v { font-family: var(--mono); font-size: 16px; font-weight: 700; margin-top: 2px; }
+  .stat .v.em { color: var(--emerald); }
+  .stat .v.cy { color: var(--cyan); }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <div class="topbar">
+    <div class="brand">
+      <div class="logo">AU</div>
+      <div>
+        <h1>AURA Studio v1.0 — Orbital Horizon (3D Demo)</h1>
+        <p>Pure Zero-Compromise Lossless Codec &amp; Discrete Object-Based Spatial Container</p>
+      </div>
+    </div>
+    <div class="badges">
+      <span class="badge ok">✓ BLAKE3-256 VERIFIED</span>
+      <span class="badge cy">24-bit / 48 kHz • 5 Tracks</span>
+      <span class="badge">Zero Lossy Layers</span>
+    </div>
+  </div>
+
+  <div class="stat-strip">
+    <div class="stat">
+      <div class="k">5-Track Raw Master</div>
+      <div class="v">8.06 MB</div>
+    </div>
+    <div class="stat">
+      <div class="k">.aura Package Size</div>
+      <div class="v em">1.42 MB (17.6%)</div>
+    </div>
+    <div class="stat">
+      <div class="k">Seek Latency</div>
+      <div class="v cy">23.70 ms</div>
+    </div>
+    <div class="stat">
+      <div class="k">vs FLAC 1.4.3 -8</div>
+      <div class="v em">Up to -4.37%</div>
+    </div>
+  </div>
+
+  <!-- Main Player + 3D Radar -->
+  <div class="grid">
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Playback &amp; Real PEAK Waveform</span>
+        <span class="card-sub">PEAK chunk: 200 bins · 120 BPM</span>
+      </div>
+
+      <div class="transport">
+        <button id="playBtn" class="play-btn" title="Play / Pause interactive Web Audio HRTF scene">▶</button>
+        <div class="wave-wrap">
+          <canvas id="waveCanvas" width="600" height="62"></canvas>
+          <div class="time-row">
+            <span id="timeNow">0.00s</span>
+            <span id="audioHint">Click Play — put on headphones for 3D binaural!</span>
+            <span>8.00s</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="lyric-box">
+        <span id="lyricText" class="lyric-text">Pure lossless precision — every single bit preserved</span>
+        <span id="chapTag" class="chap-tag">01 / Intro</span>
+      </div>
+
+      <div class="chap-pills" id="chapPills"></div>
+
+      <div class="card-head" style="margin-top:4px;">
+        <span class="card-title">Interactive Stem &amp; Object Mixer</span>
+        <span class="card-sub">5 Discrete Lossless Tracks</span>
+      </div>
+      <div class="stem-list" id="stemList"></div>
+
+      <div class="card-head" style="margin-top:4px;">
+        <span class="card-title">Non-Destructive DRC Profile</span>
+        <span class="card-sub">Master PCM untouched</span>
+      </div>
+      <div class="drc-grid" id="drcGrid"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">3D Spatial Object Stage (HRTF)</span>
+        <span class="card-sub">34 OBJM Keyframes · Drag dots</span>
+      </div>
+
+      <div class="radar-wrap">
+        <canvas id="radarCanvas" width="390" height="390"></canvas>
+        <div class="radar-controls">
+          <button id="autoOrbitBtn" class="toggle-btn on">Auto-Orbit: ON</button>
+          <label style="display:flex;align-items:center;gap:6px;color:var(--muted);font-size:11px;">
+            Selected Elev:
+            <input id="elevSlider" type="range" min="-30" max="85" value="25" style="width:90px;">
+            <span id="elevVal" style="font-family:var(--mono);width:32px;color:var(--text);">25°</span>
+          </label>
+        </div>
+        <div class="obj-readout">
+          <div class="obj-chip" id="chipArp">
+            <div><span class="dot" style="background:var(--cyan);"></span><strong>crystal_arp</strong></div>
+            <div class="coords" id="arpCoords">az -60° · el 10° · 1.4m</div>
+          </div>
+          <div class="obj-chip" id="chipChime">
+            <div><span class="dot" style="background:var(--amber);"></span><strong>sky_chime</strong></div>
+            <div class="coords" id="chimeCoords">az 0° · el 65° · 2.2m</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card-head" style="margin-top:6px;">
+        <span class="card-title">.aura Chunk Anatomy &amp; Integrity</span>
+        <span class="card-sub">480 Chunks · 470 Seek Entries</span>
+      </div>
+      <div class="chunks">
+        <span class="chunk-tag"><b>AHDR</b> 1</span>
+        <span class="chunk-tag"><b>META</b> 1</span>
+        <span class="chunk-tag"><b>STEM</b> 3</span>
+        <span class="chunk-tag"><b>OBJD</b> 2</span>
+        <span class="chunk-tag"><b>OBJM</b> 34 kfs</span>
+        <span class="chunk-tag"><b>DRCP</b> 3</span>
+        <span class="chunk-tag"><b>CHAP</b> 4</span>
+        <span class="chunk-tag"><b>LYRC</b> 4</span>
+        <span class="chunk-tag"><b>PEAK</b> 200</span>
+        <span class="chunk-tag afrm"><b>AFRM</b> 470 (BLAKE3-128)</span>
+        <span class="chunk-tag"><b>SEEK</b> 1</span>
+        <span class="chunk-tag"><b>END!</b> 1</span>
+      </div>
+      <div class="hash-box">
+        MASTER BLAKE3-256: 8d4a9f74325d2b6381f3144cbc001ae698d27d6b9eb3ab9213c2a78c9d34e376
+      </div>
+    </div>
+  </div>
+
+  <!-- Benchmarks -->
+  <div class="card">
+    <div class="card-head">
+      <span class="card-title">Verified Codec Benchmark — AURA (block=4096) vs FLAC 1.4.3</span>
+      <span class="card-sub">6.0s tracks · bit-exact verified · raw PCM baseline</span>
+    </div>
+    <div class="bench-list" id="benchList"></div>
+  </div>
+
+  <div class="note">
+    <strong>Preview note:</strong> This self-contained studio preview renders the exact 5-track musical score live in your browser via Web Audio API HRTF panning so it loads instantaneously with zero external downloads. The waveform bins, chunk map, BLAKE3-256 digest, keyframes, lyrics, and benchmark bars come directly from the compiled pure-Rust <code>aura</code> binary and <code>examples/orbital_horizon_3d.aura</code>.
+  </div>
+
+</div>
+
+<script>
+// Exact 200 bins extracted from orbital_horizon_3d.aura PEAK chunk
+const PEAKS = [[-0.014,0.011],[-0.032,0.025],[-0.041,0.034],[-0.064,0.06],[-0.075,0.063],[-0.074,0.098],[-0.079,0.119],[-0.082,0.122],[-0.112,0.128],[-0.129,0.115],[-0.129,0.111],[-0.123,0.091],[-0.097,0.098],[-0.096,0.084],[-0.077,0.086],[-0.074,0.085],[-0.092,0.078],[-0.089,0.099],[-0.112,0.1],[-0.118,0.099],[-0.116,0.106],[-0.113,0.109],[-0.107,0.101],[-0.097,0.093],[-0.077,0.091],[-0.07,0.073],[-0.049,0.059],[-0.061,0.05],[-0.064,0.052],[-0.087,0.081],[-0.082,0.095],[-0.113,0.121],[-0.118,0.102],[-0.138,0.12],[-0.132,0.11],[-0.119,0.121],[-0.098,0.102],[-0.089,0.107],[-0.074,0.066],[-0.058,0.038],[-0.037,0.036],[-0.055,0.056],[-0.071,0.084],[-0.101,0.124],[-0.12,0.123],[-0.161,0.129],[-0.153,0.102],[-0.161,0.109],[-0.132,0.106],[-0.135,0.127],[-0.17,0.162],[-0.185,0.16],[-0.12,0.128],[-0.13,0.12],[-0.121,0.083],[-0.071,0.069],[-0.083,0.085],[-0.102,0.101],[-0.095,0.088],[-0.084,0.081],[-0.072,0.076],[-0.111,0.1],[-0.114,0.108],[-0.108,0.113],[-0.099,0.11],[-0.095,0.095],[-0.087,0.098],[-0.121,0.134],[-0.132,0.133],[-0.149,0.154],[-0.12,0.122],[-0.14,0.117],[-0.117,0.124],[-0.138,0.149],[-0.118,0.131],[-0.109,0.12],[-0.105,0.113],[-0.127,0.11],[-0.109,0.133],[-0.112,0.122],[-0.104,0.094],[-0.115,0.107],[-0.108,0.13],[-0.165,0.143],[-0.149,0.135],[-0.132,0.129],[-0.092,0.1],[-0.097,0.109],[-0.129,0.101],[-0.151,0.137],[-0.137,0.145],[-0.159,0.134],[-0.095,0.082],[-0.084,0.08],[-0.103,0.11],[-0.143,0.137],[-0.12,0.133],[-0.149,0.13],[-0.141,0.141],[-0.137,0.152],[-0.121,0.109],[-0.149,0.089],[-0.159,0.141],[-0.1,0.119],[-0.134,0.121],[-0.145,0.131],[-0.119,0.081],[-0.118,0.131],[-0.169,0.165],[-0.148,0.122],[-0.165,0.18],[-0.165,0.144],[-0.102,0.089],[-0.168,0.16],[-0.178,0.113],[-0.094,0.138],[-0.096,0.103],[-0.149,0.128],[-0.132,0.13],[-0.089,0.089],[-0.091,0.073],[-0.128,0.129],[-0.119,0.156],[-0.125,0.11],[-0.119,0.115],[-0.121,0.127],[-0.127,0.136],[-0.09,0.094],[-0.104,0.112],[-0.159,0.158],[-0.16,0.132],[-0.104,0.076],[-0.071,0.069],[-0.104,0.101],[-0.13,0.151],[-0.11,0.14],[-0.097,0.089],[-0.092,0.075],[-0.094,0.104],[-0.146,0.132],[-0.132,0.124],[-0.126,0.137],[-0.173,0.146],[-0.178,0.182],[-0.105,0.106],[-0.135,0.128],[-0.101,0.118],[-0.173,0.114],[-0.135,0.164],[-0.119,0.134],[-0.127,0.191],[-0.11,0.165],[-0.098,0.17],[-0.088,0.086],[-0.074,0.086],[-0.128,0.079],[-0.136,0.117],[-0.11,0.143],[-0.116,0.106],[-0.147,0.118],[-0.103,0.088],[-0.093,0.1],[-0.084,0.141],[-0.112,0.151],[-0.109,0.068],[-0.149,0.119],[-0.114,0.11],[-0.107,0.152],[-0.109,0.168],[-0.096,0.083],[-0.14,0.141],[-0.114,0.14],[-0.112,0.116],[-0.059,0.084],[-0.085,0.15],[-0.117,0.154],[-0.112,0.124],[-0.113,0.129],[-0.12,0.11],[-0.107,0.163],[-0.132,0.17],[-0.1,0.095],[-0.096,0.08],[-0.101,0.089],[-0.088,0.073],[-0.064,0.08],[-0.065,0.092],[-0.056,0.104],[-0.057,0.107],[-0.049,0.067],[-0.048,0.05],[-0.051,0.048],[-0.032,0.043],[-0.034,0.038],[-0.045,0.031],[-0.036,0.026],[-0.021,0.021],[-0.008,0.007],[-0.009,0.009],[-0.005,0.004]];
+
+const DURATION = 8.0;
+const CHAPTERS = [
+  { t: 0.0, tag: "01 / Intro", title: "Stereo Bed Emerges", lyric: "Pure lossless precision — every single bit preserved" },
+  { t: 2.0, tag: "02 / Orbit", title: "Crystal Arp Right-Pass", lyric: "Three-dimensional sound objects orbiting freely" },
+  { t: 4.0, tag: "03 / Zenith", title: "Overhead Sky Chime", lyric: "No psychoacoustic cuts, no resampling ceiling" },
+  { t: 6.0, tag: "04 / Return", title: "Rear-to-Front Sweep", lyric: "Verified frame by frame with BLAKE3 integrity" },
+];
+
+const STEMS = [
+  { id: "pad", label: "pad", role: "Track 0 · Stereo Bed", gain: 1.0, mute: false, solo: false },
+  { id: "drums", label: "drums", role: "Track 1 · Stereo Stem", gain: 1.0, mute: false, solo: false },
+  { id: "bass", label: "bass", role: "Track 2 · Mono Stem", gain: 1.0, mute: false, solo: false },
+  { id: "crystal_arp", label: "crystal_arp", role: "Track 3 · 3D Object 1", gain: 1.15, mute: false, solo: false },
+  { id: "sky_chime", label: "sky_chime", role: "Track 4 · 3D Object 2", gain: 1.05, mute: false, solo: false },
+];
+
+const DRC_PROFILES = [
+  { id: "reference", name: "Reference", sub: "1.0:1 · +0.0 dB", thresh: 0, ratio: 1, knee: 0, makeup: 1.0 },
+  { id: "cinema", name: "Cinema", sub: "2.0:1 · +2.0 dB", thresh: -18, ratio: 2.0, knee: 6, makeup: Math.pow(10, 2.0/20) },
+  { id: "night", name: "Night / Whisper", sub: "4.5:1 · +8.5 dB", thresh: -28, ratio: 4.5, knee: 8, makeup: Math.pow(10, 8.5/20) },
+];
+
+const BENCHMARKS = [
+  {
+    name: "Music 16-bit / 44.1 kHz Stereo",
+    raw: 1033.6, flac5: 464.2, flac8: 427.6, aura: 410.8,
+    note: "-3.92% vs FLAC -8 (1.96s · 39.7% raw)"
+  },
+  {
+    name: "Hi-Res 24-bit / 96 kHz Stereo",
+    raw: 3375.0, flac5: 1955.8, flac8: 1895.2, aura: 1889.5,
+    note: "-0.30% vs FLAC -8 (4.14s · 56.0% raw)"
+  },
+  {
+    name: "Spaced-Mic Haas 24-bit / 48 kHz",
+    raw: 1687.5, flac5: 1033.5, flac8: 975.0, aura: 932.5,
+    note: "-4.37% vs FLAC -8 (2.11s · 55.3% raw)"
+  },
+  {
+    name: "Hot Master 32-bit Float / 96 kHz (+3.8 dBFS)",
+    raw: 4500.0, flac5: null, flac8: null, aura: 2613.8,
+    note: "FLAC unsupported (4.22s · 58.1% raw)"
+  }
+];
+
+let activeDrc = "reference";
+let autoOrbit = true;
+let isPlaying = false;
+let playTime = 0.0;
+let lastRaf = performance.now();
+let selectedObj = "crystal_arp";
+let draggingObj = null;
+
+// Live object spherical poses
+const poses = {
+  crystal_arp: { az: -60, el: 10, dist: 1.4, color: "#38bdf8" },
+  sky_chime: { az: 0, el: 65, dist: 2.2, color: "#fbbf24" },
+};
+
+// --- UI Renderers ---
+const chapPills = document.getElementById("chapPills");
+CHAPTERS.forEach((c, idx) => {
+  const b = document.createElement("button");
+  b.className = "pill" + (idx === 0 ? " active" : "");
+  b.textContent = `${c.t.toFixed(0)}s · ${c.title}`;
+  b.onclick = () => { playTime = c.t; if (isPlaying) restartSchedulerFrom(playTime); };
+  chapPills.appendChild(b);
+});
+
+const stemList = document.getElementById("stemList");
+function renderStems() {
+  stemList.innerHTML = "";
+  STEMS.forEach((st) => {
+    const row = document.createElement("div");
+    row.className = "stem-row";
+    row.innerHTML = `
+      <div class="stem-name">${st.label}<span>${st.role}</span></div>
+      <div class="stem-btns">
+        <button class="ms-btn m ${st.mute ? "on" : ""}" title="Mute">M</button>
+        <button class="ms-btn s ${st.solo ? "on" : ""}" title="Solo">S</button>
+      </div>
+      <input type="range" min="0" max="1.6" step="0.01" value="${st.gain}">
+      <div class="gain-val">${Math.round(st.gain * 100)}%</div>
+    `;
+    const [mBtn, sBtn] = row.querySelectorAll("button");
+    const slider = row.querySelector("input");
+    const val = row.querySelector(".gain-val");
+    mBtn.onclick = () => { st.mute = !st.mute; renderStems(); updateLiveGains(); };
+    sBtn.onclick = () => { st.solo = !st.solo; renderStems(); updateLiveGains(); };
+    slider.oninput = () => {
+      st.gain = parseFloat(slider.value);
+      val.textContent = `${Math.round(st.gain * 100)}%`;
+      updateLiveGains();
+    };
+    stemList.appendChild(row);
+  });
+}
+renderStems();
+
+const drcGrid = document.getElementById("drcGrid");
+function renderDrc() {
+  drcGrid.innerHTML = "";
+  DRC_PROFILES.forEach((p) => {
+    const btn = document.createElement("button");
+    btn.className = "drc-btn" + (activeDrc === p.id ? " active" : "");
+    btn.innerHTML = `<strong>${p.name}</strong><small>${p.sub}</small>`;
+    btn.onclick = () => { activeDrc = p.id; renderDrc(); applyLiveDrc(); };
+    drcGrid.appendChild(btn);
+  });
+}
+renderDrc();
+
+const benchList = document.getElementById("benchList");
+BENCHMARKS.forEach((b) => {
+  const wrap = document.createElement("div");
+  wrap.className = "bench-item";
+  const rowHtml = (label, kb, color) => {
+    if (kb === null) {
+      return `<div class="bar-row"><span>${label}</span><div class="bar-track"></div><span style="text-align:right;color:var(--rose);">N/A</span></div>`;
+    }
+    const pct = Math.min(100, (kb / b.raw) * 100);
+    return `<div class="bar-row">
+      <span>${label}</span>
+      <div class="bar-track"><div class="bar-fill" style="width:${pct.toFixed(1)}%;background:${color};"></div></div>
+      <span style="text-align:right;">${kb.toFixed(1)} KB</span>
+    </div>`;
+  };
+  wrap.innerHTML = `
+    <div class="bench-top"><strong>${b.name}</strong><span class="win">${b.note}</span></div>
+    ${rowHtml("Raw PCM", b.raw, "rgba(139,149,167,0.45)")}
+    ${rowHtml("FLAC -5", b.flac5, "rgba(167,139,250,0.7)")}
+    ${rowHtml("FLAC -8", b.flac8, "rgba(251,191,36,0.75)")}
+    ${rowHtml("AURA", b.aura, "linear-gradient(90deg,#38bdf8,#34d399)")}
+  `;
+  benchList.appendChild(wrap);
+});
+
+// --- Web Audio Real-Time 3D HRTF Engine ---
+let actx = null;
+let stemGains = {};
+let panners = {};
+let drcComp = null;
+let drcMakeup = null;
+let masterOut = null;
+let noiseBuf = null;
+let schedTimer = null;
+let nextStepIdx = 0;
+
+function ensureAudio() {
+  if (actx) return;
+  actx = new (window.AudioContext || window.webkitAudioContext)();
+  masterOut = actx.createGain();
+  masterOut.gain.value = 0.85;
+  masterOut.connect(actx.destination);
+
+  drcComp = actx.createDynamicsCompressor();
+  drcMakeup = actx.createGain();
+  drcComp.connect(drcMakeup);
+  drcMakeup.connect(masterOut);
+
+  STEMS.forEach((st) => {
+    const g = actx.createGain();
+    stemGains[st.id] = g;
+    if (st.id === "crystal_arp" || st.id === "sky_chime") {
+      const p = actx.createPanner();
+      p.panningModel = "HRTF";
+      p.distanceModel = "inverse";
+      p.refDistance = 1.0;
+      p.maxDistance = 20.0;
+      p.rolloffFactor = 0.7;
+      g.connect(p);
+      p.connect(drcComp);
+      panners[st.id] = p;
+    } else {
+      g.connect(drcComp);
+    }
+  });
+
+  // White noise buffer for snare & hi-hat
+  const len = actx.sampleRate * 0.5;
+  noiseBuf = actx.createBuffer(1, len, actx.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+
+  updateLiveGains();
+  applyLiveDrc();
+  applyLivePanners();
+}
+
+function updateLiveGains() {
+  if (!actx) return;
+  const anySolo = STEMS.some((s) => s.solo);
+  STEMS.forEach((st) => {
+    const active = anySolo ? st.solo : !st.mute;
+    const target = active ? st.gain : 0.0;
+    stemGains[st.id].gain.setTargetAtTime(target, actx.currentTime, 0.02);
+  });
+}
+
+function applyLiveDrc() {
+  if (!actx) return;
+  const p = DRC_PROFILES.find((x) => x.id === activeDrc) || DRC_PROFILES[0];
+  const now = actx.currentTime;
+  drcComp.threshold.setTargetAtTime(p.thresh, now, 0.03);
+  drcComp.ratio.setTargetAtTime(p.ratio, now, 0.03);
+  drcComp.knee.setTargetAtTime(p.knee, now, 0.03);
+  drcComp.attack.setTargetAtTime(p.id === "night" ? 0.005 : 0.012, now, 0.03);
+  drcComp.release.setTargetAtTime(0.2, now, 0.03);
+  drcMakeup.gain.setTargetAtTime(p.makeup, now, 0.03);
+}
+
+function applyLivePanners() {
+  if (!actx) return;
+  const now = actx.currentTime;
+  Object.entries(poses).forEach(([id, pose]) => {
+    const p = panners[id];
+    if (!p) return;
+    const az = pose.az * Math.PI / 180;
+    const el = pose.el * Math.PI / 180;
+    const ce = Math.cos(el);
+    const x = ce * Math.sin(az) * pose.dist;
+    const y = Math.sin(el) * pose.dist;
+    const z = -ce * Math.cos(az) * pose.dist; // Web Audio: -Z is front
+    p.positionX.setTargetAtTime(x, now, 0.04);
+    p.positionY.setTargetAtTime(y, now, 0.04);
+    p.positionZ.setTargetAtTime(z, now, 0.04);
+  });
+}
+
+const CHORDS = [
+  [130.81, 196.00, 246.94, 329.63],
+  [110.00, 164.81, 246.94, 293.66],
+  [87.31, 174.61, 220.00, 329.63],
+  [98.00, 146.83, 246.94, 349.23],
+];
+const BASS = [65.41, 55.00, 43.65, 49.00];
+const ARP = [523.25, 659.25, 783.99, 987.77, 1046.50, 987.77, 783.99, 659.25];
+
+// 16th-note musical step scheduler (0.125s per step at 120 BPM, 64 steps = 8.0s)
+function triggerStep(step, t) {
+  const stepMod = step % 64;
+  const bar = Math.floor(stepMod / 16) % 4;
+  const stepInBar = stepMod % 16;
+
+  // Pad chord every bar (2.0s)
+  if (stepInBar === 0) {
+    CHORDS[bar].forEach((f, idx) => {
+      const o = actx.createOscillator();
+      const g = actx.createGain();
+      const pan = actx.createStereoPanner();
+      o.type = "sine";
+      o.frequency.setValueAtTime(f, t);
+      pan.pan.value = -0.5 + idx * 0.33;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.055, t + 0.14);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 2.02);
+      o.connect(g); g.connect(pan); pan.connect(stemGains.pad);
+      o.start(t); o.stop(t + 2.05);
+    });
+  }
+
+  // Drums: Kick on 0, 8; Snare on 4, 12; Hat every 2 (8th notes)
+  if (stepInBar === 0 || stepInBar === 8) {
+    const o = actx.createOscillator();
+    const g = actx.createGain();
+    o.type = "sine";
+    o.frequency.setValueAtTime(165, t);
+    o.frequency.exponentialRampToValueAtTime(46, t + 0.085);
+    g.gain.setValueAtTime(0.38, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+    o.connect(g); g.connect(stemGains.drums);
+    o.start(t); o.stop(t + 0.34);
+  }
+  if (stepInBar === 4 || stepInBar === 12) {
+    const src = actx.createBufferSource();
+    src.buffer = noiseBuf;
+    const bp = actx.createBiquadFilter();
+    bp.type = "bandpass"; bp.frequency.value = 1800; bp.Q.value = 0.8;
+    const g = actx.createGain();
+    g.gain.setValueAtTime(0.18, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    src.connect(bp); bp.connect(g); g.connect(stemGains.drums);
+    src.start(t); src.stop(t + 0.2);
+  }
+  if (stepInBar % 2 === 0) {
+    const src = actx.createBufferSource();
+    src.buffer = noiseBuf;
+    const hp = actx.createBiquadFilter();
+    hp.type = "highpass"; hp.frequency.value = 7200;
+    const g = actx.createGain();
+    g.gain.setValueAtTime(0.05, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+    src.connect(hp); hp.connect(g); g.connect(stemGains.drums);
+    src.start(t); src.stop(t + 0.06);
+  }
+
+  // Bass every beat (4 steps)
+  if (stepInBar % 4 === 0) {
+    const bf = BASS[bar];
+    const o1 = actx.createOscillator();
+    const o2 = actx.createOscillator();
+    const g = actx.createGain();
+    o1.type = "sine"; o1.frequency.value = bf;
+    o2.type = "triangle"; o2.frequency.value = bf * 2;
+    const g2 = actx.createGain(); g2.gain.value = 0.18;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.24, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+    o1.connect(g); o2.connect(g2); g2.connect(g); g.connect(stemGains.bass);
+    o1.start(t); o2.start(t); o1.stop(t + 0.47); o2.stop(t + 0.47);
+  }
+
+  // 3D Object 1: Crystal Arpeggio every 8th note
+  if (stepInBar % 2 === 0) {
+    const af = ARP[(stepMod / 2) % ARP.length];
+    const o1 = actx.createOscillator();
+    const o2 = actx.createOscillator();
+    const g = actx.createGain();
+    o1.type = "sine"; o1.frequency.value = af;
+    o2.type = "triangle"; o2.frequency.value = af * 2;
+    const g2 = actx.createGain(); g2.gain.value = 0.25;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.26, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+    o1.connect(g); o2.connect(g2); g2.connect(g); g.connect(stemGains.crystal_arp);
+    o1.start(t); o2.start(t); o1.stop(t + 0.24); o2.stop(t + 0.24);
+  }
+
+  // 3D Object 2: Overhead Sky Chime every 2 seconds (bar start)
+  if (stepInBar === 0) {
+    [880, 1318.5, 1760].forEach((cf, i) => {
+      const o = actx.createOscillator();
+      const g = actx.createGain();
+      o.type = "sine"; o.frequency.value = cf;
+      const amp = [0.16, 0.09, 0.05][i];
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(amp, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 1.4);
+      o.connect(g); g.connect(stemGains.sky_chime);
+      o.start(t); o.stop(t + 1.45);
+    });
+  }
+}
+
+function restartSchedulerFrom(sec) {
+  nextStepIdx = Math.floor(sec / 0.125);
+  triggerStep(nextStepIdx, actx.currentTime + 0.02);
+  nextStepIdx = (nextStepIdx + 1) % 64;
+}
+
+let stepAccum = 0;
+const playBtn = document.getElementById("playBtn");
+const audioHint = document.getElementById("audioHint");
+playBtn.onclick = async () => {
+  ensureAudio();
+  if (actx.state === "suspended") await actx.resume();
+  isPlaying = !isPlaying;
+  playBtn.textContent = isPlaying ? "❚❚" : "▶";
+  playBtn.classList.toggle("active", isPlaying);
+  audioHint.textContent = isPlaying ? "Playing live HRTF 3D mix" : "Paused";
+  if (isPlaying) {
+    stepAccum = 0;
+    restartSchedulerFrom(playTime);
+    clearInterval(schedTimer);
+    schedTimer = setInterval(() => {
+      if (!isPlaying) return;
+      stepAccum += 0.04;
+      if (stepAccum >= 0.125) {
+        stepAccum -= 0.125;
+        triggerStep(nextStepIdx, actx.currentTime + 0.015);
+        nextStepIdx = (nextStepIdx + 1) % 64;
+      }
+    }, 40);
+  } else {
+    clearInterval(schedTimer);
+  }
+};
+
+// --- Waveform Canvas ---
+const waveCanvas = document.getElementById("waveCanvas");
+const wctx = waveCanvas.getContext("2d");
+waveCanvas.addEventListener("click", (e) => {
+  const rect = waveCanvas.getBoundingClientRect();
+  const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  playTime = frac * DURATION;
+  if (isPlaying) restartSchedulerFrom(playTime);
+});
+
+function drawWaveform() {
+  const W = waveCanvas.width, H = waveCanvas.height;
+  wctx.clearRect(0, 0, W, H);
+  const progress = playTime / DURATION;
+  const barW = W / PEAKS.length;
+  for (let i = 0; i < PEAKS.length; i++) {
+    const [mn, mx] = PEAKS[i];
+    const amp = Math.max(Math.abs(mn), Math.abs(mx));
+    const bh = Math.max(3, amp * H * 4.2);
+    const x = i * barW;
+    const passed = i / PEAKS.length <= progress;
+    wctx.fillStyle = passed ? "#38bdf8" : "rgba(139,149,167,0.35)";
+    wctx.fillRect(x + 0.5, (H - bh) / 2, Math.max(1.2, barW - 1.2), bh);
+  }
+  // Playhead
+  const px = progress * W;
+  wctx.fillStyle = "#34d399";
+  wctx.fillRect(px - 1, 0, 2, H);
+}
+
+// --- 3D Spatial Radar Canvas ---
+const radarCanvas = document.getElementById("radarCanvas");
+const rctx = radarCanvas.getContext("2d");
+const autoOrbitBtn = document.getElementById("autoOrbitBtn");
+const elevSlider = document.getElementById("elevSlider");
+const elevVal = document.getElementById("elevVal");
+
+autoOrbitBtn.onclick = () => {
+  autoOrbit = !autoOrbit;
+  autoOrbitBtn.textContent = `Auto-Orbit: ${autoOrbit ? "ON" : "OFF"}`;
+  autoOrbitBtn.classList.toggle("on", autoOrbit);
+};
+elevSlider.oninput = () => {
+  const v = parseFloat(elevSlider.value);
+  poses[selectedObj].el = v;
+  elevVal.textContent = `${Math.round(v)}°`;
+  applyLivePanners();
+};
+
+function poseToXY(pose) {
+  const cx = radarCanvas.width / 2, cy = radarCanvas.height / 2;
+  const maxR = radarCanvas.width * 0.42;
+  const az = pose.az * Math.PI / 180;
+  const normD = Math.min(1.0, Math.max(0.22, pose.dist / 3.4));
+  const r = normD * maxR;
+  return [cx + Math.sin(az) * r, cy - Math.cos(az) * r];
+}
+
+function getRadarPointer(e) {
+  const rect = radarCanvas.getBoundingClientRect();
+  return [
+    (e.clientX - rect.left) * (radarCanvas.width / rect.width),
+    (e.clientY - rect.top) * (radarCanvas.height / rect.height),
+  ];
+}
+
+radarCanvas.addEventListener("pointerdown", (e) => {
+  const [px, py] = getRadarPointer(e);
+  for (const id of ["crystal_arp", "sky_chime"]) {
+    const [ox, oy] = poseToXY(poses[id]);
+    if (Math.hypot(px - ox, py - oy) < 24) {
+      draggingObj = id;
+      selectedObj = id;
+      autoOrbit = false;
+      autoOrbitBtn.textContent = "Auto-Orbit: OFF";
+      autoOrbitBtn.classList.remove("on");
+      elevSlider.value = Math.round(poses[id].el);
+      elevVal.textContent = `${Math.round(poses[id].el)}°`;
+      radarCanvas.setPointerCapture(e.pointerId);
+      break;
+    }
+  }
+});
+
+radarCanvas.addEventListener("pointermove", (e) => {
+  if (!draggingObj) return;
+  const [px, py] = getRadarPointer(e);
+  const cx = radarCanvas.width / 2, cy = radarCanvas.height / 2;
+  const maxR = radarCanvas.width * 0.42;
+  const dx = px - cx, dy = cy - py;
+  const az = Math.atan2(dx, dy) * 180 / Math.PI;
+  const dist = Math.max(0.7, Math.min(3.4, (Math.hypot(dx, dy) / maxR) * 3.4));
+  poses[draggingObj].az = az;
+  poses[draggingObj].dist = dist;
+  applyLivePanners();
+});
+
+radarCanvas.addEventListener("pointerup", () => { draggingObj = null; });
+
+function drawRadar() {
+  const W = radarCanvas.width, H = radarCanvas.height;
+  const cx = W / 2, cy = H / 2;
+  const maxR = W * 0.42;
+  rctx.clearRect(0, 0, W, H);
+
+  // Distance rings
+  [0.33, 0.66, 1.0].forEach((f, idx) => {
+    rctx.beginPath();
+    rctx.arc(cx, cy, maxR * f, 0, Math.PI * 2);
+    rctx.strokeStyle = idx === 2 ? "rgba(56,189,248,0.22)" : "rgba(255,255,255,0.07)";
+    rctx.lineWidth = 1;
+    rctx.stroke();
+  });
+
+  // Crosshair axes
+  rctx.strokeStyle = "rgba(255,255,255,0.07)";
+  rctx.beginPath();
+  rctx.moveTo(cx, cy - maxR); rctx.lineTo(cx, cy + maxR);
+  rctx.moveTo(cx - maxR, cy); rctx.lineTo(cx + maxR, cy);
+  rctx.stroke();
+
+  // Labels
+  rctx.fillStyle = "rgba(139,149,167,0.75)";
+  rctx.font = "600 10px ui-monospace, monospace";
+  rctx.textAlign = "center";
+  rctx.fillText("FRONT 0°", cx, cy - maxR - 8);
+  rctx.fillText("REAR 180°", cx, cy + maxR + 16);
+  rctx.textAlign = "left";
+  rctx.fillText("+90° R", cx + maxR - 36, cy - 6);
+  rctx.fillText("-90° L", cx - maxR + 4, cy - 6);
+
+  // Orbit path preview for crystal_arp
+  rctx.beginPath();
+  for (let s = 0; s <= 48; s++) {
+    const f = s / 48;
+    const p = {
+      az: -180 + f * 360,
+      dist: 1.2 + 0.9 * Math.abs(Math.cos(f * Math.PI * 2)),
+    };
+    const [x, y] = poseToXY(p);
+    if (s === 0) rctx.moveTo(x, y); else rctx.lineTo(x, y);
+  }
+  rctx.strokeStyle = "rgba(56,189,248,0.25)";
+  rctx.setLineDash([4, 4]);
+  rctx.stroke();
+  rctx.setLineDash([]);
+
+  // Listener head icon
+  rctx.beginPath();
+  rctx.arc(cx, cy, 13, 0, Math.PI * 2);
+  rctx.fillStyle = "#151b24";
+  rctx.fill();
+  rctx.strokeStyle = "rgba(255,255,255,0.45)";
+  rctx.lineWidth = 1.5;
+  rctx.stroke();
+  rctx.beginPath();
+  rctx.moveTo(cx - 4, cy - 11); rctx.lineTo(cx, cy - 18); rctx.lineTo(cx + 4, cy - 11);
+  rctx.fillStyle = "#34d399";
+  rctx.fill();
+
+  // Draw 3D objects
+  Object.entries(poses).forEach(([id, pose]) => {
+    const [x, y] = poseToXY(pose);
+    const radius = 10 + Math.max(0, pose.el / 85) * 8;
+    // Glow halo (bigger = higher overhead elevation!)
+    const grad = rctx.createRadialGradient(x, y, 2, x, y, radius * 2.2);
+    grad.addColorStop(0, pose.color + "55");
+    grad.addColorStop(1, pose.color + "00");
+    rctx.fillStyle = grad;
+    rctx.beginPath();
+    rctx.arc(x, y, radius * 2.2, 0, Math.PI * 2);
+    rctx.fill();
+
+    // Core dot
+    rctx.beginPath();
+    rctx.arc(x, y, 9, 0, Math.PI * 2);
+    rctx.fillStyle = pose.color;
+    rctx.fill();
+    if (selectedObj === id) {
+      rctx.strokeStyle = "#ffffff";
+      rctx.lineWidth = 2;
+      rctx.stroke();
+    }
+
+    rctx.fillStyle = "#eef2f7";
+    rctx.font = "700 10px ui-monospace, monospace";
+    rctx.textAlign = "center";
+    rctx.fillText(id === "crystal_arp" ? "ARP" : "CHIME", x, y - 14);
+  });
+}
+
+// --- Animation Loop ---
+const timeNowEl = document.getElementById("timeNow");
+const lyricTextEl = document.getElementById("lyricText");
+const chapTagEl = document.getElementById("chapTag");
+const arpCoordsEl = document.getElementById("arpCoords");
+const chimeCoordsEl = document.getElementById("chimeCoords");
+
+function tick(now) {
+  const dt = Math.min(0.1, (now - lastRaf) / 1000);
+  lastRaf = now;
+
+  if (isPlaying) {
+    playTime = (playTime + dt) % DURATION;
+  }
+
+  if (autoOrbit && !draggingObj) {
+    const frac = playTime / DURATION;
+    poses.crystal_arp.az = -180 + frac * 360;
+    poses.crystal_arp.el = 10 + 40 * Math.sin(frac * Math.PI * 2);
+    poses.crystal_arp.dist = 1.2 + 0.9 * Math.abs(Math.cos(frac * Math.PI * 2));
+    poses.sky_chime.az = 90 - frac * 180;
+    poses.sky_chime.el = 25 + 55 * Math.sin(frac * Math.PI);
+    poses.sky_chime.dist = 1.5 + 3.0 * Math.abs(frac - 0.5);
+    applyLivePanners();
+  }
+
+  // Update readouts & synced lyrics
+  timeNowEl.textContent = `${playTime.toFixed(2)}s`;
+  let chIdx = 0;
+  for (let i = 0; i < CHAPTERS.length; i++) if (playTime >= CHAPTERS[i].t) chIdx = i;
+  lyricTextEl.textContent = CHAPTERS[chIdx].lyric;
+  chapTagEl.textContent = CHAPTERS[chIdx].tag;
+  Array.from(chapPills.children).forEach((el, i) => el.classList.toggle("active", i === chIdx));
+
+  arpCoordsEl.textContent = `az ${Math.round(poses.crystal_arp.az)}° · el ${Math.round(poses.crystal_arp.el)}° · ${poses.crystal_arp.dist.toFixed(1)}m`;
+  chimeCoordsEl.textContent = `az ${Math.round(poses.sky_chime.az)}° · el ${Math.round(poses.sky_chime.el)}° · ${poses.sky_chime.dist.toFixed(1)}m`;
+
+  drawWaveform();
+  drawRadar();
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

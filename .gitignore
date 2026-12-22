@@ -1,0 +1,15 @@
+# Build artifacts
+/target
+**/*.rs.bk
+
+# Generated benchmark / rendered WAV outputs (keep compact example in examples/)
+/demo_out
+/tmp
+*.wav
+*.flac
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

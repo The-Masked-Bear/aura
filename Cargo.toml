@@ -1,0 +1,28 @@
+[package]
+name = "aura-audio"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.78"
+authors = ["The-Masked-Bear"]
+description = "Zero-compromise, 100% bit-exact lossless audio codec and discrete 3D spatial object container in zero-dependency pure Rust."
+documentation = "https://github.com/The-Masked-Bear/aura/blob/main/docs/SPEC.md"
+repository = "https://github.com/The-Masked-Bear/aura"
+homepage = "https://the-masked-bear.github.io/aura/"
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+keywords = ["audio", "codec", "lossless", "spatial-audio", "dsp"]
+categories = ["multimedia::audio", "multimedia::encoding", "compression"]
+
+[lib]
+name = "aura"
+path = "src/lib.rs"
+
+[[bin]]
+name = "aura"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
