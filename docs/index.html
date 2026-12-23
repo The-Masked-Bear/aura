@@ -78,10 +78,6 @@
       font-family: 'Space Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
       background-color: var(--bg);
       color: var(--text-primary);
-      background-image:
-        linear-gradient(var(--grid-color) 1px, transparent 1px),
-        linear-gradient(90deg, var(--grid-color) 1px, transparent 1px);
-      background-size: 22px 22px;
       overflow-x: hidden;
       line-height: 1.6;
       transition: background-color 0.25s ease, color 0.25s ease;
@@ -161,8 +157,8 @@
     ::-webkit-scrollbar-thumb { background: var(--yellow); border: 3px solid var(--border); }
     ::-webkit-scrollbar-thumb:hover { background: var(--pink); }
 
-    /* Floating subtle geometric shapes */
-    .floating-shapes {
+    /* Multi-layer GPU-composited Parallax Background */
+    #parallax-bg {
       position: fixed;
       inset: 0;
       pointer-events: none;
@@ -170,18 +166,113 @@
       overflow: hidden;
       contain: strict;
     }
-    .shape {
+    .px-grid-layer {
       position: absolute;
-      border: 3px solid var(--text-primary);
-      opacity: 0.055;
+      inset: -120px;
+      background-image:
+        linear-gradient(var(--grid-color) 1px, transparent 1px),
+        linear-gradient(90deg, var(--grid-color) 1px, transparent 1px);
+      background-size: 22px 22px;
+      will-change: transform;
     }
-    .shape.circle { border-radius: 50%; }
-    .shape.triangle {
-      border: none;
-      width: 0 !important; height: 0 !important;
-      border-left: 32px solid transparent;
-      border-right: 32px solid transparent;
-      border-bottom: 56px solid var(--text-primary);
+    .px-grid-major {
+      position: absolute;
+      inset: -160px;
+      background-image:
+        linear-gradient(rgba(17, 17, 17, 0.055) 2px, transparent 2px),
+        linear-gradient(90deg, rgba(17, 17, 17, 0.055) 2px, transparent 2px);
+      background-size: 110px 110px;
+      will-change: transform;
+    }
+    html.dark .px-grid-major {
+      background-image:
+        linear-gradient(rgba(255, 255, 255, 0.045) 2px, transparent 2px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.045) 2px, transparent 2px);
+    }
+    .px-item {
+      position: absolute;
+      will-change: transform;
+      user-select: none;
+      pointer-events: none;
+    }
+    .px-ring {
+      border: 3px solid var(--text-primary);
+      border-radius: 50%;
+      opacity: 0.085;
+    }
+    .px-ring.dashed { border-style: dashed; opacity: 0.11; }
+    .px-square {
+      border: 3.5px solid var(--text-primary);
+      opacity: 0.08;
+    }
+    .px-square.tinted-yl { background: var(--yellow); border-color: #111111; opacity: 0.22; box-shadow: 5px 5px 0px rgba(17,17,17,0.18); }
+    .px-square.tinted-pk { background: var(--pink); border-color: #111111; opacity: 0.2; box-shadow: 5px 5px 0px rgba(17,17,17,0.18); }
+    .px-square.tinted-cy { background: var(--cyan); border-color: #111111; opacity: 0.2; box-shadow: 5px 5px 0px rgba(17,17,17,0.18); }
+    html.dark .px-square.tinted-yl,
+    html.dark .px-square.tinted-pk,
+    html.dark .px-square.tinted-cy { opacity: 0.12; border-color: #FFFFFF; }
+    .px-triangle {
+      width: 0; height: 0;
+      border-left: 34px solid transparent;
+      border-right: 34px solid transparent;
+      border-bottom: 58px solid var(--text-primary);
+      opacity: 0.07;
+    }
+    .px-cross {
+      width: 34px; height: 34px;
+      opacity: 0.12;
+    }
+    .px-cross::before, .px-cross::after {
+      content: '';
+      position: absolute;
+      background: var(--text-primary);
+    }
+    .px-cross::before { width: 34px; height: 6px; top: 14px; left: 0; }
+    .px-cross::after { width: 6px; height: 34px; left: 14px; top: 0; }
+    .px-glyph {
+      font-family: 'Archivo Black', Impact, sans-serif;
+      color: var(--text-primary);
+      opacity: 0.055;
+      line-height: 0.9;
+      letter-spacing: -2px;
+      white-space: nowrap;
+    }
+    .px-wave {
+      opacity: 0.11;
+      stroke: var(--text-primary);
+      fill: none;
+      stroke-width: 3.5;
+      stroke-linecap: round;
+    }
+    .px-badge {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 4px 10px;
+      border: 2.5px solid var(--border);
+      background: var(--surface);
+      color: var(--text-primary);
+      box-shadow: 4px 4px 0px rgba(17,17,17,0.22);
+      opacity: 0.52;
+      white-space: nowrap;
+    }
+    .px-badge.pk { background: var(--pink); color: #111111; border-color: #111111; opacity: 0.45; }
+    .px-badge.cy { background: var(--cyan); color: #111111; border-color: #111111; opacity: 0.45; }
+    .px-badge.yl { background: var(--yellow); color: #111111; border-color: #111111; opacity: 0.48; }
+    .px-badge.mn { background: var(--mint); color: #111111; border-color: #111111; opacity: 0.45; }
+    html.dark .px-badge { opacity: 0.28; }
+    .px-dot {
+      border-radius: 50%;
+      opacity: 0.28;
+    }
+    body.fx-off .px-item,
+    body.fx-off .px-grid-layer,
+    body.fx-off .px-grid-major {
+      transform: none !important;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .px-item, .px-grid-layer, .px-grid-major { transform: none !important; }
+      .marquee-track { animation: none !important; }
     }
 
     /* Reusable section blocks */
@@ -1211,6 +1302,441 @@
       letter-spacing: 1px;
     }
 
+    /* FX toggle, active nav scroll-spy, hero interactive accents */
+    .fx-toggle {
+      font-family: 'Archivo Black', sans-serif;
+      font-size: 0.7rem;
+      letter-spacing: 0.8px;
+      padding: 6px 11px;
+      background: var(--mint);
+      color: #111111;
+      border: 3px solid var(--border);
+      box-shadow: 4px 4px 0px var(--shadow);
+      cursor: pointer;
+      transition: transform 0.12s, box-shadow 0.12s, background 0.18s;
+    }
+    .fx-toggle:hover { transform: translate(4px, 4px); box-shadow: 0 0 0 var(--shadow); }
+    .fx-toggle.off { background: var(--surface); color: var(--text-secondary); }
+    nav.top-nav a.nav-link.active::after { transform: scaleX(1); transform-origin: left; background: var(--yellow); }
+
+    .brand-mark { cursor: pointer; transition: transform 0.18s cubic-bezier(.175,.885,.32,1.275), background 0.2s; }
+    .brand-mark:hover { transform: rotate(-6deg) scale(1.1); }
+    .hero-sticker { cursor: pointer; user-select: none; }
+    .hero-title span.word-hit { display: inline-block; cursor: pointer; transition: transform 0.16s cubic-bezier(.175,.885,.32,1.275), text-shadow 0.2s; }
+    .hero-title span.word-hit:hover { transform: translateY(-4px) rotate(-1.5deg); }
+    .hero-title span.word-hit.pop { animation: wordPop 0.35s cubic-bezier(.175,.885,.32,1.275); }
+    @keyframes wordPop { 0% { transform: scale(1); } 45% { transform: scale(1.12) rotate(2deg); } 100% { transform: scale(1); } }
+    .hero-chip {
+      cursor: pointer;
+      border-bottom: 2.5px dotted var(--border);
+      transition: background 0.15s, color 0.15s, transform 0.12s;
+      display: inline-block;
+    }
+    .hero-chip:hover { background: var(--pink) !important; color: #111111 !important; transform: translateY(-1px); }
+
+    /* Marquee interactive items */
+    .marquee-track span.m-item { cursor: pointer; transition: color 0.12s, background 0.12s; border-radius: 2px; }
+    .marquee-track span.m-item:hover { background: #111111; color: var(--yellow); }
+    .brutal-marquee.rev .marquee-track { animation-direction: reverse; }
+
+    /* Interactive Stream Visualizer Controls */
+    .win-dot-btn { padding: 0; cursor: pointer; transition: transform 0.12s; }
+    .win-dot-btn:hover { transform: scale(1.25); }
+    .stream-line { cursor: pointer; padding: 1px 4px; border-radius: 2px; transition: background 0.12s; }
+    .stream-line:hover { background: rgba(255,222,89,0.14); }
+    .stream-line.err { color: #FF8085; background: rgba(255,90,95,0.14); }
+    .stream-line.heal { color: #8CFFFB; background: rgba(140,255,251,0.1); }
+    .stream-controls {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .mini-ctrl {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.66rem;
+      font-weight: 700;
+      padding: 2px 7px;
+      background: #1d222c;
+      color: #F4F4F0;
+      border: 1.5px solid rgba(255,255,255,0.3);
+      cursor: pointer;
+      transition: background 0.12s, color 0.12s;
+    }
+    .mini-ctrl:hover { background: var(--yellow); color: #111111; border-color: var(--yellow); }
+    .mini-ctrl.on { background: var(--mint); color: #111111; border-color: var(--mint); }
+    .mini-ctrl.danger:hover { background: var(--red); color: #FFFFFF; border-color: var(--red); }
+
+    /* Interactive Stats Strip Drawer */
+    .stat-item { cursor: pointer; position: relative; }
+    .stat-item.active { background: var(--yellow); }
+    .stat-item .stat-hint {
+      display: inline-block;
+      margin-top: 8px;
+      font-size: 0.62rem;
+      font-weight: 700;
+      letter-spacing: 1px;
+      border: 2px solid #111111;
+      padding: 1px 6px;
+      background: rgba(255,255,255,0.6);
+      opacity: 0.85;
+    }
+    #stat-detail {
+      max-height: 0;
+      overflow: hidden;
+      background: #111111;
+      color: #F4F4F0;
+      transition: max-height 0.3s ease, padding 0.3s ease;
+    }
+    #stat-detail.open {
+      max-height: 220px;
+      padding: 18px 5%;
+      border-top: 4px solid #111111;
+    }
+    .stat-detail-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      font-size: 0.84rem;
+    }
+    .stat-detail-inner strong { color: var(--yellow); font-family: 'Archivo Black', sans-serif; }
+
+    /* Stereo VU Meters & Waveform Hover Tooltip */
+    .wave-wrap { position: relative; }
+    .wave-hover-tip {
+      position: absolute;
+      top: -28px;
+      transform: translateX(-50%);
+      background: #111111;
+      color: var(--yellow);
+      border: 2px solid var(--yellow);
+      font-size: 0.64rem;
+      font-weight: 700;
+      padding: 2px 6px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.1s;
+      white-space: nowrap;
+      z-index: 20;
+    }
+    .wave-hover-tip.show { opacity: 1; }
+    .vu-meters {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 6px 10px;
+      align-items: center;
+      margin: 10px 0 14px;
+      font-size: 0.68rem;
+      font-weight: 700;
+    }
+    .vu-track {
+      height: 11px;
+      background: var(--screen-bg);
+      border: 2px solid var(--border);
+      overflow: hidden;
+      position: relative;
+    }
+    .vu-fill {
+      height: 100%;
+      width: 4%;
+      background: linear-gradient(90deg, #B2FF9E 0%, #B2FF9E 65%, #FFDE59 85%, #FF5A5F 100%);
+      transition: width 0.06s linear;
+    }
+    .obj-chip { cursor: pointer; transition: transform 0.14s, box-shadow 0.14s; }
+    .obj-chip:hover { transform: translate(-2px, -2px); box-shadow: 6px 6px 0px var(--shadow); }
+    .obj-chip.selected { outline: 3px solid var(--red); outline-offset: 2px; }
+    .kbd-hint {
+      margin-top: 12px;
+      font-size: 0.7rem;
+      color: var(--text-secondary);
+      text-align: center;
+    }
+    .kbd-hint kbd {
+      background: var(--surface-alt);
+      border: 2px solid var(--border);
+      padding: 1px 5px;
+      font-family: 'Space Mono', monospace;
+      font-weight: 700;
+      font-size: 0.66rem;
+      color: var(--text-primary);
+    }
+
+    /* WASM Corrupt Count Selector & Interactive Stat Cards */
+    .corrupt-group {
+      display: inline-flex;
+      border: 3px solid var(--border);
+      box-shadow: 4px 4px 0px var(--shadow);
+      overflow: hidden;
+    }
+    .corrupt-opt {
+      font-family: 'Archivo Black', sans-serif;
+      font-size: 0.72rem;
+      padding: 8px 10px;
+      background: var(--surface);
+      color: var(--text-primary);
+      border: none;
+      border-right: 2px solid var(--border);
+      cursor: pointer;
+    }
+    .corrupt-opt:last-child { border-right: none; }
+    .corrupt-opt.active { background: var(--red); color: #FFFFFF; }
+    .wasm-stat { cursor: pointer; transition: transform 0.12s, background 0.15s; }
+    .wasm-stat:hover { transform: translate(-2px, -2px); background: var(--yellow); color: #111111; }
+    .wasm-stat:hover span { color: #222222; }
+
+    /* 3D Perspective Tilt Cards */
+    .tilt-card {
+      transform-style: preserve-3d;
+      will-change: transform;
+    }
+    .arch-card { cursor: pointer; position: relative; }
+    .arch-card .card-open-hint {
+      display: inline-block;
+      margin-top: 14px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      color: var(--text-primary);
+      border: 2px solid var(--border);
+      padding: 2px 8px;
+      background: var(--yellow);
+      color: #111111;
+    }
+
+    /* Deep-Dive Spec Modal */
+    #spec-modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(17, 17, 17, 0.72);
+      z-index: 20000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    #spec-modal.open { display: flex; }
+    .modal-card {
+      max-width: 680px;
+      width: 100%;
+      background: var(--surface);
+      color: var(--text-primary);
+      border: 5px solid var(--border);
+      box-shadow: 14px 14px 0px #000000;
+      padding: 28px;
+      position: relative;
+      max-height: 88vh;
+      overflow-y: auto;
+      animation: modalPop 0.2s cubic-bezier(.175,.885,.32,1.275);
+    }
+    @keyframes modalPop { from { transform: scale(0.92) translateY(14px); opacity: 0; } to { transform: scale(1) translateY(0); opacity: 1; } }
+    .modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      border-bottom: 3px dashed var(--border);
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+    }
+    .modal-head h3 { font-size: 1.35rem; line-height: 1.1; }
+    .modal-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    .modal-chip {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 3px 9px;
+      border: 2px solid #111111;
+      background: var(--cyan);
+      color: #111111;
+    }
+    .modal-body p { font-size: 0.88rem; line-height: 1.72; color: var(--text-secondary); margin-bottom: 12px; }
+    .modal-list { list-style: none; display: flex; flex-direction: column; gap: 7px; margin: 12px 0 18px; }
+    .modal-list li {
+      font-size: 0.82rem;
+      padding: 7px 10px;
+      background: var(--surface-alt);
+      border-left: 4px solid var(--pink);
+    }
+
+    /* Interactive Benchmarks Toolbar & Tooltip */
+    .bench-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .bench-group { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .bench-pill {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 6px 11px;
+      background: #FFFFFF;
+      color: #111111;
+      border: 3px solid #111111;
+      box-shadow: 4px 4px 0px #111111;
+      cursor: pointer;
+      transition: transform 0.1s, box-shadow 0.1s, background 0.15s;
+    }
+    .bench-pill:hover { transform: translate(3px, 3px); box-shadow: 1px 1px 0px #111111; }
+    .bench-pill.active { background: var(--yellow); }
+    .bench-pill.dimmed { opacity: 0.42; }
+    .bar-line { cursor: pointer; transition: opacity 0.18s; }
+    .bar-line.dimmed { opacity: 0.22; }
+    .bar-fill { transition: width 0.55s cubic-bezier(.22,1,.36,1); }
+    #bench-tooltip {
+      position: fixed;
+      background: #111111;
+      color: #F4F4F0;
+      border: 3px solid var(--yellow);
+      box-shadow: 5px 5px 0px rgba(0,0,0,0.45);
+      padding: 8px 11px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      pointer-events: none;
+      z-index: 15000;
+      display: none;
+      white-space: nowrap;
+    }
+
+    /* CLI Quick Command Chips & Interactive Chunk Inspector */
+    .cmd-chips {
+      max-width: 900px;
+      margin: -34px auto 34px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 7px;
+    }
+    .cmd-chip {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 5px 10px;
+      background: var(--surface);
+      color: var(--text-primary);
+      border: 2.5px solid var(--border);
+      box-shadow: 3px 3px 0px var(--shadow);
+      cursor: pointer;
+      transition: transform 0.1s, box-shadow 0.1s, background 0.12s;
+    }
+    .cmd-chip:hover { background: var(--yellow); color: #111111; border-color: #111111; transform: translate(2px, 2px); box-shadow: 1px 1px 0px var(--shadow); }
+    button.chunk-pill { cursor: pointer; color: var(--text-primary); font-family: 'Space Mono', monospace; transition: transform 0.12s, box-shadow 0.12s, background 0.14s; }
+    button.chunk-pill:hover { transform: translate(-2px, -2px); box-shadow: 6px 6px 0px var(--shadow); background: var(--yellow); color: #111111; border-color: #111111; }
+    button.chunk-pill.active { background: var(--pink); color: #111111; border-color: #111111; }
+    button.chunk-pill.active b { color: #111111; }
+    #chunk-inspector {
+      margin: 0 auto 18px;
+      background: var(--surface);
+      border: 4px solid var(--border);
+      box-shadow: 8px 8px 0px var(--shadow);
+      padding: 18px 20px;
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 620px) { #chunk-inspector { grid-template-columns: 1fr; } }
+    .ci-fourcc {
+      font-family: 'Archivo Black', sans-serif;
+      font-size: 1.5rem;
+      background: var(--yellow);
+      color: #111111;
+      border: 3px solid #111111;
+      padding: 10px 16px;
+      text-align: center;
+      box-shadow: 4px 4px 0px var(--shadow);
+    }
+    .ci-fourcc span { display: block; font-family: 'Space Mono', monospace; font-size: 0.65rem; font-weight: 700; margin-top: 2px; }
+    .ci-body h4 { font-size: 0.96rem; margin-bottom: 6px; }
+    .ci-body p { font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 8px; line-height: 1.55; }
+    .ci-wire { font-size: 0.72rem; background: var(--screen-bg); color: var(--cyan); padding: 7px 10px; border: 2px solid var(--border); word-break: break-word; }
+    #master-hash { cursor: pointer; }
+    .hash-strip {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(32, 1fr);
+      gap: 2px;
+      margin-top: 6px;
+    }
+    .hash-byte { height: 10px; border: 1px solid rgba(0,0,0,0.25); transition: transform 0.1s; cursor: pointer; }
+    .hash-byte:hover { transform: scaleY(1.8); }
+
+    /* FAQ Filter Bar */
+    .faq-controls {
+      max-width: 820px;
+      margin: 0 auto 22px;
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    #faq-search {
+      flex: 1;
+      min-width: 210px;
+      padding: 10px 14px;
+      font-family: 'Space Mono', monospace;
+      font-size: 0.84rem;
+      font-weight: 700;
+      background: #FFFFFF;
+      color: #111111;
+      border: 4px solid #111111;
+      box-shadow: 5px 5px 0px #111111;
+      outline: none;
+    }
+    #faq-search:focus { background: var(--cyan); }
+    .faq-item.hidden { display: none; }
+    #faq-empty { text-align: center; font-weight: 700; padding: 20px; display: none; }
+
+    /* Toast, Spark Particles & Back-to-Top */
+    #toast-wrap {
+      position: fixed;
+      bottom: 22px;
+      left: 22px;
+      z-index: 25000;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .aura-toast {
+      background: #111111;
+      color: var(--yellow);
+      border: 3px solid var(--yellow);
+      box-shadow: 6px 6px 0px rgba(0,0,0,0.5);
+      padding: 10px 14px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      max-width: 340px;
+      animation: toastIn 0.2s cubic-bezier(.175,.885,.32,1.275);
+    }
+    @keyframes toastIn { from { transform: translateY(14px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+    #back-top {
+      position: fixed;
+      right: 22px;
+      bottom: 22px;
+      z-index: 19000;
+      opacity: 0;
+      transform: translateY(18px);
+      pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+    }
+    #back-top.show { opacity: 1; transform: translateY(0); pointer-events: auto; }
+    .spark-pt {
+      position: fixed;
+      width: 9px;
+      height: 9px;
+      border: 2px solid #111111;
+      pointer-events: none;
+      z-index: 2147483645;
+      will-change: transform, opacity;
+    }
+    .footer-title { cursor: pointer; }
+
     /* Scroll reveal */
     .reveal { opacity: 0; transform: translate(0, 22px); transition: opacity 0.45s ease, transform 0.45s cubic-bezier(.25,1,.5,1); }
     .reveal.active { opacity: 1; transform: translate(0, 0); }
@@ -1220,6 +1746,7 @@
       nav.top-nav { justify-content: center; gap: 14px; }
       .hero-section { padding: 48px 0 56px; }
       .studio-section, .arch-section, .bench-section, .cli-section, .faq-section { padding: 60px 0; }
+      .hash-strip { grid-template-columns: repeat(16, 1fr); }
     }
   </style>
 </head>
@@ -1231,27 +1758,60 @@
   <div id="cursor-ring"></div>
   <canvas id="trail-canvas"></canvas>
 
-  <div class="floating-shapes" aria-hidden="true">
-    <div class="shape circle" style="width:120px;height:120px;top:12%;left:4%;"></div>
-    <div class="shape" style="width:86px;height:86px;top:36%;right:5%;transform:rotate(18deg);"></div>
-    <div class="shape triangle" style="top:64%;left:8%;transform:rotate(-12deg);"></div>
-    <div class="shape circle" style="width:160px;height:160px;bottom:8%;right:7%;"></div>
+  <div id="parallax-bg" aria-hidden="true">
+    <!-- Layer 0: Moving blueprint grids -->
+    <div class="px-grid-layer" data-px-scroll="0.14" data-px-mouse="10"></div>
+    <div class="px-grid-major" data-px-scroll="0.24" data-px-mouse="18"></div>
+
+    <!-- Layer 1: Deep ambient audio geometry & stamps -->
+    <div class="px-item px-glyph" style="font-size:clamp(8rem,20vw,18rem);top:4%;left:-2%;" data-px-scroll="0.1" data-px-mouse="14" data-px-rot="-4">AU</div>
+    <div class="px-item px-glyph" style="font-size:clamp(6rem,14vw,12rem);top:52%;right:-1%;" data-px-scroll="0.16" data-px-mouse="18" data-px-rot="6">32f</div>
+    <div class="px-item px-glyph" style="font-size:clamp(7rem,15vw,13rem);top:82%;left:14%;" data-px-scroll="0.12" data-px-mouse="12" data-px-rot="-3">RS8</div>
+    <div class="px-item px-ring" style="width:260px;height:260px;top:9%;right:4%;" data-px-scroll="0.18" data-px-mouse="20"></div>
+    <div class="px-item px-ring dashed" style="width:340px;height:340px;top:40%;left:-90px;" data-px-scroll="0.22" data-px-mouse="24" data-px-spin="0.025"></div>
+    <div class="px-item px-ring" style="width:210px;height:210px;top:76%;right:8%;" data-px-scroll="0.2" data-px-mouse="22"></div>
+
+    <!-- Layer 2: Mid-depth wireframe waveforms & brutal shapes -->
+    <svg class="px-item px-wave" width="320" height="80" viewBox="0 0 320 80" style="top:22%;left:2%;" data-px-scroll="0.34" data-px-mouse="32" data-px-rot="-6">
+      <path d="M0 40 Q25 4 50 40 T100 40 T150 40 T200 40 T250 40 T300 40"/>
+    </svg>
+    <svg class="px-item px-wave" width="280" height="90" viewBox="0 0 280 90" style="top:63%;right:3%;" data-px-scroll="0.38" data-px-mouse="36" data-px-rot="8">
+      <path d="M0 45 C30 5, 60 85, 90 45 S150 5, 180 45 S240 85, 280 45"/>
+    </svg>
+    <div class="px-item px-square tinted-yl" style="width:74px;height:74px;top:16%;left:44%;" data-px-scroll="0.32" data-px-mouse="30" data-px-rot="18" data-px-spin="0.04"></div>
+    <div class="px-item px-square tinted-pk" style="width:58px;height:58px;top:47%;right:16%;" data-px-scroll="0.42" data-px-mouse="38" data-px-rot="-22" data-px-spin="-0.05"></div>
+    <div class="px-item px-square tinted-cy" style="width:88px;height:88px;top:86%;right:28%;" data-px-scroll="0.3" data-px-mouse="28" data-px-rot="14" data-px-spin="0.03"></div>
+    <div class="px-item px-triangle" style="top:31%;right:10%;" data-px-scroll="0.44" data-px-mouse="34" data-px-rot="-16" data-px-spin="0.06"></div>
+    <div class="px-item px-triangle" style="top:72%;left:6%;" data-px-scroll="0.36" data-px-mouse="30" data-px-rot="24" data-px-spin="-0.04"></div>
+    <div class="px-item px-cross" style="top:28%;left:26%;" data-px-scroll="0.46" data-px-mouse="40" data-px-spin="0.08"></div>
+    <div class="px-item px-cross" style="top:58%;left:48%;" data-px-scroll="0.4" data-px-mouse="32" data-px-spin="-0.07"></div>
+    <div class="px-item px-cross" style="top:90%;left:52%;" data-px-scroll="0.48" data-px-mouse="42" data-px-spin="0.05"></div>
+
+    <!-- Layer 3: Foreground depth sticker pips & acoustic nodes -->
+    <div class="px-item px-badge yl" style="top:13%;right:18%;" data-px-scroll="0.58" data-px-mouse="52" data-px-rot="7">0x11D</div>
+    <div class="px-item px-badge pk" style="top:37%;left:4%;" data-px-scroll="0.62" data-px-mouse="58" data-px-rot="-9">BLAKE3</div>
+    <div class="px-item px-badge cy" style="top:56%;right:6%;" data-px-scroll="0.66" data-px-mouse="56" data-px-rot="6">96kHz</div>
+    <div class="px-item px-badge mn" style="top:80%;left:3%;" data-px-scroll="0.6" data-px-mouse="50" data-px-rot="-6">GF(2⁸)</div>
+    <div class="px-item px-dot" style="width:16px;height:16px;background:var(--red);top:24%;right:28%;" data-px-scroll="0.72" data-px-mouse="64"></div>
+    <div class="px-item px-dot" style="width:12px;height:12px;background:var(--pink);top:67%;left:22%;" data-px-scroll="0.68" data-px-mouse="60"></div>
+    <div class="px-item px-dot" style="width:18px;height:18px;background:var(--cyan);top:44%;left:82%;" data-px-scroll="0.76" data-px-mouse="66"></div>
   </div>
 
   <!-- STICKY NAV -->
   <header id="main-header">
-    <a href="#top" class="brand-link">
-      <div class="brand-mark">AU</div>
+    <a href="#top" class="brand-link" id="brand-link">
+      <div class="brand-mark" id="brand-mark" title="Click me!">AU</div>
       <span class="logo">AURA</span>
       <span class="logo-by">by The-Masked-Bear</span>
     </a>
 
     <nav class="top-nav">
-      <a class="nav-link" href="#studio">3D Studio</a>
-      <a class="nav-link" href="#architecture">Tech</a>
-      <a class="nav-link" href="#benchmarks">Bench</a>
-      <a class="nav-link" href="#cli">CLI</a>
-      <a class="nav-link" href="#faq">FAQ</a>
+      <a class="nav-link" href="#studio" data-sec="studio">3D Studio</a>
+      <a class="nav-link" href="#architecture" data-sec="architecture">Tech</a>
+      <a class="nav-link" href="#benchmarks" data-sec="benchmarks">Bench</a>
+      <a class="nav-link" href="#cli" data-sec="cli">CLI</a>
+      <a class="nav-link" href="#faq" data-sec="faq">FAQ</a>
+      <button id="fx-toggle" class="fx-toggle" title="Toggle parallax, tilt &amp; particle FX" aria-label="Toggle motion effects">FX: ON</button>
       <button id="dark-toggle" class="dark-toggle" title="Toggle light / dark mode" aria-label="Toggle theme">
         <svg id="theme-icon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
       </button>
@@ -1259,23 +1819,23 @@
     </nav>
   </header>
 
-  <!-- MARQUEE -->
-  <div class="brutal-marquee">
+  <!-- MARQUEE (Click items to jump, click bar to reverse!) -->
+  <div class="brutal-marquee" id="brutal-marquee" title="Click badges to jump · Hover to pause · Click strip to reverse">
     <div class="marquee-track">
-      <span>100% BIT-EXACT</span><span class="sep">★</span>
-      <span>BEATS FLAC -8 &amp; WAVPACK -HX</span><span class="sep">★</span>
-      <span>272 KB ZERO-DEP WASM</span><span class="sep">★</span>
-      <span>REED-SOLOMON SELF-HEALING</span><span class="sep">★</span>
-      <span>DSD64–512 LOSSLESS</span><span class="sep">★</span>
-      <span>FFT HRIR + OSC HEAD-TRACKING</span><span class="sep">★</span>
-      <span>BLAKE3-128 PER FRAME</span><span class="sep">★</span>
-      <span>100% BIT-EXACT</span><span class="sep">★</span>
-      <span>BEATS FLAC -8 &amp; WAVPACK -HX</span><span class="sep">★</span>
-      <span>272 KB ZERO-DEP WASM</span><span class="sep">★</span>
-      <span>REED-SOLOMON SELF-HEALING</span><span class="sep">★</span>
-      <span>DSD64–512 LOSSLESS</span><span class="sep">★</span>
-      <span>FFT HRIR + OSC HEAD-TRACKING</span><span class="sep">★</span>
-      <span>BLAKE3-128 PER FRAME</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#top">100% BIT-EXACT</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#benchmarks">BEATS FLAC -8 &amp; WAVPACK -HX</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#wasm-lab">272 KB ZERO-DEP WASM</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#wasm-lab">REED-SOLOMON SELF-HEALING</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#architecture">DSD64–512 LOSSLESS</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#studio">FFT HRIR + OSC HEAD-TRACKING</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#cli">BLAKE3-128 PER FRAME</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#top">100% BIT-EXACT</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#benchmarks">BEATS FLAC -8 &amp; WAVPACK -HX</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#wasm-lab">272 KB ZERO-DEP WASM</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#wasm-lab">REED-SOLOMON SELF-HEALING</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#architecture">DSD64–512 LOSSLESS</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#studio">FFT HRIR + OSC HEAD-TRACKING</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#cli">BLAKE3-128 PER FRAME</span><span class="sep">★</span>
     </div>
   </div>
 
@@ -1283,17 +1843,17 @@
   <section id="top" class="hero-section section-block">
     <div class="container hero-grid">
       <div>
-        <div class="hero-sticker">V0.2.1 · BITSTREAM V1.1 · ZERO-DEP WASM</div>
+        <div class="hero-sticker" id="hero-sticker" title="Click to cycle specs!">V0.2.1 · BITSTREAM V1.1 · ZERO-DEP WASM</div>
         <h1 class="hero-title">
-          PURE BITS.<br>
-          <span class="accent-word">ZERO</span><br>
-          <span class="accent-cyan">MERCY.</span>
+          <span class="word-hit" data-note="220">PURE</span> <span class="word-hit" data-note="277.18">BITS.</span><br>
+          <span class="accent-word word-hit" data-note="329.63">ZERO</span><br>
+          <span class="accent-cyan word-hit" data-note="440">MERCY.</span>
         </h1>
         <p class="hero-copy">
-          <strong>AURA</strong> is a zero-dependency pure-Rust lossless audio codec and discrete 3D spatial container.
-          Smaller than <strong>FLAC -8</strong> and <strong>WavPack -hx</strong>, native
-          <strong>32/64-bit float</strong> &amp; <strong>DSD64–512</strong>, <strong>Reed-Solomon FPAR</strong> self-healing,
-          multi-threaded encoding, <strong>FFT HRIR</strong> + live OSC head-tracking, and a real <strong>zero-dep Rust WASM decoder</strong> right on this page.
+          <strong class="hero-chip" data-tip="Adaptive Uncompressed-fidelity Reference Audio — pure Rust, zero lossy tiers, zero forced resampling.">AURA</strong> is a zero-dependency pure-Rust lossless audio codec and discrete 3D spatial container.
+          Smaller than <strong class="hero-chip" data-tip="FLAC 1.4.3 -8: -4.83% smaller on 16/44.1 music, -4.64% on spaced-mic Haas 24/48.">FLAC -8</strong> and <strong class="hero-chip" data-tip="WavPack 5.6.0 -hx: -5.19% on 16/44.1, -6.83% on Haas, -3.23% on 32-bit float / 96 kHz.">WavPack -hx</strong>, native
+          <strong class="hero-chip" data-tip="IEEE-754 integer-grid lifting keeps -0.0, subnormals, +3.8 dBFS peaks, Inf &amp; NaN payloads bit-exact.">32/64-bit float</strong> &amp; <strong class="hero-chip" data-tip="DSD1 chunk: Order-10 adaptive binary AC + stereo L^R XOR (55.6% raw on DSD64).">DSD64–512</strong>, <strong class="hero-chip" data-tip="Systematic Cauchy RS over GF(2^8) (0x11D): heals up to P wiped AFRM frames per stripe.">Reed-Solomon FPAR</strong> self-healing,
+          multi-threaded encoding, <strong class="hero-chip" data-tip="252-direction analytical/parametric pinna HRIR + validated .ahri bank loader + live UDP OSC.">FFT HRIR</strong> + live OSC head-tracking, and a real <strong class="hero-chip" data-tip="277,862-byte zero-dependency wasm32-unknown-unknown binary running directly in #wasm-lab.">zero-dep Rust WASM decoder</strong> right on this page.
         </p>
         <div class="hero-actions">
           <a href="#wasm-lab" class="brutal-btn color-pink">⚡ TRY LIVE WASM DECODER</a>
@@ -1302,48 +1862,57 @@
         </div>
       </div>
 
-      <!-- Simulated Frame Stream Visualizer -->
-      <div class="stream-box">
+      <!-- Simulated Frame Stream Visualizer (Interactive Controls!) -->
+      <div class="stream-box tilt-card" id="stream-box">
         <div class="win-header">
-          <span class="dot r"></span>
-          <span class="dot y"></span>
-          <span class="dot g"></span>
+          <button class="dot r win-dot-btn" id="stDotErr" title="Inject simulated bit-rot"></button>
+          <button class="dot y win-dot-btn" id="stDotPause" title="Pause / Resume visualizer"></button>
+          <button class="dot g win-dot-btn" id="stDotStep" title="Step 1 frame"></button>
           <span class="win-title">AFRM_STREAM_VISUALIZER</span>
           <span class="win-pill">SIMULATED VISUALIZER</span>
         </div>
-        <div class="stream-body" id="stream-feed"></div>
+        <div class="stream-body" id="stream-feed" title="Click any frame line to inspect"></div>
         <div class="stream-footer">
           <span>MODEL: <b>orbital_horizon_fec.aura</b></span>
-          <span>FPAR: <b>30 × RS(16:2)</b></span>
+          <div class="stream-controls">
+            <button class="mini-ctrl on" id="stSpeedBtn" title="Cycle feed speed">1×</button>
+            <button class="mini-ctrl" id="stPauseBtn" title="Pause/Resume stream">PAUSE</button>
+            <button class="mini-ctrl danger" id="stRotBtn" title="Simulate bit-rot + RS recovery">INJECT ROT</button>
+          </div>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- PINK STATS STRIP -->
+  <!-- PINK STATS STRIP (Click any card for breakdown drawer!) -->
   <section class="stats-section solid-accent">
     <div class="stats-grid">
-      <div class="stat-item reveal">
+      <div class="stat-item reveal" data-stat="flac" tabindex="0" role="button">
         <span class="stat-val" data-prefix="-" data-target="4.83" data-decimals="2" data-suffix="%">-4.83%</span>
         <span class="stat-label">vs FLAC 1.4.3 -8</span>
         <span class="stat-sub">-5.19% vs WavPack -hx</span>
+        <span class="stat-hint">CLICK DETAILS ▾</span>
       </div>
-      <div class="stat-item reveal">
+      <div class="stat-item reveal" data-stat="wasm" tabindex="0" role="button">
         <span class="stat-val" data-target="272" data-suffix=" KB">272 KB</span>
         <span class="stat-label">WASM Decoder</span>
         <span class="stat-sub">Zero external crates</span>
+        <span class="stat-hint">CLICK DETAILS ▾</span>
       </div>
-      <div class="stat-item reveal">
+      <div class="stat-item reveal" data-stat="fmt" tabindex="0" role="button">
         <span class="stat-val" data-target="6">6</span>
         <span class="stat-label">Master Formats</span>
         <span class="stat-sub">16i · 24i · 32i · 32f · 64f · DSD</span>
+        <span class="stat-hint">CLICK DETAILS ▾</span>
       </div>
-      <div class="stat-item reveal">
+      <div class="stat-item reveal" data-stat="crates" tabindex="0" role="button">
         <span class="stat-val" data-target="0">0</span>
         <span class="stat-label">External Crates</span>
         <span class="stat-sub">BLAKE3 · RS · FFT · rANS</span>
+        <span class="stat-hint">CLICK DETAILS ▾</span>
       </div>
     </div>
+    <div id="stat-detail"><div class="stat-detail-inner" id="stat-detail-body"></div></div>
   </section>
 
   <!-- INTERACTIVE 3D STUDIO -->
@@ -1352,27 +1921,33 @@
       <div class="section-head reveal">
         <div class="section-kicker">PROCEDURAL WEB AUDIO PREVIEW (PannerNode HRTF)</div>
         <h2>ORBITAL HORIZON — LIVE HRTF STUDIO</h2>
-        <p>Put on headphones, hit Play, drag the 3D sound objects around your head, solo individual stems, and flip between non-destructive DRC profiles without touching the lossless master. (Runs instant Web Audio synthesis; use the <strong>Real Rust WASM Engine</strong> below for actual bit-exact <code>.aura</code> decoding.)</p>
+        <p>Put on headphones, hit Play, drag the 3D sound objects around your head, rotate your virtual head pose, solo individual stems, and flip between non-destructive DRC profiles without touching the lossless master. (Runs instant Web Audio synthesis; use the <strong>Real Rust WASM Engine</strong> below for actual bit-exact <code>.aura</code> decoding.)</p>
       </div>
 
       <div class="studio-grid reveal">
-        <!-- Left Rack: Transport + Waveform + Stems + DRC -->
-        <div class="brutal-panel">
+        <!-- Left Rack: Transport + Waveform + VU + Stems + DRC -->
+        <div class="brutal-panel tilt-card">
           <div class="panel-head">
             <h3>MASTER TRANSPORT &amp; PEAK WAVEFORM</h3>
             <span class="panel-tag">PROCEDURAL PREVIEW · 200 BINS</span>
           </div>
 
           <div class="transport">
-            <button id="playBtn" class="play-btn" title="Play / Pause live HRTF scene" aria-label="Play or Pause">▶</button>
+            <button id="playBtn" class="play-btn" title="Play / Pause live HRTF scene (Space)" aria-label="Play or Pause">▶</button>
             <div class="wave-wrap">
+              <div id="waveHoverTip" class="wave-hover-tip">0.00s</div>
               <canvas id="waveCanvas" width="600" height="70"></canvas>
               <div class="time-row">
                 <span id="timeNow">0.00s</span>
                 <span id="audioHint">Click Play — headphones recommended</span>
-                <span>8.00s</span>
+                <span id="durEnd">8.00s</span>
               </div>
             </div>
+          </div>
+
+          <div class="vu-meters" aria-label="Stereo output level meters">
+            <span>L</span><div class="vu-track"><div class="vu-fill" id="vuL"></div></div>
+            <span>R</span><div class="vu-track"><div class="vu-fill" id="vuR"></div></div>
           </div>
 
           <div class="lyric-bar">
@@ -1393,10 +1968,11 @@
             <span class="panel-tag">DRCP CHUNK</span>
           </div>
           <div class="drc-grid" id="drcGrid"></div>
+          <div class="kbd-hint">Shortcuts: <kbd>Space</kbd> Play/Pause · <kbd>1–4</kbd> Chapters · <kbd>D</kbd> Cycle DRC · <kbd>M</kbd> Mute All · <kbd>O</kbd> Orbit · <kbd>Esc</kbd> Close Modal</div>
         </div>
 
-        <!-- Right Rack: 3D Radar -->
-        <div class="brutal-panel">
+        <!-- Right Rack: 3D Radar + Head Tracking Yaw -->
+        <div class="brutal-panel tilt-card">
           <div class="panel-head">
             <h3>3D OBJECT RADAR (HRTF)</h3>
             <span class="panel-tag">34 OBJM KEYFRAMES</span>
@@ -1412,12 +1988,20 @@
                 <span id="elevVal" style="min-width:34px;text-align:right;">10°</span>
               </label>
             </div>
+            <div class="radar-controls" style="border-top:2px dashed var(--border);padding-top:10px;">
+              <label style="display:flex;align-items:center;gap:8px;font-weight:700;flex:1;">
+                HEAD YAW:
+                <input id="yawSlider" class="brutal-slider" type="range" min="-180" max="180" value="0" style="flex:1;min-width:96px;">
+                <span id="yawVal" style="min-width:42px;text-align:right;">0°</span>
+              </label>
+              <button id="resetPoseBtn" class="brutal-btn color-surface btn-small">RESET</button>
+            </div>
             <div class="obj-readout">
-              <div class="obj-chip arp">
+              <div class="obj-chip arp selected" id="chipArp" title="Click to select CRYSTAL_ARP">
                 <strong>● CRYSTAL_ARP</strong>
                 <span id="arpCoords">az -60° · el 10° · 1.4m</span>
               </div>
-              <div class="obj-chip chime">
+              <div class="obj-chip chime" id="chipChime" title="Click to select SKY_CHIME">
                 <strong>● SKY_CHIME</strong>
                 <span id="chimeCoords">az 0° · el 65° · 2.2m</span>
               </div>
@@ -1427,14 +2011,14 @@
       </div>
 
       <!-- Real Compiled Rust WASM Decoder & Reed-Solomon Self-Healer -->
-      <div id="wasm-lab" class="wasm-panel reveal">
+      <div id="wasm-lab" class="wasm-panel reveal tilt-card">
         <div class="panel-head">
           <h3>⚡ REAL COMPILED RUST WASM ENGINE &amp; REED-SOLOMON SELF-HEALER</h3>
-          <span class="panel-tag">aura_decoder.wasm · 0 DEPS</span>
+          <span class="panel-tag">aura_decoder.wasm · 272 KB · 0 DEPS</span>
         </div>
 
         <div id="wasmDrop" class="wasm-dropzone">
-          <p><strong>Drag &amp; drop any real <code>.aura</code> file</strong> to verify every <code>BLAKE3-128</code> frame hash, corrupt it on purpose, self-heal it via <code>FPAR</code> Reed-Solomon parity, and play the actual Rust-decoded <strong>FFT HRIR</strong> audio right in your browser.</p>
+          <p><strong>Drag &amp; drop any real <code>.aura</code> file</strong> to verify every <code>BLAKE3-128</code> frame hash, corrupt 1, 2, or 3 frames on purpose (<code>P=2</code> parity limit!), self-heal via <code>FPAR</code> Reed-Solomon parity, and play the actual Rust-decoded <strong>FFT HRIR</strong> audio right in your browser.</p>
           <div class="wasm-actions">
             <button id="wasmLoadDemo" class="brutal-btn color-pink btn-small">LOAD 1.7 MB orbital_horizon_fec.aura</button>
             <label class="brutal-btn color-yellow btn-small" for="wasmFileInput" style="cursor:pointer;">CHOOSE .AURA FILE</label>
@@ -1442,10 +2026,15 @@
           </div>
         </div>
 
-        <div class="wasm-btn-row">
+        <div class="wasm-btn-row" style="align-items:center;">
           <button id="wasmPlayBtn" class="brutal-btn color-mint btn-small" disabled>▶ DECODE &amp; PLAY FFT-HRIR</button>
           <button id="wasmStopBtn" class="brutal-btn color-surface btn-small" disabled>■ STOP</button>
-          <button id="wasmCorruptBtn" class="brutal-btn color-red btn-small" disabled>⚠ SIMULATE BIT-ROT (FLIP 2 FRAMES)</button>
+          <div class="corrupt-group" role="group" aria-label="Frames to corrupt">
+            <button type="button" class="corrupt-opt" data-flip="1">1F</button>
+            <button type="button" class="corrupt-opt active" data-flip="2">2F</button>
+            <button type="button" class="corrupt-opt" data-flip="3" title="Exceeds P=2 parity — repair should cleanly refuse!">3F!</button>
+          </div>
+          <button id="wasmCorruptBtn" class="brutal-btn color-red btn-small" disabled>⚠ INJECT BIT-ROT (2 FRAMES)</button>
           <button id="wasmRepairBtn" class="brutal-btn color-cyan btn-small" disabled>🛠 SELF-HEAL WITH RS (FPAR)</button>
           <button id="wasmDownloadBtn" class="brutal-btn color-surface btn-small" disabled>↓ SAVE .AURA</button>
         </div>
@@ -1453,12 +2042,12 @@
         <div id="wasmStatus" class="wasm-status">IDLE — Click "LOAD 1.7 MB orbital_horizon_fec.aura" or drop a local .aura file to lazily instantiate aura_decoder.wasm (zero network overhead until triggered).</div>
 
         <div id="wasmStats" class="wasm-stats">
-          <div class="wasm-stat"><span>Bitstream</span><strong id="wsVer">—</strong></div>
-          <div class="wasm-stat"><span>Format / Rate</span><strong id="wsFmt">—</strong></div>
-          <div class="wasm-stat"><span>Chunks / Frames</span><strong id="wsChunks">—</strong></div>
-          <div class="wasm-stat"><span>FEC Stripes</span><strong id="wsFec">—</strong></div>
-          <div class="wasm-stat"><span>Compression</span><strong id="wsRatio">—</strong></div>
-          <div class="wasm-stat"><span>Master BLAKE3-256</span><strong id="wsHash">—</strong></div>
+          <div class="wasm-stat" data-wstat="ver" title="Click for info"><span>Bitstream</span><strong id="wsVer">—</strong></div>
+          <div class="wasm-stat" data-wstat="fmt" title="Click for info"><span>Format / Rate</span><strong id="wsFmt">—</strong></div>
+          <div class="wasm-stat" data-wstat="chunks" title="Click to jump to Chunk Inspector"><span>Chunks / Frames</span><strong id="wsChunks">—</strong></div>
+          <div class="wasm-stat" data-wstat="fec" title="Click for info"><span>FEC Stripes</span><strong id="wsFec">—</strong></div>
+          <div class="wasm-stat" data-wstat="ratio" title="Click for info"><span>Compression</span><strong id="wsRatio">—</strong></div>
+          <div class="wasm-stat" data-wstat="hash" title="Click to copy Master BLAKE3-256"><span>Master BLAKE3-256 (copy)</span><strong id="wsHash">—</strong></div>
         </div>
       </div>
 
@@ -1468,62 +2057,84 @@
     </div>
   </section>
 
-  <!-- ENGINEERING BENTO GRID -->
+  <!-- ENGINEERING BENTO GRID (Click any card for deep-dive modal!) -->
   <section id="architecture" class="arch-section section-block">
     <div class="container">
       <div class="section-head reveal">
         <div class="section-kicker">DSP ARCHITECTURE</div>
         <h2>HOW IT CRUSHES FLAC WITHOUT LOSING A BIT</h2>
-        <p>Every stage solves a specific mathematical limitation left behind by 2000s-era lossless formats.</p>
+        <p>Every stage solves a specific mathematical limitation left behind by 2000s-era lossless formats. <strong>Click any card</strong> to inspect its exact Rust module &amp; algorithm notes.</p>
       </div>
 
       <div class="bento-grid">
-        <div class="arch-card span-2 reveal">
+        <div class="arch-card span-2 reveal tilt-card" data-spec="crossfir" tabindex="0" role="button">
           <svg class="card-svg cy" viewBox="0 0 24 24"><path d="M2 12h3l3-8 4 16 3-8h7"/></svg>
           <h3>LAG-CENTERED ±96-TAP CROSS-FIR &amp; MST 7.1.4 TREE</h3>
           <p>Traditional <code>Mid/Side</code> breaks on acoustic room delays and stops at stereo pairs. AURA scans <code>[-96..+96]</code> samples for arrival peaks to cut Haas stereo <strong>-4.64% below FLAC -8</strong>, and adds a <code>v1.1</code> greedy spanning decorrelation tree (<code>EXT_TREE</code>) across arbitrary 5.1 / 7.1.4 / HOA layouts plus transient-driven sub-block splitting (<code>EXT_SPLIT</code>).</p>
+          <span class="card-open-hint">INSPECT src/codec.rs →</span>
         </div>
 
-        <div class="arch-card reveal">
+        <div class="arch-card reveal tilt-card" data-spec="zerodeps" tabindex="0" role="button">
           <svg class="card-svg yl" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
           <h3>ZERO EXTERNAL CRATES</h3>
           <p>BLAKE3, Cauchy RS, rANS, Levinson-Durbin, Burg, LMS, radix-2 FFT, OSC UDP, DSD, and WASM bindings—all pure Rust. 272 KB browser decoder.</p>
+          <span class="card-open-hint">INSPECT src/wasm.rs →</span>
         </div>
 
-        <div class="arch-card reveal">
+        <div class="arch-card reveal tilt-card" data-spec="fec" tabindex="0" role="button">
           <svg class="card-svg pk" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
           <h3>3-TIER BLAKE3 + RS SELF-HEALING</h3>
           <p>Per-frame <code>BLAKE3-128</code> detects bit-rot immediately; optional <code>FPAR</code> systematic Cauchy Reed-Solomon over <code>GF(2⁸)</code> reconstructs wiped frames bit-exact and re-signs <code>END!</code>.</p>
+          <span class="card-open-hint">INSPECT src/fec.rs →</span>
         </div>
 
-        <div class="arch-card span-2 reveal">
+        <div class="arch-card span-2 reveal tilt-card" data-spec="floatdsd" tabindex="0" role="button">
           <svg class="card-svg mn" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
           <h3>BIT-EXACT IEEE-754 FLOAT32/64 &amp; DSD64–512</h3>
           <p>Standard FLAC rejects float and 1-bit DSD outright. AURA lifts <code>f32</code>/<code>f64</code> onto integer grids with bit shifts preserving <code>-0.0</code>, subnormals, <code>+3.8 dBFS</code>, <code>Inf</code>, and <code>NaN</code> payloads—and packs 1-bit <strong>DSD64–DSD512</strong> (<code>.dsf</code>) via Order-10 adaptive binary arithmetic coding + stereo XOR (<strong>55.6% raw</strong> on DSD64).</p>
+          <span class="card-open-hint">INSPECT src/float_lift.rs + dsd.rs →</span>
         </div>
 
-        <div class="arch-card span-2 reveal">
+        <div class="arch-card span-2 reveal tilt-card" data-spec="rans" tabindex="0" role="button">
           <svg class="card-svg or" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
           <h3>MULTI-THREADED INT LMS + 4-SUBBUCKET rANS</h3>
           <p>Stage 1 removes stationary harmonics via windowed LPC / Burg (up to order 32). Stage 2 runs deterministic <code>i64/i128</code> causal LMS—zero float drift across x86_64, ARM64, and WASM. Scoped multi-threading encodes <strong>2.4× faster</strong>, plus bounded-RAM streaming WAV→AURA (<code>SEEK</code> spooled to disk) &amp; <code>verify --stream</code> for massive archival sessions.</p>
+          <span class="card-open-hint">INSPECT src/rans.rs + container.rs →</span>
         </div>
 
-        <div class="arch-card reveal">
+        <div class="arch-card reveal tilt-card" data-spec="hrtf" tabindex="0" role="button">
           <svg class="card-svg rd" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
           <h3>FFT HRIR + LIVE OSC HEAD-TRACKING</h3>
           <p>252-direction overlap-add radix-2 FFT analytical/parametric pinna HRIR engine (with validated <code>.ahri</code> bank loader) and zero-dep UDP OSC 1.0 head-tracker listener driving live 512-frame block rendering in <code>aura play</code>.</p>
+          <span class="card-open-hint">INSPECT src/hrtf.rs + osc.rs →</span>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- VERIFIED BENCHMARKS -->
+  <!-- VERIFIED BENCHMARKS (Interactive sort, mode & codec filter!) -->
   <section id="benchmarks" class="bench-section solid-accent">
     <div class="container">
       <div class="section-head reveal">
         <div class="section-kicker" style="background:#111111;color:var(--yellow);border-color:#111111;">REAL NUMBERS</div>
         <h2>AURA v0.2.1 VS FLAC 1.4.3 &amp; WAVPACK 5.6</h2>
-        <p>Compressed size as % of raw uncompressed PCM/DSD (lower is better). Multi-threaded pure Rust, including SEEK, PEAK, DRCP, and BLAKE3 digests.</p>
+        <p>Toggle scale, sort results, click any codec legend pill to isolate it, or hover any bar for exact bytes &amp; kbps.</p>
+      </div>
+
+      <div class="bench-toolbar reveal">
+        <div class="bench-group">
+          <button class="bench-pill active" data-bmode="pct">% OF RAW</button>
+          <button class="bench-pill" data-bmode="kb">EXACT KB</button>
+          <button class="bench-pill" data-bsort="default">SORT: DEFAULT</button>
+          <button class="bench-pill" data-bsort="win">SORT: BIGGEST WIN</button>
+          <button class="bench-pill" data-bsort="small">SORT: SMALLEST RATIO</button>
+        </div>
+        <div class="bench-group" id="bench-legend">
+          <button class="bench-pill" data-codec="Raw PCM" style="background:#e5e7eb;">Raw PCM</button>
+          <button class="bench-pill" data-codec="WV -hx" style="background:#FF90E8;">WV -hx</button>
+          <button class="bench-pill" data-codec="FLAC -8" style="background:#FFDE59;">FLAC -8</button>
+          <button class="bench-pill" data-codec="AURA v0.2.1" style="background:#B2FF9E;">AURA v0.2.1</button>
+        </div>
       </div>
 
       <div class="bench-card reveal" id="benchList"></div>
@@ -1534,20 +2145,20 @@
     </div>
   </section>
 
-  <!-- INTERACTIVE CLI & CONTAINER MAP -->
+  <!-- INTERACTIVE MOCK CLI & CHUNK ANATOMY -->
   <section id="cli" class="cli-section section-block">
     <div class="container">
       <div class="section-head reveal">
         <div class="section-kicker">MOCK CLI DEMO</div>
         <h2>INTERACTIVE TERMINAL &amp; CHUNK ANATOMY</h2>
-        <p>Client-side mock terminal displaying canned CLI output. Copy the quickstart or type <code>help</code>, <code>verify</code>, <code>repair</code>, <code>dsd</code>, <code>wasm</code>, <code>bench</code>, <code>hash</code>, <code>projects</code>, or <code>matrix</code>.</p>
+        <p>Client-side mock terminal displaying canned CLI output. Click a command chip, type with <code>Tab</code> autocomplete &amp; <code>↑/↓</code> history, or inspect any binary chunk below.</p>
       </div>
 
       <div class="brutal-terminal reveal" id="terminal-box">
         <div class="term-header">
-          <span class="dot r"></span>
-          <span class="dot y"></span>
-          <span class="dot g"></span>
+          <button class="dot r win-dot-btn" id="termDotClear" title="Clear terminal"></button>
+          <button class="dot y win-dot-btn" id="termDotMatrix" title="Toggle matrix override"></button>
+          <button class="dot g win-dot-btn" id="termDotRand" title="Run random command"></button>
           <span class="term-title">MOCK CLI // CANNED OUTPUT</span>
           <button id="copy-btn" class="brutal-btn color-yellow btn-small" style="margin-left:auto;">[ COPY ]</button>
         </div>
@@ -1561,41 +2172,68 @@
             <div class="ok">HEALED: 2 corrupt frames fixed · END! re-signed · BLAKE3-256 100% BIT-EXACT RESTORED</div>
             <div><span class="prompt">&gt;</span>./target/release/aura render examples/orbital_horizon_3d.aura out.wav --fft-hrtf --head-pose 45,10,0</div>
             <div class="cy">Rendered binaural FFT-HRIR 32-bit float PCM in 0.29s</div>
-            <div class="dim" style="margin-top:10px;">Type 'help' for demo commands (canned client-side output).</div>
+            <div class="dim" style="margin-top:10px;">Type 'help' or click a chip below (canned client-side output).</div>
           </div>
           <div class="term-input-row">
             <span class="prompt">&gt;</span>
-            <input id="term-input" type="text" autocomplete="off" spellcheck="false" placeholder="type 'help' and press Enter...">
+            <input id="term-input" type="text" autocomplete="off" spellcheck="false" placeholder="type 'help' + Enter (Tab completes, ↑/↓ history)...">
           </div>
         </div>
       </div>
 
-      <div class="chunk-wrap reveal">
-        <div class="chunk-grid">
-          <div class="chunk-pill"><b>AHDR</b> Header v1.1</div>
-          <div class="chunk-pill"><b>META</b> Tag Map</div>
-          <div class="chunk-pill"><b>STEM</b> 3 Stems</div>
-          <div class="chunk-pill"><b>OBJD</b> 2 Objects</div>
-          <div class="chunk-pill"><b>OBJM</b> 34 Keyframes</div>
-          <div class="chunk-pill"><b>DRCP</b> 3 Profiles</div>
-          <div class="chunk-pill"><b>CHAP</b> 4 Chapters</div>
-          <div class="chunk-pill"><b>LYRC</b> 4 Lyrics</div>
-          <div class="chunk-pill"><b>PEAK</b> 200 Bins</div>
-          <div class="chunk-pill hot"><b>AFRM</b> 470 × BLAKE3-128</div>
-          <div class="chunk-pill hot"><b>FPAR</b> 30 × RS(16:2)</div>
-          <div class="chunk-pill"><b>DSD1</b> 1-Bit Optional</div>
-          <div class="chunk-pill"><b>SEEK</b> O(log N) Index</div>
-          <div class="chunk-pill"><b>END!</b> Footer Digest</div>
+      <div class="cmd-chips reveal" id="cmd-chips">
+        <button class="cmd-chip" data-cmd="help">help</button>
+        <button class="cmd-chip" data-cmd="verify">verify</button>
+        <button class="cmd-chip" data-cmd="repair">repair</button>
+        <button class="cmd-chip" data-cmd="wasm">wasm</button>
+        <button class="cmd-chip" data-cmd="dsd">dsd</button>
+        <button class="cmd-chip" data-cmd="info">info</button>
+        <button class="cmd-chip" data-cmd="bench">bench</button>
+        <button class="cmd-chip" data-cmd="hash">hash</button>
+        <button class="cmd-chip" data-cmd="audit">audit</button>
+        <button class="cmd-chip" data-cmd="projects">projects</button>
+        <button class="cmd-chip" data-cmd="matrix">matrix</button>
+        <button class="cmd-chip" data-cmd="bear">bear</button>
+        <button class="cmd-chip" data-cmd="clear">clear</button>
+      </div>
+
+      <div class="chunk-wrap reveal" id="chunk-map">
+        <div class="chunk-grid" id="chunk-grid">
+          <button type="button" class="chunk-pill active" data-chunk="AHDR"><b>AHDR</b> Header v1.1</button>
+          <button type="button" class="chunk-pill" data-chunk="META"><b>META</b> Tag Map</button>
+          <button type="button" class="chunk-pill" data-chunk="STEM"><b>STEM</b> 3 Stems</button>
+          <button type="button" class="chunk-pill" data-chunk="OBJD"><b>OBJD</b> 2 Objects</button>
+          <button type="button" class="chunk-pill" data-chunk="OBJM"><b>OBJM</b> 34 Keyframes</button>
+          <button type="button" class="chunk-pill" data-chunk="DRCP"><b>DRCP</b> 3 Profiles</button>
+          <button type="button" class="chunk-pill" data-chunk="CHAP"><b>CHAP</b> 4 Chapters</button>
+          <button type="button" class="chunk-pill" data-chunk="LYRC"><b>LYRC</b> 4 Lyrics</button>
+          <button type="button" class="chunk-pill" data-chunk="PEAK"><b>PEAK</b> 200 Bins</button>
+          <button type="button" class="chunk-pill hot" data-chunk="AFRM"><b>AFRM</b> 470 × BLAKE3-128</button>
+          <button type="button" class="chunk-pill hot" data-chunk="FPAR"><b>FPAR</b> 30 × RS(16:2)</button>
+          <button type="button" class="chunk-pill" data-chunk="DSD1"><b>DSD1</b> 1-Bit Optional</button>
+          <button type="button" class="chunk-pill" data-chunk="SEEK"><b>SEEK</b> O(log N) Index</button>
+          <button type="button" class="chunk-pill" data-chunk="END!"><b>END!</b> Footer Digest</button>
         </div>
+
+        <div id="chunk-inspector">
+          <div class="ci-fourcc" id="ciFourcc">AHDR<span>0x41484452</span></div>
+          <div class="ci-body">
+            <h4 id="ciTitle">Stream Header Chunk (Required, Unique)</h4>
+            <p id="ciDesc">Defines bitstream version (1.0/1.1), sample rate, sample format (Int16–Float64), total frame count, block size (16..=65536), bed layout, track descriptors, and canonical master BLAKE3-256 hash. Duplicate AHDR chunks are rejected.</p>
+            <div class="ci-wire" id="ciWire">[u8 maj][u8 min][u16 flags][u32 sr][u8 fmt][u64 total_frames][u32 blk][u8 layout][u16 bed_ch][u32 track_cnt][32B blake3][tracks...]</div>
+          </div>
+        </div>
+
         <div class="hash-bar">
-          <span>MASTER BLAKE3-256: <strong id="master-hash">8d4a9f74325d2b6381f3144cbc001ae698d27d6b9eb3ab9213c2a78c9d34e376</strong></span>
+          <span>MASTER BLAKE3-256: <strong id="master-hash" title="Click to copy hash">8d4a9f74325d2b6381f3144cbc001ae698d27d6b9eb3ab9213c2a78c9d34e376</strong></span>
           <button id="copy-hash-btn" class="brutal-btn color-cyan btn-small">[ COPY HASH ]</button>
+          <div class="hash-strip" id="hash-strip" title="32 bytes of Master BLAKE3-256 digest (hover/click any byte!)"></div>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- FAQ ACCORDION (Yellow) -->
+  <!-- FAQ ACCORDION (Yellow — Live Search + Expand/Collapse All!) -->
   <section id="faq" class="faq-section solid-accent">
     <div class="container">
       <div class="section-head">
@@ -1603,38 +2241,45 @@
         <h2>FAQ</h2>
       </div>
 
-      <div class="faq-list">
+      <div class="faq-controls">
+        <input id="faq-search" type="search" placeholder="Filter FAQ (e.g. atmos, reed-solomon, hrtf, vlc, bear)..." aria-label="Filter FAQ">
+        <button id="faq-expand" class="brutal-btn color-surface btn-small">EXPAND ALL</button>
+        <button id="faq-collapse" class="brutal-btn color-surface btn-small">COLLAPSE ALL</button>
+      </div>
+
+      <div class="faq-list" id="faq-list">
         <div class="faq-item reveal">
-          <button class="faq-q"><span>Are you a Bear?</span><span class="faq-icon">+</span></button>
+          <button class="faq-q" aria-expanded="false"><span>Are you a Bear?</span><span class="faq-icon">+</span></button>
           <div class="faq-a"><p>Still no.</p></div>
         </div>
         <div class="faq-item reveal">
-          <button class="faq-q"><span>Why reject lossy layers and Opus-style compression?</span><span class="faq-icon">+</span></button>
+          <button class="faq-q" aria-expanded="false"><span>Why reject lossy layers and Opus-style compression?</span><span class="faq-icon">+</span></button>
           <div class="faq-a"><p>Because Opus already nailed perceptual lossy streaming. AURA exists for the <strong>zero-compromise lane</strong>: studio masters, archiving, mixing, 32/64-bit float headroom, DSD64–512, and lossless 3D spatial scenes where every single bit must survive untouched—never resampled, never masked away.</p></div>
         </div>
         <div class="faq-item reveal">
-          <button class="faq-q"><span>Does it actually rival Dolby Atmos?</span><span class="faq-icon">+</span></button>
+          <button class="faq-q" aria-expanded="false"><span>Does it actually rival Dolby Atmos?</span><span class="faq-icon">+</span></button>
           <div class="faq-a"><p>On <strong>pure audio fidelity</strong>, yes—and it surpasses commercial streaming Atmos (which uses lossy <code>E-AC-3 JOC</code> at ~448–768 kbps) because AURA stores discrete lossless beds and moving 3D objects. Commercially, Atmos's real moat is DAW licensing and AV receiver hardware, which this open reference codec doesn't pretend to replace.</p></div>
         </div>
         <div class="faq-item reveal">
-          <button class="faq-q"><span>How does Reed-Solomon self-healing work without touching audio bits?</span><span class="faq-icon">+</span></button>
+          <button class="faq-q" aria-expanded="false"><span>How does Reed-Solomon self-healing work without touching audio bits?</span><span class="faq-icon">+</span></button>
           <div class="faq-a"><p>With <code>--parity K:P</code>, every group of <code>K</code> encoded <code>AFRM</code> chunks emits a separate <code>FPAR</code> chunk holding <code>P</code> systematic Cauchy Reed-Solomon parity shards over <code>GF(2⁸)</code>. Audio payloads stay 100% untouched. If up to <code>P</code> frames in any stripe suffer bit-rot or truncation, <code>aura repair</code> (or the live WASM button above!) reconstructs them byte-for-byte and re-verifies the master <code>BLAKE3-256</code> digest.</p></div>
         </div>
         <div class="faq-item reveal">
-          <button class="faq-q"><span>What HRTF model does the built-in FFT convolver use?</span><span class="faq-icon">+</span></button>
+          <button class="faq-q" aria-expanded="false"><span>What HRTF model does the built-in FFT convolver use?</span><span class="faq-icon">+</span></button>
           <div class="faq-a"><p>By default, AURA ships a 252-direction analytical/parametric pinna and spherical head-shadow HRIR bank (zero third-party licensing baggage). If you have measured KEMAR/CIPIC/SOFA impulse responses, convert them to AURA's compact <code>.ahri</code> format and pass <code>--hrtf my_ears.ahri</code> for personalized out-of-head rendering.</p></div>
         </div>
         <div class="faq-item reveal">
-          <button class="faq-q"><span>Can it play in VLC or my AV receiver yet?</span><span class="faq-icon">+</span></button>
+          <button class="faq-q" aria-expanded="false"><span>Can it play in VLC or my AV receiver yet?</span><span class="faq-icon">+</span></button>
           <div class="faq-a"><p>Not in VLC/AVRs or FFmpeg yet—today AURA decodes via its zero-dependency Rust library, CLI (<code>play</code> with live OSC head-tracking), and the <strong>real compiled pure-Rust WebAssembly decoder</strong> right on this page.</p></div>
         </div>
       </div>
+      <div id="faq-empty">No matching questions — try clearing the filter!</div>
     </div>
   </section>
 
   <!-- FOOTER -->
   <footer class="brutal-footer">
-    <h2 class="footer-title">OWN EVERY BIT.</h2>
+    <h2 class="footer-title" id="footer-title" title="Click for confetti!">OWN EVERY BIT.</h2>
     <p class="footer-desc">Inspect the pure-Rust bitstream, self-heal the included 5-track 3D master in WASM, or explore The-Masked-Bear's bare-metal &amp; systems lineup.</p>
     <div class="footer-links">
       <a href="https://github.com/The-Masked-Bear/aura" target="_blank" rel="noopener" class="brutal-btn color-yellow">GITHUB REPO</a>
@@ -1651,6 +2296,22 @@
 
     <p class="copyright">BUILT BY THE-MASKED-BEAR · DUAL-LICENSED MIT OR APACHE-2.0</p>
   </footer>
+
+  <!-- Global Interactive Overlays -->
+  <div id="spec-modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="modalTitle">Module Spec</h3>
+        <button id="modalClose" class="brutal-btn color-red btn-small" aria-label="Close modal">✕</button>
+      </div>
+      <div class="modal-meta" id="modalMeta"></div>
+      <div class="modal-body" id="modalBody"></div>
+      <a id="modalLink" href="#" target="_blank" rel="noopener" class="brutal-btn color-yellow btn-small">VIEW SOURCE ON GITHUB →</a>
+    </div>
+  </div>
+  <div id="bench-tooltip"></div>
+  <div id="toast-wrap" aria-live="polite"></div>
+  <button id="back-top" class="brutal-btn color-yellow btn-small" aria-label="Scroll to top">↑ TOP</button>
 
 <script>
 // Exact 200 waveform peak bins extracted from examples/orbital_horizon_3d.aura PEAK chunk
@@ -1676,17 +2337,80 @@ const DRC_PROFILES = [
   { id: "night", name: "Night", sub: "4.5:1 · +8.5 dB", thresh: -28, ratio: 4.5, knee: 8, makeup: Math.pow(10, 8.5 / 20) },
 ];
 let BENCHMARKS = [
-  { name: "Music 16-bit / 44.1 kHz Stereo", raw: 1033.6, wv: 429.3, flac8: 427.6, aura: 407.0, win: "-4.83% FLAC · -5.19% WV · 823ms" },
-  { name: "Hi-Res 24-bit / 96 kHz Stereo", raw: 3375.0, wv: 1971.7, flac8: 1895.2, aura: 1887.0, win: "-0.43% FLAC · -4.30% WV · 1.83s" },
-  { name: "Spaced-Mic Haas 24-bit / 48 kHz", raw: 1687.5, wv: 998.0, flac8: 975.0, aura: 929.8, win: "-4.64% FLAC · -6.83% WV · 881ms" },
-  { name: "Hot Master 32-bit Float / 96 kHz (+3.8 dBFS)", raw: 4500.0, wv: 2700.8, flac8: null, aura: 2613.5, win: "-3.23% WV · FLAC N/A · 1.67s", na: true },
-  { name: "DSD64 1-bit Stereo (2.8224 MHz)", raw: 172.3, wv: null, flac8: null, aura: 95.7, win: "55.6% RAW · 72ms", na: true },
+  { name: "Music 16-bit / 44.1 kHz Stereo", raw: 1033.6, dur: 6.0, wv: 429.3, flac8: 427.6, aura: 407.0, winPct: -4.83, win: "-4.83% FLAC · -5.19% WV · 823ms" },
+  { name: "Hi-Res 24-bit / 96 kHz Stereo", raw: 3375.0, dur: 6.0, wv: 1971.7, flac8: 1895.2, aura: 1887.0, winPct: -0.43, win: "-0.43% FLAC · -4.30% WV · 1.83s" },
+  { name: "Spaced-Mic Haas 24-bit / 48 kHz", raw: 1687.5, dur: 6.0, wv: 998.0, flac8: 975.0, aura: 929.8, winPct: -4.64, win: "-4.64% FLAC · -6.83% WV · 881ms" },
+  { name: "Hot Master 32-bit Float / 96 kHz (+3.8 dBFS)", raw: 4500.0, dur: 6.0, wv: 2700.8, flac8: null, aura: 2613.5, winPct: -3.23, win: "-3.23% WV · FLAC N/A · 1.67s", na: true },
+  { name: "DSD64 1-bit Stereo (2.8224 MHz)", raw: 172.3, dur: 0.25, wv: null, flac8: null, aura: 95.7, winPct: -44.4, win: "55.6% RAW · 72ms", na: true },
 ];
 
 // ============================================================
-// THEME TOGGLE (matching Adsorb)
+// GLOBAL UTILITIES: TOAST, SPARKS, FX TOGGLE, MICRO-TONES
 // ============================================================
 const htmlEl = document.documentElement;
+const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+let fxEnabled = !prefersReducedMotion;
+try {
+  const savedFx = localStorage.getItem("aura-fx");
+  if (savedFx === "off") fxEnabled = false;
+  if (savedFx === "on") fxEnabled = true;
+} catch (_) {}
+
+const toastWrap = document.getElementById("toast-wrap");
+function showToast(msg) {
+  const el = document.createElement("div");
+  el.className = "aura-toast";
+  el.textContent = msg;
+  toastWrap.appendChild(el);
+  while (toastWrap.children.length > 3) toastWrap.removeChild(toastWrap.firstChild);
+  setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity 0.2s"; setTimeout(() => el.remove(), 220); }, 2500);
+}
+
+const SPARK_COLORS = ["#FFDE59", "#FF90E8", "#8CFFFB", "#B2FF9E", "#FF5A5F", "#FF7A00"];
+function spawnSparks(x, y, count = 10, spread = 110) {
+  if (!fxEnabled) return;
+  for (let i = 0; i < count; i++) {
+    const pt = document.createElement("div");
+    pt.className = "spark-pt";
+    pt.style.left = `${x}px`;
+    pt.style.top = `${y}px`;
+    pt.style.background = SPARK_COLORS[(Math.random() * SPARK_COLORS.length) | 0];
+    document.body.appendChild(pt);
+    const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.5;
+    const dist = 28 + Math.random() * spread;
+    const dx = Math.cos(ang) * dist;
+    const dy = Math.sin(ang) * dist;
+    const rot = (Math.random() - 0.5) * 320;
+    const anim = pt.animate([
+      { transform: "translate(-50%, -50%) scale(1) rotate(0deg)", opacity: 1 },
+      { transform: `translate(calc(-50% + ${dx.toFixed(1)}px), calc(-50% + ${dy.toFixed(1)}px)) scale(0.2) rotate(${rot.toFixed(0)}deg)`, opacity: 0 },
+    ], { duration: 420 + Math.random() * 180, easing: "cubic-bezier(.16,1,.3,1)" });
+    anim.onfinish = () => pt.remove();
+  }
+}
+
+document.addEventListener("click", (e) => {
+  if (!fxEnabled) return;
+  if (e.target.closest("input, textarea, canvas")) return;
+  spawnSparks(e.clientX, e.clientY, e.target.closest("button, a, .arch-card, .stat-item") ? 9 : 4, e.target.closest("button, a") ? 72 : 42);
+}, { passive: true });
+
+// FX Toggle
+const fxToggle = document.getElementById("fx-toggle");
+function applyFxState() {
+  document.body.classList.toggle("fx-off", !fxEnabled);
+  fxToggle.classList.toggle("off", !fxEnabled);
+  fxToggle.textContent = fxEnabled ? "FX: ON" : "FX: OFF";
+  try { localStorage.setItem("aura-fx", fxEnabled ? "on" : "off"); } catch (_) {}
+}
+applyFxState();
+fxToggle.addEventListener("click", () => {
+  fxEnabled = !fxEnabled;
+  applyFxState();
+  showToast(fxEnabled ? "Parallax, 3D tilt & click FX enabled!" : "Motion FX paused (static mode).");
+});
+
+// Theme Toggle
 const darkToggle = document.getElementById("dark-toggle");
 const themeIcon = document.getElementById("theme-icon");
 function setTheme(dark) {
@@ -1699,18 +2423,109 @@ function setTheme(dark) {
 try { if (localStorage.getItem("aura-theme") === "dark") setTheme(true); } catch (_) {}
 darkToggle.addEventListener("click", () => setTheme(!htmlEl.classList.contains("dark")));
 
-// Scroll progress & sticky header
-const progressEl = document.getElementById("scroll-progress");
-const headerEl = document.getElementById("main-header");
-window.addEventListener("scroll", () => {
-  const h = document.documentElement.scrollHeight - window.innerHeight;
-  progressEl.style.width = h > 0 ? `${(window.scrollY / h) * 100}%` : "0%";
-  headerEl.classList.toggle("scrolled", window.scrollY > 24);
+// ============================================================
+// MULTI-LAYER GPU PARALLAX BACKGROUND + 3D CARD TILT
+// ============================================================
+const pxNodes = Array.from(document.querySelectorAll("#parallax-bg [data-px-scroll]")).map((el) => ({
+  el,
+  scroll: parseFloat(el.dataset.pxScroll || "0"),
+  mouse: parseFloat(el.dataset.pxMouse || "0"),
+  rot: parseFloat(el.dataset.pxRot || "0"),
+  spin: parseFloat(el.dataset.pxSpin || "0"),
+  isGrid: el.classList.contains("px-grid-layer") ? 22 : (el.classList.contains("px-grid-major") ? 110 : 0),
+  baseTop: 0,
+}));
+
+function measureParallaxBases() {
+  for (const n of pxNodes) {
+    if (n.isGrid > 0) continue;
+    const prev = n.el.style.transform;
+    n.el.style.transform = "none";
+    n.baseTop = n.el.getBoundingClientRect().top;
+    n.el.style.transform = prev;
+  }
+}
+measureParallaxBases();
+window.addEventListener("resize", measureParallaxBases, { passive: true });
+
+let targetScrollY = window.scrollY;
+let curScrollY = window.scrollY;
+let targetPxX = 0, targetPxY = 0, curPxX = 0, curPxY = 0;
+
+window.addEventListener("mousemove", (e) => {
+  targetPxX = (e.clientX / window.innerWidth - 0.5) * 2;
+  targetPxY = (e.clientY / window.innerHeight - 0.5) * 2;
 }, { passive: true });
 
-// Custom cursor + subtle ink trail (fine pointer desktop only)
+// Scroll progress, sticky header, back-to-top & active nav scroll-spy
+const progressEl = document.getElementById("scroll-progress");
+const headerEl = document.getElementById("main-header");
+const backTopBtn = document.getElementById("back-top");
+const navLinks = Array.from(document.querySelectorAll("nav.top-nav a.nav-link[data-sec]"));
+const spySections = navLinks.map((a) => ({ a, el: document.getElementById(a.dataset.sec) })).filter((x) => x.el);
+
+function onScrollUi() {
+  targetScrollY = window.scrollY;
+  const h = document.documentElement.scrollHeight - window.innerHeight;
+  progressEl.style.width = h > 0 ? `${(targetScrollY / h) * 100}%` : "0%";
+  headerEl.classList.toggle("scrolled", targetScrollY > 24);
+  backTopBtn.classList.toggle("show", targetScrollY > 420);
+
+  let activeId = "";
+  for (const s of spySections) {
+    if (s.el.getBoundingClientRect().top <= 180) activeId = s.el.id;
+  }
+  navLinks.forEach((a) => a.classList.toggle("active", a.dataset.sec === activeId));
+}
+window.addEventListener("scroll", onScrollUi, { passive: true });
+onScrollUi();
+backTopBtn.addEventListener("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
+
+function parallaxLoop() {
+  if (fxEnabled) {
+    curScrollY += (targetScrollY - curScrollY) * 0.14;
+    curPxX += (targetPxX - curPxX) * 0.08;
+    curPxY += (targetPxY - curPxY) * 0.08;
+    const vh = Math.max(window.innerHeight, 600);
+    const pad = 420;
+    const span = vh + pad * 2;
+    for (const n of pxNodes) {
+      if (n.isGrid > 0) {
+        const gx = ((-curPxX * n.mouse) % n.isGrid).toFixed(2);
+        const gy = (((-curScrollY * n.scroll) - curPxY * n.mouse) % n.isGrid).toFixed(2);
+        n.el.style.transform = `translate3d(${gx}px, ${gy}px, 0)`;
+      } else {
+        // Wrap strictly off-screen above/below viewport so items never pop mid-screen
+        const raw = n.baseTop - curScrollY * n.scroll + pad;
+        const wrapped = (((raw % span) + span) % span) - pad;
+        const dy = (wrapped - n.baseTop) - curPxY * n.mouse;
+        const dx = -curPxX * n.mouse;
+        const deg = n.rot + curScrollY * n.spin;
+        n.el.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) rotate(${deg.toFixed(1)}deg)`;
+      }
+    }
+  }
+  requestAnimationFrame(parallaxLoop);
+}
+requestAnimationFrame(parallaxLoop);
+
+// 3D pointer tilt on cards (fine pointer desktop only)
 const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 if (finePointer) {
+  document.querySelectorAll(".tilt-card").forEach((card) => {
+    card.addEventListener("mousemove", (e) => {
+      if (!fxEnabled) return;
+      const r = card.getBoundingClientRect();
+      const nx = (e.clientX - r.left) / r.width - 0.5;
+      const ny = (e.clientY - r.top) / r.height - 0.5;
+      card.style.transform = `perspective(950px) rotateX(${(-ny * 4.5).toFixed(2)}deg) rotateY(${(nx * 5.2).toFixed(2)}deg) translateY(-2px)`;
+    });
+    card.addEventListener("mouseleave", () => {
+      card.style.transform = "";
+    });
+  });
+
+  // Custom cursor + subtle ink trail
   const dot = document.getElementById("cursor-dot");
   const ring = document.getElementById("cursor-ring");
   const trailCanvas = document.getElementById("trail-canvas");
@@ -1724,12 +2539,14 @@ if (finePointer) {
   window.addEventListener("mousemove", (e) => {
     mx = e.clientX; my = e.clientY;
     dot.style.left = `${mx}px`; dot.style.top = `${my}px`;
-    trail.push({ x: mx, y: my, life: 1.0 });
-    if (trail.length > 18) trail.shift();
+    if (fxEnabled) {
+      trail.push({ x: mx, y: my, life: 1.0 });
+      if (trail.length > 18) trail.shift();
+    }
   }, { passive: true });
 
   document.addEventListener("mouseover", (e) => {
-    const hit = e.target.closest("a, button, input, .faq-q, canvas");
+    const hit = e.target.closest("a, button, input, .faq-q, canvas, .stat-item, .arch-card, .hero-chip, .hero-sticker, .word-hit, .m-item, .bar-line");
     dot.classList.toggle("expanded", !!hit);
     ring.classList.toggle("hover", !!hit);
   });
@@ -1754,6 +2571,75 @@ if (finePointer) {
 } else {
   document.body.classList.remove("custom-cursor-active");
 }
+
+// Micro-tone helper (only triggered by explicit user click!)
+let uiActx = null;
+function playUiTone(freq = 440, dur = 0.09) {
+  try {
+    const ctx = actx || uiActx || (uiActx = new (window.AudioContext || window.webkitAudioContext)());
+    if (ctx.state === "suspended") ctx.resume();
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = "triangle"; o.frequency.setValueAtTime(freq, ctx.currentTime);
+    g.gain.setValueAtTime(0.06, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
+    o.connect(g); g.connect(ctx.destination);
+    o.start(); o.stop(ctx.currentTime + dur + 0.01);
+  } catch (_) {}
+}
+
+// Brand mark click easter egg + color cycle
+const brandMark = document.getElementById("brand-mark");
+const markColors = ["#FFDE59", "#FF90E8", "#8CFFFB", "#B2FF9E", "#FF7A00"];
+let markClicks = 0;
+brandMark.addEventListener("click", (e) => {
+  e.preventDefault();
+  markClicks++;
+  brandMark.style.background = markColors[markClicks % markColors.length];
+  playUiTone(330 + (markClicks % 5) * 65, 0.1);
+  const r = brandMark.getBoundingClientRect();
+  spawnSparks(r.left + r.width / 2, r.top + r.height / 2, 12, 90);
+  if (markClicks === 5) showToast("AU unlocked ×5 — zero lossy bits were harmed.");
+});
+
+// Interactive Marquee (click badge to jump, click strip to reverse)
+const marquee = document.getElementById("brutal-marquee");
+marquee.addEventListener("click", (e) => {
+  const item = e.target.closest(".m-item");
+  if (item && item.dataset.jump) {
+    const target = document.querySelector(item.dataset.jump);
+    if (target) target.scrollIntoView({ behavior: "smooth" });
+    showToast(`Jumped to ${item.textContent.trim()}`);
+  } else {
+    marquee.classList.toggle("rev");
+    showToast(`Ticker direction: ${marquee.classList.contains("rev") ? "REVERSE" : "FORWARD"}`);
+  }
+});
+
+// Hero Sticker cycler, clickable words & inline highlight chips
+const heroSticker = document.getElementById("hero-sticker");
+const stickerTexts = [
+  "V0.2.1 · BITSTREAM V1.1 · ZERO-DEP WASM",
+  "277,862 BYTES WASM · 0 EXTERNAL CRATES",
+  "16/16 UNIT · 20/20 INT · CI GREEN",
+  "NO LOSSY TIERS · NO FORCED RESAMPLING",
+];
+let stickerIdx = 0;
+heroSticker.addEventListener("click", () => {
+  stickerIdx = (stickerIdx + 1) % stickerTexts.length;
+  heroSticker.textContent = stickerTexts[stickerIdx];
+  playUiTone(520 + stickerIdx * 70, 0.08);
+});
+document.querySelectorAll(".hero-title .word-hit").forEach((w) => {
+  w.addEventListener("click", () => {
+    w.classList.remove("pop");
+    void w.offsetWidth;
+    w.classList.add("pop");
+    playUiTone(parseFloat(w.dataset.note || "440"), 0.14);
+  });
+});
+document.querySelectorAll(".hero-chip").forEach((chip) => {
+  chip.addEventListener("click", () => showToast(`${chip.textContent}: ${chip.dataset.tip}`));
+});
 
 // Scroll reveal + stat counters
 const revealObs = new IntersectionObserver((entries) => {
@@ -1790,109 +2676,379 @@ window.addEventListener("load", revealVisibleOnJump);
 window.addEventListener("hashchange", () => setTimeout(revealVisibleOnJump, 60));
 window.addEventListener("scroll", revealVisibleOnJump, { passive: true });
 
-// Live Hero AFRM Frame Verification Stream
+// ============================================================
+// INTERACTIVE SIMULATED FRAME STREAM VISUALIZER
+// ============================================================
 const streamFeed = document.getElementById("stream-feed");
 const modes = ["LPC-16+rANS4", "M/S+LMS-24", "CrossFIR(lag=11)", "FPAR:RS(16:2)", "EXT_TREE(7.1.4)", "EXT_SPLIT+Rice5"];
 const tracks = ["pad", "drums", "bass", "crystal_arp", "sky_chime"];
-let frameNum = 1, sampleOff = 0;
+let frameNum = 1, sampleOff = 0, stPaused = false;
+const stSpeeds = [{ label: "1×", ms: 680 }, { label: "3×", ms: 220 }, { label: "BURST", ms: 75 }];
+let stSpeedIdx = 0, stTimer = null;
+
 function hex4() { return Math.floor(Math.random() * 65536).toString(16).padStart(4, "0"); }
+function appendStreamLine(html, cls = "") {
+  const line = document.createElement("div");
+  line.className = "stream-line" + (cls ? " " + cls : "");
+  line.innerHTML = html;
+  line.addEventListener("click", () => showToast(`[SIMULATED] ${line.textContent.trim()}`));
+  streamFeed.appendChild(line);
+  while (streamFeed.children.length > 12) streamFeed.removeChild(streamFeed.firstChild);
+}
 function pushStreamLine() {
   const tr = tracks[frameNum % tracks.length];
   const md = modes[(frameNum * 3) % modes.length];
-  const line = document.createElement("div");
-  line.className = "stream-line";
-  line.innerHTML = `<span class="t-tag">AFRM #${String(frameNum).padStart(3, "0")}</span> <span class="t-dim">${tr.padEnd(11, " ")}</span> @${String(sampleOff).padStart(6, "0")} <span class="t-mod">${md.padEnd(16, " ")}</span> <span class="t-ok">BLAKE3:${hex4()}…OK</span>`;
-  streamFeed.appendChild(line);
-  while (streamFeed.children.length > 12) streamFeed.removeChild(streamFeed.firstChild);
+  appendStreamLine(`<span class="t-tag">AFRM #${String(frameNum).padStart(3, "0")}</span> <span class="t-dim">${tr.padEnd(11, " ")}</span> @${String(sampleOff).padStart(6, "0")} <span class="t-mod">${md.padEnd(16, " ")}</span> <span class="t-ok">BLAKE3:${hex4()}…OK</span>`);
   frameNum = frameNum >= 470 ? 1 : frameNum + 1;
   sampleOff = frameNum === 1 ? 0 : (sampleOff + 4096) % 384000;
 }
+function restartStreamTimer() {
+  clearInterval(stTimer);
+  if (!stPaused) stTimer = setInterval(pushStreamLine, stSpeeds[stSpeedIdx].ms);
+}
+function toggleStreamPause() {
+  stPaused = !stPaused;
+  document.getElementById("stPauseBtn").textContent = stPaused ? "RESUME" : "PAUSE";
+  document.getElementById("stPauseBtn").classList.toggle("on", stPaused);
+  restartStreamTimer();
+}
+function injectSimRot() {
+  const bad = frameNum;
+  appendStreamLine(`⚠ AFRM #${String(bad).padStart(3, "0")} BIT-ROT DETECTED — BLAKE3-128 MISMATCH!`, "err");
+  playUiTone(165, 0.14);
+  setTimeout(() => {
+    appendStreamLine(`🛠 FPAR RS(16:2) RECONSTRUCTED AFRM #${String(bad).padStart(3, "0")} — BIT-EXACT OK`, "heal");
+    playUiTone(660, 0.1);
+  }, 650);
+}
 for (let i = 0; i < 11; i++) pushStreamLine();
-setInterval(pushStreamLine, 680);
+restartStreamTimer();
+document.getElementById("stSpeedBtn").addEventListener("click", (e) => {
+  stSpeedIdx = (stSpeedIdx + 1) % stSpeeds.length;
+  e.target.textContent = stSpeeds[stSpeedIdx].label;
+  restartStreamTimer();
+});
+document.getElementById("stPauseBtn").addEventListener("click", toggleStreamPause);
+document.getElementById("stDotPause").addEventListener("click", toggleStreamPause);
+document.getElementById("stRotBtn").addEventListener("click", injectSimRot);
+document.getElementById("stDotErr").addEventListener("click", injectSimRot);
+document.getElementById("stDotStep").addEventListener("click", () => { pushStreamLine(); playUiTone(580, 0.04); });
 
-// Benchmarks
-const benchList = document.getElementById("benchList");
-BENCHMARKS.forEach((b) => {
-  const wrap = document.createElement("div");
-  const bar = (label, kb, bg) => {
-    if (kb === null) {
-      return `<div class="bar-line"><span>${label}</span><div class="bar-track"></div><span style="color:#b91c1c;text-align:right;">UNSUPPORTED</span></div>`;
+// ============================================================
+// INTERACTIVE STATS STRIP BREAKDOWN DRAWER
+// ============================================================
+const STAT_DETAILS = {
+  flac: { title: "COMPRESSION WINS (6.0s synthetic masters)", body: "16/44.1: 407.0 KB vs FLAC -8 (427.6 KB, -4.83%) &amp; WV -hx (429.3 KB, -5.19%). Haas 24/48: 929.8 KB vs FLAC -8 (975.0 KB, -4.64%) &amp; WV -hx (998.0 KB, -6.83%). Hot 32f/96: 2,613.5 KB vs WV -hx (2,700.8 KB, -3.23%; FLAC N/A)." },
+  wasm: { title: "ZERO-DEP WASM DECODER (277,862 bytes)", body: "Compiled straight from Rust with wasm32-unknown-unknown + cdylib (no wasm-bindgen, no JS glue libs). Exports: aura_alloc, aura_free, aura_last_error, aura_inspect_json, aura_decode_binaural_f32, aura_repair." },
+  fmt: { title: "6 NATIVE BIT-EXACT FORMATS", body: "Int16, Int24, Int32, IEEE-754 Float32 (preserves >0 dBFS, -0.0, subnormals, Inf, NaN), IEEE-754 Float64, and 1-bit DSD64–DSD512 (.dsf via Order-10 adaptive binary arithmetic coding + stereo XOR)." },
+  crates: { title: "ZERO EXTERNAL CRATES (Cargo.toml [dependencies] = empty)", body: "Hand-rolled pure Rust: BLAKE3-256/128, Cauchy Reed-Solomon GF(2^8), 32-bit rANS, Golomb-Rice, Levinson-Durbin &amp; Burg LPC, Integer LMS, Order-10 DSD AC, radix-2 FFT, UDP OSC 1.0, WAV/RF64/DSF I/O." },
+};
+let activeStatKey = null;
+const statDetailEl = document.getElementById("stat-detail");
+const statDetailBody = document.getElementById("stat-detail-body");
+document.querySelectorAll(".stat-item[data-stat]").forEach((card) => {
+  const open = () => {
+    const k = card.dataset.stat;
+    if (activeStatKey === k) {
+      activeStatKey = null;
+      statDetailEl.classList.remove("open");
+      card.classList.remove("active");
+      return;
     }
-    const pct = Math.min(100, (kb / b.raw) * 100);
-    return `<div class="bar-line"><span>${label}</span><div class="bar-track"><div class="bar-fill" style="width:${pct.toFixed(1)}%;background:${bg};"></div></div><span style="text-align:right;">${kb.toFixed(1)} KB (${pct.toFixed(0)}%)</span></div>`;
+    activeStatKey = k;
+    document.querySelectorAll(".stat-item").forEach((c) => c.classList.toggle("active", c === card));
+    const d = STAT_DETAILS[k];
+    statDetailBody.innerHTML = `<div><strong>${d.title}</strong> — ${d.body}</div><button class="brutal-btn color-yellow btn-small" id="statCloseBtn">CLOSE ✕</button>`;
+    statDetailEl.classList.add("open");
+    document.getElementById("statCloseBtn").onclick = () => {
+      activeStatKey = null;
+      statDetailEl.classList.remove("open");
+      document.querySelectorAll(".stat-item").forEach((c) => c.classList.remove("active"));
+    };
   };
-  wrap.innerHTML = `
-    <div class="bench-row-head"><strong>${b.name}</strong><span class="bench-win${b.na ? " na" : ""}">${b.win}</span></div>
-    ${bar("Raw PCM", b.raw, "#d1d5db")}
-    ${bar("WV -hx", b.wv, "#FF90E8")}
-    ${bar("FLAC -8", b.flac8, "#FFDE59")}
-    ${bar("AURA v0.2", b.aura, "#B2FF9E")}
-  `;
-  benchList.appendChild(wrap);
+  card.addEventListener("click", open);
+  card.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
 });
 
-// FAQ Accordion
-document.querySelectorAll(".faq-q").forEach((btn) => {
+// ============================================================
+// INTERACTIVE BENCHMARKS (Mode, Sort, Codec Filter, Hover Tip)
+// ============================================================
+let benchMode = "pct";
+let benchSort = "default";
+const hiddenCodecs = new Set();
+const benchList = document.getElementById("benchList");
+const benchTooltip = document.getElementById("bench-tooltip");
+
+function renderBenchmarks() {
+  benchList.innerHTML = "";
+  const items = BENCHMARKS.slice();
+  if (benchSort === "win") items.sort((a, b) => a.winPct - b.winPct);
+  if (benchSort === "small") items.sort((a, b) => (a.aura / a.raw) - (b.aura / b.raw));
+
+  items.forEach((b) => {
+    const wrap = document.createElement("div");
+    const maxKb = b.raw;
+    const bar = (label, kb, bg) => {
+      const dim = hiddenCodecs.has(label) ? " dimmed" : "";
+      if (kb === null) {
+        return `<div class="bar-line${dim}" data-tip="${label}: unsupported by format"><span>${label}</span><div class="bar-track"></div><span style="color:#b91c1c;text-align:right;">UNSUPPORTED</span></div>`;
+      }
+      const pct = Math.min(100, (kb / maxKb) * 100);
+      const kbps = Math.round((kb * 1024 * 8) / (b.dur * 1000));
+      const rightTxt = benchMode === "kb" ? `${kb.toFixed(1)} KB` : `${pct.toFixed(1)}% (${kbps}k)`;
+      const tip = `${label} · ${kb.toFixed(1)} KB (${pct.toFixed(2)}% of raw · ~${kbps} kbps)`;
+      return `<div class="bar-line${dim}" data-tip="${tip}"><span>${label}</span><div class="bar-track"><div class="bar-fill" style="width:${pct.toFixed(1)}%;background:${bg};"></div></div><span style="text-align:right;">${rightTxt}</span></div>`;
+    };
+    wrap.innerHTML = `
+      <div class="bench-row-head"><strong>${b.name}</strong><span class="bench-win${b.na ? " na" : ""}">${b.win}</span></div>
+      ${bar("Raw PCM", b.raw, "#d1d5db")}
+      ${bar("WV -hx", b.wv, "#FF90E8")}
+      ${bar("FLAC -8", b.flac8, "#FFDE59")}
+      ${bar("AURA v0.2.1", b.aura, "#B2FF9E")}
+    `;
+    benchList.appendChild(wrap);
+  });
+
+  benchList.querySelectorAll(".bar-line").forEach((line) => {
+    line.addEventListener("mousemove", (e) => {
+      benchTooltip.style.display = "block";
+      benchTooltip.textContent = line.dataset.tip;
+      benchTooltip.style.left = `${Math.min(window.innerWidth - 280, e.clientX + 14)}px`;
+      benchTooltip.style.top = `${Math.max(12, e.clientY - 38)}px`;
+    });
+    line.addEventListener("mouseleave", () => { benchTooltip.style.display = "none"; });
+    line.addEventListener("click", () => showToast(line.dataset.tip));
+  });
+}
+renderBenchmarks();
+
+document.querySelectorAll("[data-bmode]").forEach((btn) => {
   btn.addEventListener("click", () => {
-    const item = btn.parentElement;
-    item.classList.toggle("open");
+    benchMode = btn.dataset.bmode;
+    document.querySelectorAll("[data-bmode]").forEach((x) => x.classList.toggle("active", x === btn));
+    renderBenchmarks();
+  });
+});
+document.querySelectorAll("[data-bsort]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    benchSort = btn.dataset.bsort;
+    document.querySelectorAll("[data-bsort]").forEach((x) => x.classList.toggle("active", x === btn));
+    renderBenchmarks();
+  });
+});
+document.querySelectorAll("#bench-legend [data-codec]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const c = btn.dataset.codec;
+    if (hiddenCodecs.has(c)) hiddenCodecs.delete(c); else hiddenCodecs.add(c);
+    btn.classList.toggle("dimmed", hiddenCodecs.has(c));
+    renderBenchmarks();
   });
 });
 
-// Copy Buttons & Interactive Mini-Terminal
-document.getElementById("copy-btn").addEventListener("click", async (e) => {
-  const cmd = "git clone https://github.com/The-Masked-Bear/aura.git && cd aura && cargo build --release && ./target/release/aura verify docs/orbital_horizon_fec.aura --stream";
-  try { await navigator.clipboard.writeText(cmd); } catch (_) {}
+// ============================================================
+// INTERACTIVE ENGINEERING BENTO MODAL
+// ============================================================
+const SPEC_DATA = {
+  crossfir: {
+    title: "Lag-Centered ±96-Tap Cross-FIR & MST 7.1.4 Tree",
+    file: "src/codec.rs",
+    tags: ["Bitstream v1.1", "EXT_TREE (0x02)", "EXT_SPLIT (0x01)", "-4.64% vs FLAC"],
+    desc: "Acoustic spaced-microphone recordings introduce sub-millisecond arrival delays that destroy naive Mid/Side correlation. AURA runs a strided cross-correlation scan across ±96 samples, centers a compact 7–11 tap causal integer FIR on the peak lag, and—for 3+ channel integer layouts—builds a greedy spanning decorrelation tree (EXT_TREE) with quantized Q8 edge weights.",
+    bullets: [
+      "EXT_SPLIT automatically splits transient blocks into adaptive power-of-two sub-blocks.",
+      "Gated behind EXT_FLAG_BIT (0x80) so v1.0 streams stay 100% backward-compatible.",
+      "Beats FLAC -8 by -4.64% and WavPack -hx by -6.83% on spaced-mic Haas 24/48.",
+    ],
+  },
+  zerodeps: {
+    title: "Zero External Crates & 272 KB WASM C-ABI",
+    file: "src/wasm.rs",
+    tags: ["0 Dependencies", "277,862 Bytes", "Rust 1.78+", "wasm32-unknown-unknown"],
+    desc: "Every cryptographic primitive, entropy coder, FEC matrix inverter, FFT, DSD coder, OSC listener, and container parser is written from scratch in safe, audited pure Rust. No wasm-bindgen bloat or transitive crate supply-chain surface.",
+    bullets: [
+      "Exports: aura_alloc, aura_free, aura_last_error, aura_inspect_json, aura_decode_binaural_f32, aura_repair.",
+      "Box<[u8]> exact allocation symmetry verified on every free.",
+      "Hostile empty/short/u64::MAX/truncated inputs return 0n + error string with zero WASM traps.",
+    ],
+  },
+  fec: {
+    title: "3-Tier BLAKE3 Integrity & Cauchy Reed-Solomon FEC",
+    file: "src/fec.rs",
+    tags: ["GF(2⁸) / 0x11D", "FPAR Chunk", "BLAKE3-128 & 256", "Bit-Exact Repair"],
+    desc: "Every AFRM chunk carries its own BLAKE3-128 digest, AHDR holds per-track and aggregate BLAKE3-256 hashes, and END! signs the entire file. With --parity K:P, FPAR emits systematic Cauchy Reed-Solomon parity shards without touching audio payloads.",
+    bullets: [
+      "Recovers up to P wiped/corrupted frames per stripe via GF(2^8) matrix inversion.",
+      "Cleanly refuses recovery above P (try the 3F! button inside #wasm-lab!).",
+      "Official BLAKE3-team chunk-boundary vectors (1..8192 bytes) verified in unit tests.",
+    ],
+  },
+  floatdsd: {
+    title: "Bit-Exact IEEE-754 Float32/64 & Lossless DSD64–512",
+    file: "src/float_lift.rs",
+    tags: ["to_bits() Exact", ">0 dBFS Safe", "DSD1 Chunk", "55.6% Raw DSD64"],
+    desc: "Floating-point frames scan for a dominant reference exponent e_ref, shift normal samples onto a predictable integer grid, store LSB tails in low_bits, and route -0.0, subnormals, Inf, and custom NaN payloads to a sparse exception table. DSD64–512 (.dsf) packs via stereo L^R XOR and Order-10 adaptive binary arithmetic coding.",
+    bullets: [
+      "Preserves +3.8 dBFS unclipped peaks (beats WavPack -hx by -3.23% on 32f/96 kHz).",
+      "Strict DSF header, fmt_version, block_size, and 1 GiB cap guard against malformed files.",
+      "Guaranteed bit-exact roundtrip across pathological IEEE-754 edge cases.",
+    ],
+  },
+  rans: {
+    title: "Multi-Threaded Integer LMS, 4-Subbucket rANS & Bounded-RAM Streaming",
+    file: "src/rans.rs",
+    tags: ["i64/i128 Causal", "32-bit rANS", "~2.4× Faster", "Disk-Spooled SEEK"],
+    desc: "Stage 1 removes stationary harmonics with windowed Levinson-Durbin / Burg LPC (up to order 32). Stage 2 runs purely integer causal LMS so encoder & decoder remain mathematically identical across x86_64, ARM64, and WASM. Residuals compete between 4-subbucket context rANS and partitioned Golomb-Rice.",
+    bullets: [
+      "std::thread::scope parallelizes independent AFRM frame encodes (~2.4× speedup on 4 cores).",
+      "encode --stream spools 32-byte SEEK entries to disk with a Drop cleanup guard and preserves META.",
+      "verify --stream checks per-track + aggregate BLAKE3-256 while hashing metadata/unknown chunks in a 64 KB buffer.",
+    ],
+  },
+  hrtf: {
+    title: "Overlap-Add FFT HRIR, AmbiX HOA & Live OSC Head-Tracking",
+    file: "src/hrtf.rs",
+    tags: ["252 Directions", ".ahri Loader", "AmbiX ACN/SN3D", "UDP OSC 1.0"],
+    desc: "Pure-Rust radix-2 Cooley-Tukey FFT drives overlap-add binaural convolution against a built-in analytical/parametric pinna HRIR model (zero third-party dataset baggage) or user-supplied measured .ahri banks. HoaOrder1/2/3 beds decode over a 14-direction elevated AmbiX virtual dome.",
+    bullets: [
+      "render_document_live streams 512-frame blocks with continuous delay/filter/FFT/DRC state.",
+      "OscTracker accepts /head/pose, /aura/listener/ypr, /tracking/euler, and /quaternion (rejects NaN/Inf).",
+      "Mismatched HRIR sample rates and unsupported Custom downmix layouts return explicit errors.",
+    ],
+  },
+};
+const specModal = document.getElementById("spec-modal");
+function openSpecModal(key) {
+  const s = SPEC_DATA[key];
+  if (!s) return;
+  document.getElementById("modalTitle").textContent = s.title;
+  document.getElementById("modalMeta").innerHTML = s.tags.map((t) => `<span class="modal-chip">${t}</span>`).join("");
+  document.getElementById("modalBody").innerHTML = `<p>${s.desc}</p><ul class="modal-list">${s.bullets.map((b) => `<li>${b}</li>`).join("")}</ul>`;
+  document.getElementById("modalLink").href = `https://github.com/The-Masked-Bear/aura/blob/main/${s.file}`;
+  specModal.classList.add("open");
+  playUiTone(480, 0.06);
+}
+function closeSpecModal() { specModal.classList.remove("open"); }
+document.getElementById("modalClose").addEventListener("click", closeSpecModal);
+specModal.addEventListener("click", (e) => { if (e.target === specModal) closeSpecModal(); });
+document.querySelectorAll(".arch-card[data-spec]").forEach((card) => {
+  card.addEventListener("click", () => openSpecModal(card.dataset.spec));
+  card.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openSpecModal(card.dataset.spec); } });
+});
+
+// ============================================================
+// INTERACTIVE FAQ (Live Search, Expand/Collapse All, aria)
+// ============================================================
+const faqItems = Array.from(document.querySelectorAll("#faq-list .faq-item"));
+faqItems.forEach((item) => {
+  const btn = item.querySelector(".faq-q");
+  btn.addEventListener("click", () => {
+    const open = item.classList.toggle("open");
+    btn.setAttribute("aria-expanded", String(open));
+  });
+});
+const faqSearch = document.getElementById("faq-search");
+const faqEmpty = document.getElementById("faq-empty");
+faqSearch.addEventListener("input", () => {
+  const q = faqSearch.value.trim().toLowerCase();
+  let visible = 0;
+  faqItems.forEach((item) => {
+    const hit = !q || item.textContent.toLowerCase().includes(q);
+    item.classList.toggle("hidden", !hit);
+    if (hit) {
+      visible++;
+      if (q) { item.classList.add("open"); item.querySelector(".faq-q").setAttribute("aria-expanded", "true"); }
+    }
+  });
+  faqEmpty.style.display = visible === 0 ? "block" : "none";
+});
+document.getElementById("faq-expand").addEventListener("click", () => {
+  faqItems.forEach((i) => { i.classList.add("open"); i.querySelector(".faq-q").setAttribute("aria-expanded", "true"); });
+});
+document.getElementById("faq-collapse").addEventListener("click", () => {
+  faqItems.forEach((i) => { i.classList.remove("open"); i.querySelector(".faq-q").setAttribute("aria-expanded", "false"); });
+});
+
+// ============================================================
+// COPY BUTTONS, MOCK TERMINAL (History + Tab Complete + Chips)
+// ============================================================
+async function copyText(txt, toastMsg) {
+  try { await navigator.clipboard.writeText(txt); } catch (_) {}
+  showToast(toastMsg);
+}
+document.getElementById("copy-btn").addEventListener("click", (e) => {
+  copyText("git clone https://github.com/The-Masked-Bear/aura.git && cd aura && cargo build --release && ./target/release/aura verify docs/orbital_horizon_fec.aura --stream", "Quickstart command copied!");
   e.target.textContent = "[ COPIED! ]";
   setTimeout(() => (e.target.textContent = "[ COPY ]"), 1400);
 });
-document.getElementById("copy-hash-btn").addEventListener("click", async (e) => {
-  try { await navigator.clipboard.writeText(document.getElementById("master-hash").textContent); } catch (_) {}
+document.getElementById("copy-hash-btn").addEventListener("click", (e) => {
+  copyText(document.getElementById("master-hash").textContent, "Master BLAKE3-256 hash copied!");
   e.target.textContent = "[ COPIED! ]";
   setTimeout(() => (e.target.textContent = "[ COPY HASH ]"), 1400);
 });
+document.getElementById("master-hash").addEventListener("click", () => {
+  copyText(document.getElementById("master-hash").textContent, "Master BLAKE3-256 hash copied!");
+});
+
+const MASTER_HASH_HEX = document.getElementById("master-hash").textContent.trim();
+const hashStrip = document.getElementById("hash-strip");
+for (let i = 0; i < 32; i++) {
+  const bHex = MASTER_HASH_HEX.slice(i * 2, i * 2 + 2);
+  const bVal = parseInt(bHex, 16);
+  const cell = document.createElement("div");
+  cell.className = "hash-byte";
+  cell.style.background = `hsl(${Math.round((bVal / 255) * 320)}, 88%, ${48 + (bVal % 18)}%)`;
+  cell.title = `Byte[${i}] = 0x${bHex} (${bVal})`;
+  cell.addEventListener("click", () => showToast(`BLAKE3 byte[${i}] = 0x${bHex} (bin ${bVal.toString(2).padStart(8, "0")})`));
+  hashStrip.appendChild(cell);
+}
 
 const termInput = document.getElementById("term-input");
 const termOutput = document.getElementById("term-output");
 const termContainer = document.getElementById("term-container");
 const termBox = document.getElementById("terminal-box");
+const TERM_CMDS = ["help", "verify", "repair", "wasm", "dsd", "info", "bench", "hash", "audit", "projects", "matrix", "bear", "clear"];
+const termHistory = [];
+let termHistIdx = -1;
+
 function termPrint(html) {
   const d = document.createElement("div");
   d.innerHTML = html;
   termOutput.appendChild(d);
   termContainer.scrollTop = termContainer.scrollHeight;
 }
-termInput.addEventListener("keydown", (e) => {
-  if (e.key !== "Enter") return;
-  const raw = termInput.value.trim();
-  const cmd = raw.toLowerCase();
-  termInput.value = "";
-  if (!raw) return;
+function runTermCmd(raw) {
+  const cmd = raw.trim().toLowerCase();
+  if (!cmd) return;
+  termHistory.unshift(raw.trim());
+  termHistIdx = -1;
   termPrint(`<span class="prompt">&gt;</span><span class="cy">${raw.replace(/</g, "&lt;")}</span>`);
   switch (cmd) {
     case "help":
-      termPrint(`Commands: <span class="cmd-hi">verify</span> <span class="cmd-hi">repair</span> <span class="cmd-hi">wasm</span> <span class="cmd-hi">dsd</span> <span class="cmd-hi">info</span> <span class="cmd-hi">bench</span> <span class="cmd-hi">hash</span> <span class="cmd-hi">projects</span> <span class="cmd-hi">matrix</span> <span class="cmd-hi">bear</span> <span class="cmd-hi">clear</span>`);
+      termPrint(`Commands: ${TERM_CMDS.map((c) => `<span class="cmd-hi">${c}</span>`).join(" ")}`);
       break;
     case "verify":
-      termPrint(`<span class="ok">PASS (stream)</span> docs/orbital_horizon_fec.aura verified in 0.36s (510 chunks, 470 frames, 30 FPAR stripes, bounded RAM)`);
+      termPrint(`<span class="ok">PASS (stream)</span> docs/orbital_horizon_fec.aura verified in 0.41s (510 chunks, 470 frames, 30 FPAR stripes, bounded RAM)`);
       break;
     case "repair":
       termPrint(`<span class="ok">HEALED</span> corrupt.aura → healed.aura in 0.46s (2 AFRM frames reconstructed via Cauchy RS over GF(2^8), END! re-signed, BLAKE3-256 restored)`);
       break;
     case "wasm":
-      termPrint(`aura_decoder.wasm: <span class="cy">272 KB</span> zero-dependency wasm32-unknown-unknown binary. Scroll up to <span class="cmd-hi">#wasm-lab</span> to test it live!`);
+      termPrint(`aura_decoder.wasm: <span class="cy">272 KB (277,862 B)</span> zero-dependency wasm32-unknown-unknown binary. Scroll up to <span class="cmd-hi">#wasm-lab</span> to test it live!`);
       break;
     case "dsd":
       termPrint(`DSD1 (DSD64–DSD512): Order-10 adaptive binary arithmetic coder + stereo L^R XOR. DSD64 demo: 172.3 KB → <span class="ok">95.7 KB (55.6% raw)</span> in 72ms.`);
       break;
     case "info":
-      termPrint(`AURA v0.2 (Bitstream v1.1) | 24-bit/48kHz | 5 discrete tracks | 30 FPAR RS(16:2) stripes | 2 moving 3D objects (34 keyframes) | 8.06 MB → 1.73 MB w/ FEC`);
+      termPrint(`AURA v0.2.1 (Bitstream v1.1) | 24-bit/48kHz | 5 discrete tracks | 30 FPAR RS(16:2) stripes | 2 moving 3D objects (34 keyframes) | 8.06 MB → 1.73 MB w/ FEC`);
       break;
     case "bench":
       termPrint(`16/44.1: <span class="ok">-4.83%</span> FLAC-8 / <span class="ok">-5.19%</span> WV-hx | 24/96: <span class="ok">-0.43%</span> / <span class="ok">-4.30%</span> | Haas: <span class="ok">-4.64%</span> / <span class="ok">-6.83%</span> | 32f/96: <span class="ok">-3.23%</span> WV (FLAC N/A) | DSD64: <span class="cy">55.6% raw</span>`);
       break;
     case "hash":
-      termPrint(`MASTER BLAKE3-256: <span class="ok">8d4a9f74325d2b6381f3144cbc001ae698d27d6b9eb3ab9213c2a78c9d34e376</span>`);
+      termPrint(`MASTER BLAKE3-256: <span class="ok">${MASTER_HASH_HEX}</span>`);
+      break;
+    case "audit":
+      termPrint(`<span class="ok">v0.2.1 AUDIT CLOSED:</span> AUR-01..AUR-13 fixed · 16/16 unit + 20/20 integration tests · CI (Linux + macOS-15) &amp; Release Artifacts green.`);
       break;
     case "projects":
       termPrint(`Adsorb (ESP32-S3 DNS) · OFFSET (Terminal Agent) · WiFi_Sense (802.11 CSI) · AURA (Lossless 3D Audio)`);
@@ -1910,6 +3066,84 @@ termInput.addEventListener("keydown", (e) => {
     default:
       termPrint(`<span class="dim">Unknown command '${raw.replace(/</g, "&lt;")}'. Try 'help'.</span>`);
   }
+}
+termInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    const val = termInput.value;
+    termInput.value = "";
+    runTermCmd(val);
+  } else if (e.key === "Tab") {
+    e.preventDefault();
+    const q = termInput.value.trim().toLowerCase();
+    const hit = TERM_CMDS.find((c) => c.startsWith(q));
+    if (hit) termInput.value = hit;
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    if (termHistory.length > 0 && termHistIdx + 1 < termHistory.length) {
+      termHistIdx++;
+      termInput.value = termHistory[termHistIdx];
+    }
+  } else if (e.key === "ArrowDown") {
+    e.preventDefault();
+    if (termHistIdx > 0) {
+      termHistIdx--;
+      termInput.value = termHistory[termHistIdx];
+    } else {
+      termHistIdx = -1;
+      termInput.value = "";
+    }
+  }
+});
+document.querySelectorAll("#cmd-chips .cmd-chip").forEach((chip) => {
+  chip.addEventListener("click", () => runTermCmd(chip.dataset.cmd));
+});
+document.getElementById("termDotClear").addEventListener("click", () => runTermCmd("clear"));
+document.getElementById("termDotMatrix").addEventListener("click", () => runTermCmd("matrix"));
+document.getElementById("termDotRand").addEventListener("click", () => {
+  const pool = ["verify", "repair", "audit", "bench", "dsd", "bear"];
+  runTermCmd(pool[(Math.random() * pool.length) | 0]);
+});
+
+// Interactive Byte-Level Chunk Inspector
+const CHUNKS = {
+  AHDR: { hex: "0x41484452", title: "Stream Header Chunk (Required, Unique)", desc: "Defines bitstream version (1.0/1.1), sample rate, sample format (Int16–Float64), total frame count, block size (16..=65536), bed layout, track descriptors, and canonical master BLAKE3-256 hash. Duplicate AHDR chunks are rejected.", wire: "[u8 maj][u8 min][u16 flags][u32 sr][u8 fmt][u64 total_frames][u32 blk][u8 layout][u16 bed_ch][u32 track_cnt][32B blake3][tracks...]" },
+  META: { hex: "0x4D455441", title: "UTF-8 Tag Map Chunk", desc: "Key-value album/track metadata (title, artist, format). Preserved automatically even in --stream mode when passed via --title / --artist.", wire: "[varint count] repeat count: [varint key_len][utf8 key][varint val_len][utf8 val]" },
+  STEM: { hex: "0x5354454D", title: "Interactive Stem Roles (3 Stems in Demo)", desc: "Declares discrete lossless stems (pad, drums, bass) with role enums, track_id links, default gain, and mute flags for non-destructive mixing.", wire: "[u32 count] repeat: [u32 id][u32 track_id][str name][u8 role][f32 default_gain][u8 muted]" },
+  OBJD: { hex: "0x4F424A44", title: "3D Audio Object Definitions (2 Objects)", desc: "Links discrete mono/multi-channel lossless tracks to spatial 3D objects (crystal_arp, sky_chime) with default spherical coordinates, spread, gain, and room send.", wire: "[u32 count] repeat: [u32 id][u32 track_id][str name][str cat][f32 az, el, dist, spread, gain, room]" },
+  OBJM: { hex: "0x4F424A4D", title: "Sample-Accurate Object Motion Keyframes (34)", desc: "Automates object coordinates over exact PCM frame offsets with Step, Linear, or Cubic smoothstep interpolation.", wire: "[u32 count] repeat: [u32 obj_id][u64 frame][u8 interp][f32 az, el, dist, spread, gain, room]" },
+  DRCP: { hex: "0x44524350", title: "Non-Destructive DRC Profiles (3 Profiles)", desc: "Embeds playback-side dynamic range profiles (reference = strictly bypassed, cinema, night) without ever altering the master audio bits.", wire: "[u32 count] repeat: [str name][str desc][f32 thresh_db, ratio, knee_db, attack_ms, release_ms, makeup_db]" },
+  CHAP: { hex: "0x43484150", title: "Sample-Accurate Chapters (4 Chapters)", desc: "Exact frame-indexed chapter markers for instant navigation across long archival concerts or albums.", wire: "[u32 count] repeat: [u64 start_frame][str title]" },
+  LYRC: { hex: "0x4C595243", title: "Synchronized Lyrics (4 Lines)", desc: "Frame-locked UTF-8 lyric spans displayed live during playback.", wire: "[u32 count] repeat: [u64 start_frame][u64 end_frame][str text]" },
+  PEAK: { hex: "0x5045414B", title: "Precomputed Waveform Peaks (200 Bins)", desc: "Compact min/max i16 overview bins enabling instant waveform rendering without decoding audio frames. Drives the canvas right above!", wire: "[u32 samples_per_bin][u32 bin_count] repeat: [i16 min][i16 max]" },
+  AFRM: { hex: "0x4146524D", title: "Lossless Compressed Audio Frame (470 × BLAKE3-128)", desc: "One independently seekable block per track (v1.0 or v1.1 EXT_SPLIT/EXT_TREE), verified by its own BLAKE3-128 digest over canonical little-endian PCM bytes.", wire: "[u32 track_id][u64 sample_offset][u32 frame_count][16B BLAKE3-128][codec payload...]" },
+  FPAR: { hex: "0x46504152", title: "Cauchy Reed-Solomon Parity Stripe (30 × RS 16:2)", desc: "Optional v1.1 self-healing chunk protecting K consecutive AFRM chunks with P parity shards over GF(2^8) (0x11D). Audio stays 100% unmodified.", wire: "[u32 stripe_id][u32 first_frame_idx][u8 k][u8 p][k × u32 orig_len][p × shard_bytes]" },
+  DSD1: { hex: "0x44534431", title: "Lossless 1-Bit DSD64–DSD512 Stream (Optional)", desc: "Packs native Sony .dsf 1-bit delta-sigma audio via stereo L^R XOR decorrelation + Order-10 adaptive binary arithmetic coding with BLAKE3-256 verification.", wire: "[u32 sr][u16 ch][u64 ch_byte_len][u32 block_size][32B blake3][AC payload...]" },
+  SEEK: { hex: "0x5345454B", title: "O(log N) Random-Access Seek Table", desc: "Maps (track_id, sample_offset, frame_count) to exact byte offsets. Spooled to disk during encode --stream; read_seek_slice validates contiguous coverage.", wire: "[u32 count] repeat: [u32 track_id][u64 sample_offset][u32 frame_count][u64 byte_offset][u64 chunk_total_len]" },
+  "END!": { hex: "0x454E4421", title: "Integrity Footer Digest (48 Bytes)", desc: "Located at the tail of every .aura file: points to SEEK and seals the entire byte prefix [0..END!) with a cryptographic BLAKE3-256 digest.", wire: "[u64 seek_offset][u64 seek_len][32B BLAKE3-256 prefix digest]" },
+};
+function selectChunk(code) {
+  const c = CHUNKS[code];
+  if (!c) return;
+  document.querySelectorAll("#chunk-grid .chunk-pill").forEach((p) => p.classList.toggle("active", p.dataset.chunk === code));
+  document.getElementById("ciFourcc").innerHTML = `${code}<span>${c.hex}</span>`;
+  document.getElementById("ciTitle").textContent = c.title;
+  document.getElementById("ciDesc").textContent = c.desc;
+  document.getElementById("ciWire").textContent = c.wire;
+}
+document.querySelectorAll("#chunk-grid .chunk-pill").forEach((btn) => {
+  btn.addEventListener("click", () => { selectChunk(btn.dataset.chunk); playUiTone(620, 0.05); });
+});
+
+// Footer title confetti easter egg
+document.getElementById("footer-title").addEventListener("click", (e) => {
+  const r = e.target.getBoundingClientRect();
+  spawnSparks(r.left + r.width * 0.25, r.top + r.height / 2, 16, 160);
+  spawnSparks(r.left + r.width * 0.5, r.top + r.height / 2, 18, 190);
+  spawnSparks(r.left + r.width * 0.75, r.top + r.height / 2, 16, 160);
+  playUiTone(523.25, 0.12);
+  setTimeout(() => playUiTone(659.25, 0.12), 70);
+  setTimeout(() => playUiTone(783.99, 0.2), 140);
+  showToast("OWN EVERY BIT. Zero lossy compromises!");
 });
 
 // ============================================================
@@ -1922,6 +3156,7 @@ let playTime = 0.0;
 let lastRaf = performance.now();
 let selectedObj = "crystal_arp";
 let draggingObj = null;
+let headYawDeg = 0;
 
 const poses = {
   crystal_arp: { az: -60, el: 10, dist: 1.4, color: "#8CFFFB" },
@@ -1974,19 +3209,29 @@ function renderDrc() {
     const btn = document.createElement("button");
     btn.className = "drc-btn" + (activeDrc === p.id ? " active" : "");
     btn.innerHTML = `<strong>${p.name}</strong><small>${p.sub}</small>`;
-    btn.onclick = () => { activeDrc = p.id; renderDrc(); applyLiveDrc(); };
+    btn.onclick = () => { activeDrc = p.id; renderDrc(); applyLiveDrc(); showToast(`DRC profile: ${p.name}`); };
     drcGrid.appendChild(btn);
   });
 }
 renderDrc();
 
-let actx = null, stemGains = {}, panners = {}, drcComp = null, drcMakeup = null, noiseBuf = null, schedTimer = null, nextStepIdx = 0;
+let actx = null, masterOut = null, stemGains = {}, panners = {}, drcComp = null, drcMakeup = null, noiseBuf = null, schedTimer = null, nextStepIdx = 0;
+let analyserL = null, analyserR = null, vuBufL = null, vuBufR = null;
 
 function ensureAudio() {
   if (actx) return;
   actx = new (window.AudioContext || window.webkitAudioContext)();
-  const masterOut = actx.createGain();
+  masterOut = actx.createGain();
   masterOut.gain.value = 0.85;
+
+  const splitter = actx.createChannelSplitter(2);
+  analyserL = actx.createAnalyser(); analyserR = actx.createAnalyser();
+  analyserL.fftSize = 256; analyserR.fftSize = 256;
+  vuBufL = new Uint8Array(analyserL.frequencyBinCount);
+  vuBufR = new Uint8Array(analyserR.frequencyBinCount);
+  masterOut.connect(splitter);
+  splitter.connect(analyserL, 0);
+  splitter.connect(analyserR, 1);
   masterOut.connect(actx.destination);
 
   drcComp = actx.createDynamicsCompressor();
@@ -2018,6 +3263,24 @@ function ensureAudio() {
   updateLiveGains();
   applyLiveDrc();
   applyLivePanners();
+  applyListenerYaw();
+}
+
+function applyListenerYaw() {
+  if (!actx || !actx.listener) return;
+  const rad = headYawDeg * Math.PI / 180;
+  const fx = Math.sin(rad), fz = -Math.cos(rad);
+  if (actx.listener.forwardX) {
+    const now = actx.currentTime;
+    actx.listener.forwardX.setTargetAtTime(fx, now, 0.03);
+    actx.listener.forwardY.setTargetAtTime(0, now, 0.03);
+    actx.listener.forwardZ.setTargetAtTime(fz, now, 0.03);
+    actx.listener.upX.setTargetAtTime(0, now, 0.03);
+    actx.listener.upY.setTargetAtTime(1, now, 0.03);
+    actx.listener.upZ.setTargetAtTime(0, now, 0.03);
+  } else if (actx.listener.setOrientation) {
+    actx.listener.setOrientation(fx, 0, fz, 0, 1, 0);
+  }
 }
 
 function updateLiveGains() {
@@ -2131,7 +3394,7 @@ playBtn.onclick = async () => {
   isPlaying = !isPlaying;
   playBtn.textContent = isPlaying ? "❚❚" : "▶";
   playBtn.classList.toggle("active", isPlaying);
-  audioHint.textContent = isPlaying ? "LIVE: 3D HRTF Spatial Mix" : "Paused";
+  audioHint.textContent = isPlaying ? "LIVE: Procedural HRTF Preview" : "Paused";
   if (isPlaying) {
     stepAccum = 0;
     restartSchedulerFrom(playTime);
@@ -2150,9 +3413,21 @@ playBtn.onclick = async () => {
   }
 };
 
-// Waveform Canvas
+// Waveform Canvas + Hover Scrub Tooltip
 const waveCanvas = document.getElementById("waveCanvas");
 const wctx = waveCanvas.getContext("2d");
+const waveHoverTip = document.getElementById("waveHoverTip");
+waveCanvas.addEventListener("mousemove", (e) => {
+  const rect = waveCanvas.getBoundingClientRect();
+  const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  const idx = Math.min(PEAKS.length - 1, Math.floor(frac * PEAKS.length));
+  const peak = Math.max(Math.abs(PEAKS[idx][0]), Math.abs(PEAKS[idx][1]), 1e-4);
+  const db = (20 * Math.log10(peak)).toFixed(1);
+  waveHoverTip.textContent = `${(frac * DURATION).toFixed(2)}s · ${db} dBFS`;
+  waveHoverTip.style.left = `${(frac * 100).toFixed(1)}%`;
+  waveHoverTip.classList.add("show");
+});
+waveCanvas.addEventListener("mouseleave", () => waveHoverTip.classList.remove("show"));
 waveCanvas.addEventListener("click", (e) => {
   const rect = waveCanvas.getBoundingClientRect();
   playTime = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * DURATION;
@@ -2161,7 +3436,7 @@ waveCanvas.addEventListener("click", (e) => {
 function drawWaveform() {
   const W = waveCanvas.width, H = waveCanvas.height;
   wctx.clearRect(0, 0, W, H);
-  const progress = playTime / DURATION, barW = W / PEAKS.length;
+  const progress = (playTime % DURATION) / DURATION, barW = W / PEAKS.length;
   for (let i = 0; i < PEAKS.length; i++) {
     const [mn, mx] = PEAKS[i];
     const bh = Math.max(4, Math.max(Math.abs(mn), Math.abs(mx)) * H * 4.2);
@@ -2172,12 +3447,26 @@ function drawWaveform() {
   wctx.fillRect(progress * W - 1.5, 0, 3, H);
 }
 
-// 3D Radar Canvas
+// 3D Radar Canvas + Head Yaw + Object Chips
 const radarCanvas = document.getElementById("radarCanvas");
 const rctx = radarCanvas.getContext("2d");
 const autoOrbitBtn = document.getElementById("autoOrbitBtn");
 const elevSlider = document.getElementById("elevSlider");
 const elevVal = document.getElementById("elevVal");
+const yawSlider = document.getElementById("yawSlider");
+const yawVal = document.getElementById("yawVal");
+const chipArp = document.getElementById("chipArp");
+const chipChime = document.getElementById("chipChime");
+
+function selectRadarObj(id) {
+  selectedObj = id;
+  chipArp.classList.toggle("selected", id === "crystal_arp");
+  chipChime.classList.toggle("selected", id === "sky_chime");
+  elevSlider.value = Math.round(poses[id].el);
+  elevVal.textContent = `${Math.round(poses[id].el)}°`;
+}
+chipArp.addEventListener("click", () => { selectRadarObj("crystal_arp"); playUiTone(523.25, 0.06); });
+chipChime.addEventListener("click", () => { selectRadarObj("sky_chime"); playUiTone(880, 0.06); });
 
 autoOrbitBtn.onclick = () => {
   autoOrbit = !autoOrbit;
@@ -2190,6 +3479,20 @@ elevSlider.oninput = () => {
   elevVal.textContent = `${Math.round(v)}°`;
   applyLivePanners();
 };
+yawSlider.oninput = () => {
+  headYawDeg = parseFloat(yawSlider.value);
+  yawVal.textContent = `${Math.round(headYawDeg)}°`;
+  applyListenerYaw();
+};
+document.getElementById("resetPoseBtn").addEventListener("click", () => {
+  headYawDeg = 0; yawSlider.value = "0"; yawVal.textContent = "0°";
+  autoOrbit = true;
+  autoOrbitBtn.textContent = "AUTO-ORBIT: ON";
+  autoOrbitBtn.className = "brutal-btn btn-small color-mint";
+  applyListenerYaw();
+  showToast("Listener head pose reset to 0°!");
+});
+
 function poseToXY(pose) {
   const cx = radarCanvas.width / 2, cy = radarCanvas.height / 2, maxR = radarCanvas.width * 0.35;
   const az = pose.az * Math.PI / 180;
@@ -2205,12 +3508,11 @@ radarCanvas.addEventListener("pointerdown", (e) => {
   for (const id of ["crystal_arp", "sky_chime"]) {
     const [ox, oy] = poseToXY(poses[id]);
     if (Math.hypot(px - ox, py - oy) < 28) {
-      draggingObj = id; selectedObj = id;
+      draggingObj = id;
+      selectRadarObj(id);
       autoOrbit = false;
       autoOrbitBtn.textContent = "AUTO-ORBIT: OFF";
       autoOrbitBtn.className = "brutal-btn btn-small color-surface";
-      elevSlider.value = Math.round(poses[id].el);
-      elevVal.textContent = `${Math.round(poses[id].el)}°`;
       radarCanvas.setPointerCapture(e.pointerId);
       break;
     }
@@ -2251,7 +3553,6 @@ function drawRadar() {
   rctx.textAlign = "right";
   rctx.fillText("-90° L", cx - maxR - 8, cy + 4);
 
-  // Orbit path
   rctx.beginPath();
   for (let s = 0; s <= 48; s++) {
     const f = s / 48;
@@ -2261,12 +3562,18 @@ function drawRadar() {
   rctx.strokeStyle = "rgba(140,255,251,0.35)";
   rctx.setLineDash([5, 5]); rctx.lineWidth = 1.8; rctx.stroke(); rctx.setLineDash([]);
 
-  // Listener head
-  rctx.beginPath(); rctx.arc(cx, cy, 15, 0, Math.PI * 2);
+  // Rotated listener head (live HEAD YAW!)
+  rctx.save();
+  rctx.translate(cx, cy);
+  rctx.rotate(headYawDeg * Math.PI / 180);
+  rctx.beginPath(); rctx.moveTo(0, -16); rctx.lineTo(0, -maxR * 0.42);
+  rctx.strokeStyle = "rgba(255,90,95,0.45)"; rctx.setLineDash([3, 3]); rctx.lineWidth = 1.6; rctx.stroke(); rctx.setLineDash([]);
+  rctx.beginPath(); rctx.arc(0, 0, 15, 0, Math.PI * 2);
   rctx.fillStyle = "#FFFFFF"; rctx.fill();
   rctx.strokeStyle = "#111111"; rctx.lineWidth = 3; rctx.stroke();
-  rctx.beginPath(); rctx.moveTo(cx - 5, cy - 13); rctx.lineTo(cx, cy - 22); rctx.lineTo(cx + 5, cy - 13);
+  rctx.beginPath(); rctx.moveTo(-5, -13); rctx.lineTo(0, -23); rctx.lineTo(5, -13);
   rctx.fillStyle = "#FF5A5F"; rctx.fill();
+  rctx.restore();
 
   Object.entries(poses).forEach(([id, pose]) => {
     const [x, y] = poseToXY(pose);
@@ -2285,15 +3592,33 @@ function drawRadar() {
 }
 
 const timeNowEl = document.getElementById("timeNow");
+const durEndEl = document.getElementById("durEnd");
 const lyricTextEl = document.getElementById("lyricText");
 const chapTagEl = document.getElementById("chapTag");
 const arpCoordsEl = document.getElementById("arpCoords");
 const chimeCoordsEl = document.getElementById("chimeCoords");
+const vuLEl = document.getElementById("vuL");
+const vuREl = document.getElementById("vuR");
+
+function rmsVu(an, buf) {
+  if (!an || !buf) return 3;
+  an.getByteTimeDomainData(buf);
+  let sum = 0;
+  for (let i = 0; i < buf.length; i++) {
+    const v = (buf[i] - 128) / 128;
+    sum += v * v;
+  }
+  return Math.max(3, Math.min(100, Math.sqrt(sum / buf.length) * 290));
+}
 
 function tick(now) {
   const dt = Math.min(0.1, (now - lastRaf) / 1000);
   lastRaf = now;
-  if (isPlaying) playTime = (playTime + dt) % DURATION;
+  if (wasmSourceNode && actx) {
+    playTime = (actx.currentTime - wasmPlayStartCtx) % DURATION;
+  } else if (isPlaying) {
+    playTime = (playTime + dt) % DURATION;
+  }
 
   if (autoOrbit && !draggingObj) {
     const f = playTime / DURATION;
@@ -2307,6 +3632,7 @@ function tick(now) {
   }
 
   timeNowEl.textContent = `${playTime.toFixed(2)}s`;
+  durEndEl.textContent = `${DURATION.toFixed(2)}s`;
   let chIdx = 0;
   for (let i = 0; i < CHAPTERS.length; i++) if (playTime >= CHAPTERS[i].t) chIdx = i;
   lyricTextEl.textContent = CHAPTERS[chIdx].lyric;
@@ -2316,20 +3642,46 @@ function tick(now) {
   arpCoordsEl.textContent = `az ${Math.round(poses.crystal_arp.az)}° · el ${Math.round(poses.crystal_arp.el)}° · ${poses.crystal_arp.dist.toFixed(1)}m`;
   chimeCoordsEl.textContent = `az ${Math.round(poses.sky_chime.az)}° · el ${Math.round(poses.sky_chime.el)}° · ${poses.sky_chime.dist.toFixed(1)}m`;
 
+  vuLEl.style.width = `${(isPlaying || wasmSourceNode) ? rmsVu(analyserL, vuBufL) : 3}%`;
+  vuREl.style.width = `${(isPlaying || wasmSourceNode) ? rmsVu(analyserR, vuBufR) : 3}%`;
+
   drawWaveform();
   drawRadar();
   requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
 
+// Global Keyboard Shortcuts (ignored when typing inside inputs!)
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { closeSpecModal(); return; }
+  if (e.target.closest("input, textarea, select")) return;
+  if (e.code === "Space") { e.preventDefault(); playBtn.click(); }
+  else if (["1", "2", "3", "4"].includes(e.key)) {
+    const ch = CHAPTERS[parseInt(e.key, 10) - 1];
+    if (ch) { playTime = ch.t; if (isPlaying) restartSchedulerFrom(playTime); showToast(`Chapter ${e.key}: ${ch.title}`); }
+  } else if (e.key.toLowerCase() === "d") {
+    const ids = DRC_PROFILES.map((p) => p.id);
+    activeDrc = ids[(ids.indexOf(activeDrc) + 1) % ids.length];
+    renderDrc(); applyLiveDrc(); showToast(`DRC: ${activeDrc.toUpperCase()}`);
+  } else if (e.key.toLowerCase() === "m") {
+    const anyOn = STEMS.some((s) => !s.mute);
+    STEMS.forEach((s) => (s.mute = anyOn));
+    renderStems(); updateLiveGains(); showToast(anyOn ? "All stems muted" : "All stems unmuted");
+  } else if (e.key.toLowerCase() === "o") {
+    autoOrbitBtn.click();
+  }
+});
+
 // ============================================================
-// LIVE 272 KB WASM DECODER & REED-SOLOMON SELF-HEALING LAB
+// REAL COMPILED 272 KB RUST WASM DECODER & RS SELF-HEALER
 // ============================================================
 let wasmExports = null;
 let loadedAuraBytes = null;
+let cleanAuraBytes = null;
 let loadedAuraName = "orbital_horizon_fec.aura";
 let wasmSourceNode = null;
 let wasmPlayStartCtx = 0;
+let wasmFlipCount = 2;
 
 const wasmDrop = document.getElementById("wasmDrop");
 const wasmFileInput = document.getElementById("wasmFileInput");
@@ -2341,6 +3693,33 @@ const wasmRepairBtn = document.getElementById("wasmRepairBtn");
 const wasmDownloadBtn = document.getElementById("wasmDownloadBtn");
 const wasmStatus = document.getElementById("wasmStatus");
 
+document.querySelectorAll(".corrupt-opt").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    wasmFlipCount = parseInt(btn.dataset.flip, 10);
+    document.querySelectorAll(".corrupt-opt").forEach((b) => b.classList.toggle("active", b === btn));
+    wasmCorruptBtn.textContent = `⚠ INJECT BIT-ROT (${wasmFlipCount} FRAME${wasmFlipCount > 1 ? "S" : ""})`;
+    if (wasmFlipCount === 3) showToast("3F exceeds P=2 parity — WASM repair will cleanly refuse!");
+  });
+});
+
+document.querySelectorAll(".wasm-stat[data-wstat]").forEach((card) => {
+  card.addEventListener("click", () => {
+    const k = card.dataset.wstat;
+    if (k === "hash") {
+      const h = document.getElementById("wsHash").textContent;
+      if (h && h !== "—") copyText(h, "WASM Master BLAKE3-256 copied!");
+    } else if (k === "chunks") {
+      document.getElementById("chunk-map").scrollIntoView({ behavior: "smooth" });
+      selectChunk("AFRM");
+    } else if (k === "fec") {
+      document.getElementById("chunk-map").scrollIntoView({ behavior: "smooth" });
+      selectChunk("FPAR");
+    } else {
+      showToast(`${card.querySelector("span").textContent}: ${card.querySelector("strong").textContent}`);
+    }
+  });
+});
+
 function setWasmStatus(msg, cls = "") {
   wasmStatus.textContent = msg;
   wasmStatus.className = "wasm-status" + (cls ? " " + cls : "");
@@ -2349,7 +3728,7 @@ function setWasmStatus(msg, cls = "") {
 function setWasmButtons({ loaded = false, valid = false, hasFec = false, playing = false } = {}) {
   wasmPlayBtn.disabled = !valid;
   wasmStopBtn.disabled = !playing;
-  wasmCorruptBtn.disabled = !valid;
+  wasmCorruptBtn.disabled = !loaded;
   wasmRepairBtn.disabled = !(loaded && !valid && hasFec);
   wasmDownloadBtn.disabled = !loaded;
 }
@@ -2443,6 +3822,7 @@ function stopWasmAudio() {
 async function loadAuraBuffer(u8, name) {
   stopWasmAudio();
   loadedAuraBytes = new Uint8Array(u8);
+  cleanAuraBytes = new Uint8Array(u8);
   loadedAuraName = name;
   try {
     await ensureWasm();
@@ -2486,6 +3866,7 @@ wasmDrop.addEventListener("drop", async (e) => {
 wasmCorruptBtn.onclick = () => {
   if (!loadedAuraBytes) return;
   stopWasmAudio();
+  if (cleanAuraBytes) loadedAuraBytes = new Uint8Array(cleanAuraBytes);
   const dv = new DataView(loadedAuraBytes.buffer, loadedAuraBytes.byteOffset, loadedAuraBytes.byteLength);
   let pos = 8, flipped = 0;
   while (pos + 12 <= loadedAuraBytes.length) {
@@ -2497,11 +3878,11 @@ wasmCorruptBtn.onclick = () => {
     if (tag === "AFRM" && sz > 40) {
       loadedAuraBytes[pos + 12 + 36] ^= 0xFF;
       flipped++;
-      if (flipped === 2) break;
+      if (flipped === wasmFlipCount) break;
     }
     pos += 12 + sz;
   }
-  inspectLoadedAura(`CORRUPTED ${flipped} AFRM FRAMES`);
+  inspectLoadedAura(`CORRUPTED ${flipped} AFRM FRAME${flipped === 1 ? "" : "S"}`);
 };
 
 wasmRepairBtn.onclick = async () => {
@@ -2515,13 +3896,17 @@ wasmRepairBtn.onclick = async () => {
     const ms = (performance.now() - t0).toFixed(0);
     ex.aura_free(p, loadedAuraBytes.length);
     if (res === 0n) {
-      setWasmStatus(`REPAIR FAILED (${ms}ms): ${wasmReadErr(ex)}`, "err");
+      setWasmStatus(`REPAIR REFUSED (${ms}ms): ${wasmReadErr(ex)}`, "err");
+      showToast("Parity limit exceeded — RS refused corrupt file cleanly!");
       return;
     }
     const { ptr, len } = unpackU64(res);
     loadedAuraBytes = new Uint8Array(ex.memory.buffer, ptr, len).slice();
+    cleanAuraBytes = new Uint8Array(loadedAuraBytes);
     ex.aura_free(ptr, len);
     inspectLoadedAura(`SELF-HEALED BY REED-SOLOMON IN ${ms}ms · RE-VERIFIED`);
+    const r = wasmRepairBtn.getBoundingClientRect();
+    spawnSparks(r.left + r.width / 2, r.top + r.height / 2, 16, 130);
   } catch (err) {
     setWasmStatus(`REPAIR ERROR: ${err.message}`, "err");
   }
@@ -2533,7 +3918,7 @@ wasmPlayBtn.onclick = async () => {
     const ex = await ensureWasm();
     ensureAudio();
     if (actx.state === "suspended") await actx.resume();
-    if (isPlaying) playBtn.click(); // pause synth preview
+    if (isPlaying) playBtn.click();
     stopWasmAudio();
 
     const drcCode = activeDrc === "cinema" ? 1 : (activeDrc === "night" ? 2 : 0);
@@ -2564,7 +3949,7 @@ wasmPlayBtn.onclick = async () => {
     }
     const src = actx.createBufferSource();
     src.buffer = audioBuf;
-    src.connect(actx.destination);
+    src.connect(masterOut || actx.destination);
     src.onended = () => {
       if (wasmSourceNode === src) {
         wasmSourceNode = null;
