@@ -27,13 +27,59 @@ fi
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-printf "%-42s %10s %10s %10s %10s %9s %9s\n" "File" "Raw PCM" "FLAC -8" "WV -hx" "AURA" "vs FLAC" "vs WV"
+wav_data_bytes() {
+  local path="$1"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$path" <<'PY'
+import os, struct, sys
+p = sys.argv[1]
+size = os.path.getsize(p)
+with open(p, "rb") as f:
+    hdr = f.read(12)
+    if len(hdr) < 12 or hdr[:4] not in (b"RIFF", b"RF64") or hdr[8:12] != b"WAVE":
+        print(size)
+        sys.exit(0)
+    is_rf64 = hdr[:4] == b"RF64"
+    rf64_data = None
+    pos = 12
+    while pos + 8 <= size:
+        f.seek(pos)
+        ch = f.read(8)
+        if len(ch) < 8:
+            break
+        cid, csz = struct.unpack("<4sI", ch)
+        pos += 8
+        if cid == b"ds64" and csz >= 16:
+            ds = f.read(16)
+            if len(ds) == 16:
+                rf64_data = struct.unpack("<Q", ds[8:16])[0]
+        elif cid == b"data":
+            if is_rf64 and csz == 0xFFFFFFFF and rf64_data is not None:
+                print(rf64_data)
+            else:
+                print(csz)
+            sys.exit(0)
+        pos += csz + (csz & 1)
+print(size)
+PY
+  else
+    stat -c%s "$path" 2>/dev/null || stat -f%z "$path"
+  fi
+}
+
+if command -v python3 >/dev/null 2>&1; then
+  RAW_COL="PCM Payld"
+else
+  RAW_COL="WAV File"
+fi
+
+printf "%-42s %10s %10s %10s %10s %9s %9s\n" "File" "$RAW_COL" "FLAC -8" "WV -hx" "AURA" "vs FLAC" "vs WV"
 printf "%s\n" "----------------------------------------------------------------------------------------------------------"
 
 shopt -s nullglob
 for wav in "$DIR"/*.wav "$DIR"/*.WAV; do
   name="$(basename "$wav")"
-  raw="$(stat -c%s "$wav" 2>/dev/null || stat -f%z "$wav")"
+  raw="$(wav_data_bytes "$wav")"
 
   flac_sz="N/A"
   vs_flac="N/A"

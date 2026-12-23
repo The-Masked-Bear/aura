@@ -204,22 +204,30 @@ pub fn read_varint(data: &[u8], pos: &mut usize) -> Result<u64, &'static str> {
     }
 }
 
-pub fn read_u16_le(data: &[u8], pos: &mut usize) -> Result<u16, &'static str> {
-    if *pos + 2 > data.len() {
-        return Err("truncated u16");
+/// Safely slice `len` bytes from `data` starting at `*pos`, using checked arithmetic.
+#[inline]
+pub fn read_bytes<'a>(
+    data: &'a [u8],
+    pos: &mut usize,
+    len: usize,
+) -> Result<&'a [u8], &'static str> {
+    let end = pos.checked_add(len).ok_or("buffer offset overflow")?;
+    if end > data.len() {
+        return Err("truncated bytes");
     }
-    let v = u16::from_le_bytes([data[*pos], data[*pos + 1]]);
-    *pos += 2;
-    Ok(v)
+    let slice = &data[*pos..end];
+    *pos = end;
+    Ok(slice)
+}
+
+pub fn read_u16_le(data: &[u8], pos: &mut usize) -> Result<u16, &'static str> {
+    let b = read_bytes(data, pos, 2).map_err(|_| "truncated u16")?;
+    Ok(u16::from_le_bytes([b[0], b[1]]))
 }
 
 pub fn read_u32_le(data: &[u8], pos: &mut usize) -> Result<u32, &'static str> {
-    if *pos + 4 > data.len() {
-        return Err("truncated u32");
-    }
-    let v = u32::from_le_bytes([data[*pos], data[*pos + 1], data[*pos + 2], data[*pos + 3]]);
-    *pos += 4;
-    Ok(v)
+    let b = read_bytes(data, pos, 4).map_err(|_| "truncated u32")?;
+    Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
 pub fn read_i16_le(data: &[u8], pos: &mut usize) -> Result<i16, &'static str> {
@@ -231,13 +239,10 @@ pub fn read_i32_le(data: &[u8], pos: &mut usize) -> Result<i32, &'static str> {
 }
 
 pub fn read_u64_le(data: &[u8], pos: &mut usize) -> Result<u64, &'static str> {
-    if *pos + 8 > data.len() {
-        return Err("truncated u64");
-    }
-    let mut b = [0u8; 8];
-    b.copy_from_slice(&data[*pos..*pos + 8]);
-    *pos += 8;
-    Ok(u64::from_le_bytes(b))
+    let b = read_bytes(data, pos, 8).map_err(|_| "truncated u64")?;
+    let mut arr = [0u8; 8];
+    arr.copy_from_slice(b);
+    Ok(u64::from_le_bytes(arr))
 }
 
 pub fn read_i64_le(data: &[u8], pos: &mut usize) -> Result<i64, &'static str> {
@@ -248,16 +253,19 @@ pub fn read_f32_le(data: &[u8], pos: &mut usize) -> Result<f32, &'static str> {
     Ok(f32::from_bits(read_u32_le(data, pos)?))
 }
 
+/// Maximum UTF-8 string size accepted from untrusted container metadata (4 MiB).
+pub const MAX_STRING_BYTES: usize = 4 * 1024 * 1024;
+
 pub fn read_string(data: &[u8], pos: &mut usize) -> Result<String, &'static str> {
-    let len = read_varint(data, pos)? as usize;
-    if *pos + len > data.len() {
-        return Err("truncated string");
+    let raw_len = read_varint(data, pos)?;
+    let len = usize::try_from(raw_len).map_err(|_| "string length overflow")?;
+    if len > MAX_STRING_BYTES {
+        return Err("string length exceeds resource limit");
     }
-    let s = std::str::from_utf8(&data[*pos..*pos + len])
-        .map_err(|_| "invalid utf-8 string")?
-        .to_string();
-    *pos += len;
-    Ok(s)
+    let slice = read_bytes(data, pos, len).map_err(|_| "truncated string")?;
+    std::str::from_utf8(slice)
+        .map(str::to_string)
+        .map_err(|_| "invalid utf-8 string")
 }
 
 pub fn write_string(out: &mut Vec<u8>, s: &str) {

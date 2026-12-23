@@ -4,9 +4,9 @@
 use aura::blake3;
 use aura::codec::CompressionLevel;
 use aura::container::{
-    decode_aura, decode_dsd_aura, encode_dsd_aura, encode_wav_to_aura_stream, read_aura_file,
-    read_seek_slice, repair_aura_bytes, verify_aura_stream, write_aura_file_opts, AuraDocument,
-    EncodeOptions, Metadata,
+    decode_aura, decode_dsd_aura, encode_dsd_aura, encode_wav_to_aura_stream_with_meta,
+    read_aura_file, read_seek_slice, repair_aura_bytes, verify_aura_stream, write_aura_file_opts,
+    AuraDocument, EncodeOptions, Metadata, MAX_BLOCK_SIZE, MIN_BLOCK_SIZE,
 };
 use aura::demo::{
     generate_float32_hot_master, generate_immersive_demo_scene, generate_music_stereo,
@@ -14,11 +14,11 @@ use aura::demo::{
 };
 use aura::dsd::{generate_demo_dsd64, read_dsf, write_dsf};
 use aura::fec::parse_parity_spec;
-use aura::format::SampleFormat;
+use aura::format::{AudioBuffer, SampleFormat};
 use aura::hrtf::HrirBank;
 use aura::osc::{HeadPose, OscTracker};
-use aura::spatial::{render_document, RenderOptions, RenderTarget};
-use aura::wav::{encode_wav, read_wav, write_wav};
+use aura::spatial::{render_document, render_document_live, RenderOptions, RenderTarget};
+use aura::wav::{encode_wav_header, read_wav, write_wav};
 use std::collections::HashMap;
 use std::env;
 use std::fs;
@@ -30,12 +30,13 @@ use std::time::Instant;
 
 fn print_usage() {
     eprintln!(
-        r#"AURA v0.2.0 (Bitstream v1.1) — Zero-Compromise Pure Lossless Audio Codec & 3D Container
+        r#"AURA v0.2.1 (Bitstream v1.1) — Zero-Compromise Pure Lossless Audio Codec & 3D Container
 
 USAGE:
   aura encode <in.wav> <out.aura> [--level fast|default|max] [--block-size N] [--threads N]
               [--parity K:P] [--stream] [--title STR] [--artist STR]
-  aura decode <in.aura> <out.wav>
+  aura decode <in.aura> <out.wav> [--track ID]
+  aura decode <in.aura> --all-tracks <out_dir>
   aura verify <in.aura> [--stream]
   aura repair <corrupt.aura> <healed.aura>
   aura info <in.aura>
@@ -47,7 +48,8 @@ USAGE:
               [--format i16|i24|i32|f32|f64] [--fft-hrtf] [--hrtf path.ahri]
               [--head-pose yaw,pitch,roll] [--stem NAME=GAIN] [--solo NAME]
   aura play <in.aura> [--target binaural|stereo] [--profile reference|cinema|night]
-            [--fft-hrtf] [--head-pose yaw,pitch,roll] [--osc-bind 127.0.0.1:9000] [--stdout]
+            [--fft-hrtf] [--hrtf path.ahri] [--head-pose yaw,pitch,roll]
+            [--osc-bind 127.0.0.1:9000] [--stdout]
   aura bench [--duration SECS] [--level default|max] [--block-size N]
 "#
     );
@@ -68,6 +70,25 @@ fn parse_all_flags(args: &[String], flag: &str) -> Vec<String> {
         .collect()
 }
 
+fn sanitize_filename_label(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    for ch in label.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            out.push(ch);
+        } else if (ch.is_whitespace() || ch == '/' || ch == '\\' || ch == ':')
+            && !out.ends_with('_')
+        {
+            out.push('_');
+        }
+    }
+    let trimmed = out.trim_matches('_');
+    if trimmed.is_empty() {
+        "track".into()
+    } else {
+        trimmed.chars().take(48).collect()
+    }
+}
+
 fn cmd_encode(args: &[String]) -> Result<(), String> {
     if args.len() < 2 {
         return Err("usage: aura encode <in.wav> <out.aura> [--level fast|default|max] [--parity K:P] [--stream]".into());
@@ -82,6 +103,11 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
         .map(|s| s.parse::<usize>().map_err(|_| "invalid --block-size"))
         .transpose()?
         .unwrap_or_else(|| level.default_block_size());
+    if !(MIN_BLOCK_SIZE..=MAX_BLOCK_SIZE).contains(&block_size) {
+        return Err(format!(
+            "invalid --block-size {block_size} (must be in {MIN_BLOCK_SIZE}..={MAX_BLOCK_SIZE})"
+        ));
+    }
     let parity = parse_flag(args, "--parity")
         .map(|s| parse_parity_spec(&s))
         .transpose()?;
@@ -94,14 +120,26 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
         parity,
         threads,
     };
+    let mut meta = Metadata::default();
+    if let Some(title) = parse_flag(args, "--title") {
+        meta.set("title", title);
+    }
+    if let Some(artist) = parse_flag(args, "--artist") {
+        meta.set("artist", artist);
+    }
 
     let t0 = Instant::now();
     if has_flag(args, "--stream") {
+        let meta_opt = if meta.tags.is_empty() {
+            None
+        } else {
+            Some(&meta)
+        };
         let (raw_bytes, out_bytes, hash) =
-            encode_wav_to_aura_stream(input, output, &opts, block_size)?;
+            encode_wav_to_aura_stream_with_meta(input, output, &opts, block_size, meta_opt)?;
         let dt = t0.elapsed().as_secs_f64();
         println!(
-            "Stream-encoded {} -> {} in {:.2}s (constant RAM)",
+            "Stream-encoded {} -> {} in {:.2}s (bounded RAM, SEEK spooled to disk)",
             input.display(),
             output.display(),
             dt
@@ -128,12 +166,7 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
     let dur = buf.duration_secs();
 
     let mut doc = AuraDocument::from_single_buffer(buf, block_size);
-    if let Some(title) = parse_flag(args, "--title") {
-        doc.metadata.set("title", title);
-    }
-    if let Some(artist) = parse_flag(args, "--artist") {
-        doc.metadata.set("artist", artist);
-    }
+    doc.metadata = meta;
     let out_bytes = write_aura_file_opts(output, &mut doc, &opts)?;
     let dt = t0.elapsed().as_secs_f64();
     let ratio = (out_bytes as f64 / raw_bytes.max(1) as f64) * 100.0;
@@ -176,18 +209,84 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
 }
 
 fn cmd_decode(args: &[String]) -> Result<(), String> {
-    if args.len() < 2 {
-        return Err("usage: aura decode <in.aura> <out.wav>".into());
+    if args.is_empty() {
+        return Err(
+            "usage: aura decode <in.aura> <out.wav> [--track ID] | aura decode <in.aura> --all-tracks <out_dir>"
+                .into(),
+        );
     }
     let input = Path::new(&args[0]);
+    if let Some(out_dir_str) = parse_flag(args, "--all-tracks") {
+        let out_dir = Path::new(&out_dir_str);
+        fs::create_dir_all(out_dir)
+            .map_err(|e| format!("failed to create output dir {}: {e}", out_dir.display()))?;
+        let t0 = Instant::now();
+        let (doc, idx) = read_aura_file(input)?;
+        let dt = t0.elapsed().as_secs_f64();
+        let mut exported = 0usize;
+        for (&tid, buf) in &doc.tracks_audio {
+            let label = doc
+                .header
+                .tracks
+                .iter()
+                .find(|t| t.track_id == tid)
+                .map(|t| sanitize_filename_label(&t.label))
+                .unwrap_or_else(|| "track".into());
+            let out_path = out_dir.join(format!("track_{tid}_{label}.wav"));
+            write_wav(&out_path, buf)?;
+            println!(
+                "  Exported track [{tid}] -> {} ({} ch, {}, {} frames)",
+                out_path.display(),
+                buf.num_channels(),
+                buf.format.name(),
+                buf.num_frames()
+            );
+            exported += 1;
+        }
+        println!(
+            "Decoded {exported} tracks from {} -> {} in {:.2}s",
+            input.display(),
+            out_dir.display(),
+            dt
+        );
+        println!("  Integrity:   VERIFIED (all frame BLAKE3-128 + master BLAKE3-256 OK)");
+        println!("  FEC stripes: {}", idx.fec_stripes);
+        println!(
+            "  BLAKE3:      {}",
+            blake3::to_hex(&doc.header.master_blake3)
+        );
+        return Ok(());
+    }
+
+    if args.len() < 2 {
+        return Err("usage: aura decode <in.aura> <out.wav> [--track ID]".into());
+    }
     let output = Path::new(&args[1]);
+    let track_flag = parse_flag(args, "--track");
+    let track_id: u32 = match track_flag.as_deref() {
+        Some(s) => s.parse().map_err(|_| "invalid --track ID")?,
+        None => 0,
+    };
     let t0 = Instant::now();
     let (doc, idx) = read_aura_file(input)?;
     let dt = t0.elapsed().as_secs_f64();
-    let track0 = doc.tracks_audio.get(&0).ok_or("missing primary track 0")?;
-    write_wav(output, track0)?;
+    let track_buf = doc.tracks_audio.get(&track_id).ok_or_else(|| {
+        let avail: Vec<String> = doc.tracks_audio.keys().map(|id| id.to_string()).collect();
+        format!(
+            "track {track_id} not found (available track IDs: {})",
+            avail.join(", ")
+        )
+    })?;
+    if track_flag.is_none() && doc.tracks_audio.len() > 1 {
+        eprintln!(
+            "Note: {} contains {} discrete tracks; exporting track 0 only. Use --track <ID> or --all-tracks <out_dir> to export secondary tracks.",
+            input.display(),
+            doc.tracks_audio.len()
+        );
+    }
+    write_wav(output, track_buf)?;
     println!(
-        "Decoded {} -> {} in {:.2}s",
+        "Decoded {} (track {track_id}) -> {} in {:.2}s",
         input.display(),
         output.display(),
         dt
@@ -210,7 +309,7 @@ fn cmd_verify(args: &[String]) -> Result<(), String> {
     if has_flag(args, "--stream") {
         let (chunks, frames, stripes, hash) = verify_aura_stream(input)?;
         println!(
-            "PASS (stream): {} verified in {:.2}s (constant RAM)",
+            "PASS (stream): {} verified in {:.2}s (bounded RAM)",
             input.display(),
             t0.elapsed().as_secs_f64()
         );
@@ -589,7 +688,7 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
 
 fn cmd_play(args: &[String]) -> Result<(), String> {
     if args.is_empty() {
-        return Err("usage: aura play <in.aura> [--target binaural|stereo] [--profile ...] [--fft-hrtf] [--osc-bind 127.0.0.1:9000] [--stdout]".into());
+        return Err("usage: aura play <in.aura> [--target binaural|stereo] [--profile ...] [--fft-hrtf] [--hrtf path.ahri] [--osc-bind 127.0.0.1:9000] [--stdout]".into());
     }
     let input = Path::new(&args[0]);
     let target = parse_flag(args, "--target")
@@ -597,14 +696,18 @@ fn cmd_play(args: &[String]) -> Result<(), String> {
         .transpose()?
         .unwrap_or(RenderTarget::Binaural);
     let profile_name = parse_flag(args, "--profile").unwrap_or_else(|| "reference".into());
-    let use_fft_hrtf = has_flag(args, "--fft-hrtf");
+    let hrtf_bank = parse_flag(args, "--hrtf")
+        .map(|p| HrirBank::load_ahri(Path::new(&p)))
+        .transpose()?;
+    let use_fft_hrtf = has_flag(args, "--fft-hrtf") || hrtf_bank.is_some();
     let osc_tracker = parse_flag(args, "--osc-bind")
         .map(|addr| OscTracker::spawn(&addr))
         .transpose()?;
-    let head = if let Some(ref tr) = osc_tracker {
-        eprintln!("Listening for OSC head-tracking packets on /head/pose or /aura/listener/ypr...");
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        tr.current()
+    let static_head = if osc_tracker.is_some() {
+        eprintln!(
+            "Live OSC head tracking active (streaming 512-frame blocks; /head/pose, /aura/listener/ypr, /tracking/euler, /quaternion)"
+        );
+        HeadPose::default()
     } else {
         parse_flag(args, "--head-pose")
             .map(|s| HeadPose::parse_str(&s))
@@ -613,36 +716,84 @@ fn cmd_play(args: &[String]) -> Result<(), String> {
     };
 
     let (doc, _) = read_aura_file(input)?;
+    let out_fmt = SampleFormat::Int16;
+    let out_ch = target.channels();
     let opts = RenderOptions {
         target,
-        output_format: SampleFormat::Int16,
+        output_format: out_fmt,
         stem_gains: HashMap::new(),
         solo_stems: Vec::new(),
         profile_name,
         normalize_peak_db: Some(-1.0),
         use_fft_hrtf,
-        hrtf_bank: None,
-        listener_yaw_deg: head.yaw_deg,
-        listener_pitch_deg: head.pitch_deg,
-        listener_roll_deg: head.roll_deg,
+        hrtf_bank,
+        listener_yaw_deg: static_head.yaw_deg,
+        listener_pitch_deg: static_head.pitch_deg,
+        listener_roll_deg: static_head.roll_deg,
     };
-    let rendered = render_document(&doc, &opts)?;
-    let wav_bytes = encode_wav(&rendered);
+    let header = encode_wav_header(
+        doc.header.sample_rate,
+        out_ch as u16,
+        out_fmt,
+        target.layout(),
+        doc.header.total_frames,
+    )?;
+
+    let stream_blocks = |mut sink: Box<dyn Write>| -> Result<(), String> {
+        sink.write_all(&header).map_err(|e| e.to_string())?;
+        let mut written_bytes = 0u64;
+        render_document_live(
+            &doc,
+            &opts,
+            512,
+            |_frame_pos| {
+                let hp = osc_tracker
+                    .as_ref()
+                    .map(|tr| tr.current())
+                    .unwrap_or(static_head);
+                (hp.yaw_deg, hp.pitch_deg, hp.roll_deg)
+            },
+            |block_mix| {
+                let n = block_mix.first().map(|v| v.len()).unwrap_or(0);
+                let mut planar = vec![Vec::with_capacity(n); block_mix.len()];
+                for (c, ch_f) in block_mix.iter().enumerate() {
+                    for &s in ch_f {
+                        let v = (if s.is_finite() { s } else { 0.0 } * 32767.0)
+                            .round()
+                            .clamp(-32768.0, 32767.0) as i64;
+                        planar[c].push(v);
+                    }
+                }
+                let buf =
+                    AudioBuffer::new(doc.header.sample_rate, out_fmt, target.layout(), planar);
+                let bytes = buf.to_canonical_le_bytes();
+                sink.write_all(&bytes).map_err(|e| e.to_string())?;
+                sink.flush().map_err(|e| e.to_string())?;
+                written_bytes += bytes.len() as u64;
+                Ok(())
+            },
+        )?;
+        if written_bytes & 1 == 1 {
+            sink.write_all(&[0]).map_err(|e| e.to_string())?;
+        }
+        sink.flush().map_err(|e| e.to_string())?;
+        Ok(())
+    };
 
     if has_flag(args, "--stdout") {
-        std::io::stdout()
-            .write_all(&wav_bytes)
-            .map_err(|e| e.to_string())?;
-        return Ok(());
+        let out = std::io::stdout();
+        return stream_blocks(Box::new(out.lock()));
     }
 
     for player in ["pw-play", "paplay", "aplay", "afplay"] {
         if let Ok(mut child) = Command::new(player).arg("-").stdin(Stdio::piped()).spawn() {
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(&wav_bytes);
-            }
+            let res = if let Some(stdin) = child.stdin.take() {
+                stream_blocks(Box::new(stdin))
+            } else {
+                Err(format!("failed to open stdin for {player}"))
+            };
             let _ = child.wait();
-            return Ok(());
+            return res;
         }
     }
     Err(
@@ -726,7 +877,7 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
     ];
 
     println!("==========================================================================================================");
-    println!("AURA v0.2 Multi-Threaded Lossless Benchmark (preset={:?}, block={}, dur={:.1}s, auto-threads)", level, block_size, dur);
+    println!("AURA v0.2.1 Multi-Threaded Lossless Benchmark (preset={:?}, block={}, dur={:.1}s, auto-threads)", level, block_size, dur);
     println!("Every .aura includes SEEK + PEAK + DRCP + per-frame BLAKE3-128 + master BLAKE3-256.");
     println!("==========================================================================================================");
     println!(

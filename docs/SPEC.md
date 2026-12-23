@@ -39,7 +39,14 @@ Followed by self-describing chunks:
 | `FPAR` | Optional `v1.1` systematic Cauchy Reed-Solomon parity stripe (`stripe_id`, `first_frame_idx`, `k`, `p`, original frame lengths, `p` parity shards over `GF(2^8)`) |
 | `DSD1` | Optional `v1.1` lossless 1-bit DSD64–DSD512 stream (Order-10 adaptive binary arithmetic coding + stereo `L ^ R` XOR) |
 | `SEEK` | O(log N) random-access index (`track_id`, `sample_offset`, `frame_count`, `byte_offset`, `chunk_total_len`) |
-| `END!` | Footer with chunk count, seek chunk offset, and whole-file `BLAKE3-256` digest |
+| `END!` | Footer (`48` bytes): `seek_offset: u64`, `seek_len: u64`, and whole-file `BLAKE3-256` digest (`32` bytes) |
+
+## Safety Bounds & Streaming Guarantees (`v0.2.1`)
+- `AHDR` enforces `block_size` in `16..=65536`, non-zero `sample_rate`, `<= 64` bed channels, `<= 256` tracks, unique `track_id`s, and forbids duplicate `AHDR` chunks.
+- `encode_wav_to_aura_stream_with_meta` spools 32-byte `SEEK` entries to a temp file (`Drop`-cleaned) so encoding memory is bounded by block/stripe buffers.
+- `verify_aura_stream` stream-hashes metadata, `SEEK`, and unknown chunks in a fixed 64 KB buffer (bounded by the largest single verified `AHDR`/`AFRM`/`FPAR` chunk) and verifies every track's `master_blake3` plus canonical aggregate `header.master_blake3`.
+- `read_seek_slice` strictly validates `END!`, `SEEK` offsets, `AFRM` FourCC, payload lengths, and `(track_id, sample_offset, frame_count)`. For full-file authentication, use `verify_aura_stream` or `decode_aura`.
+- Unsupported/mismatched bed downmix layouts (such as `Custom`) return an explicit error; `HoaOrder1/2/3` (`4/9/16` ch) decode via a 14-direction elevated AmbiX (`ACN`/`SN3D`) virtual dome.
 
 ## Bitstream v1.1 Block Flags
 Inside an `AFRM` codec payload, bit 7 (`0x80`, `EXT_FLAG_BIT`) of the leading channel-count byte signals a `v1.1` extended header byte immediately following:
@@ -48,15 +55,14 @@ Inside an `AFRM` codec payload, bit 7 (`0x80`, `EXT_FLAG_BIT`) of the leading ch
 When bit 7 is `0`, the block follows the exact `v1.0` layout.
 
 ## External HRIR Bank Format (`.ahri`)
-Compact little-endian binary bank loaded by `--hrtf path.ahri`:
+Compact little-endian binary bank loaded by `--hrtf path.ahri` (`<= 256 MiB`, finite `f32` taps, `sample_rate` must match the program sample rate):
 ```text
 [4 bytes: "AHRI"]
-[u32: version (1)]
-[u32: sample_rate_hz]
-[u32: tap_len]
-[u32: entry_count]
+[u32: sample_rate_hz]     (non-zero)
+[u32: ir_len]             (1..=16384)
+[u32: entry_count]        (1..=65536)
 repeat entry_count:
   [f32: azimuth_deg] [f32: elevation_deg]
-  [tap_len * f32: left_ir] [tap_len * f32: right_ir]
+  [ir_len * f32: left_ir] [ir_len * f32: right_ir]
 ```
 When no `--hrtf` file is supplied, AURA synthesizes its built-in 252-direction analytical/parametric pinna & spherical head-shadow HRIR bank (zero external dataset licensing requirements).

@@ -384,30 +384,80 @@ pub fn decode_dsd_chunk(data: &[u8]) -> Result<DsdBuffer, &'static str> {
     Ok(buf)
 }
 
-/// Read a standard Sony `.dsf` file (DSD64..DSD512).
+/// Read a standard Sony `.dsf` file (DSD64..DSD512), rejecting malformed or truncated inputs.
 pub fn read_dsf(path: &Path) -> Result<DsdBuffer, String> {
+    const MAX_DSF_BYTES: u64 = 1024 * 1024 * 1024;
+    let f = File::open(path).map_err(|e| format!("failed to open DSF {}: {e}", path.display()))?;
+    let meta_len = f.metadata().map_err(|e| e.to_string())?.len();
+    if meta_len > MAX_DSF_BYTES {
+        return Err("DSF file exceeds resource limit".into());
+    }
     let mut bytes = Vec::new();
-    File::open(path)
-        .map_err(|e| format!("failed to open DSF {}: {e}", path.display()))?
+    f.take(MAX_DSF_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| format!("failed to read DSF {}: {e}", path.display()))?;
     if bytes.len() < 92 || &bytes[0..4] != b"DSD " || &bytes[28..32] != b"fmt " {
         return Err("not a valid Sony DSF file".into());
     }
+    let dsd_chunk_size = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
+    let total_file_size = u64::from_le_bytes(bytes[12..20].try_into().unwrap());
+    if dsd_chunk_size != 28 {
+        return Err("invalid DSF header chunk size (expected 28)".into());
+    }
+    if total_file_size > bytes.len() as u64 {
+        return Err("truncated DSF file (shorter than declared header file size)".into());
+    }
+    let fmt_chunk_size = u64::from_le_bytes(bytes[32..40].try_into().unwrap());
+    let fmt_version = u32::from_le_bytes(bytes[40..44].try_into().unwrap());
+    let fmt_id = u32::from_le_bytes(bytes[44..48].try_into().unwrap());
+    if fmt_chunk_size != 52 || fmt_version != 1 || fmt_id != 0 {
+        return Err("unsupported or malformed DSF fmt chunk".into());
+    }
     let ch_count = u32::from_le_bytes(bytes[52..56].try_into().unwrap()) as usize;
     let sample_rate = u32::from_le_bytes(bytes[56..60].try_into().unwrap());
+    let bits_per_sample = u32::from_le_bytes(bytes[60..64].try_into().unwrap());
     let total_bits = u64::from_le_bytes(bytes[64..72].try_into().unwrap());
     let block_size = u32::from_le_bytes(bytes[72..76].try_into().unwrap()) as usize;
-    if &bytes[80..84] != b"data" || ch_count == 0 || block_size == 0 {
+    if &bytes[80..84] != b"data"
+        || ch_count == 0
+        || ch_count > 64
+        || sample_rate == 0
+        || bits_per_sample != 1
+        || block_size == 0
+        || block_size > 1_048_576
+    {
         return Err("malformed DSF fmt/data header".into());
     }
-    let data_bytes = u64::from_le_bytes(bytes[84..92].try_into().unwrap()) as usize;
-    let sample_data_len = data_bytes.saturating_sub(12);
-    let data = &bytes[92..(92 + sample_data_len).min(bytes.len())];
-    let stride = ch_count * block_size;
+    let data_chunk_bytes = u64::from_le_bytes(bytes[84..92].try_into().unwrap());
+    if data_chunk_bytes < 12 {
+        return Err("invalid DSF data chunk size (< 12)".into());
+    }
+    let sample_data_len_u64 = data_chunk_bytes - 12;
+    let sample_data_len =
+        usize::try_from(sample_data_len_u64).map_err(|_| "DSF data length overflow")?;
+    let data_end = 92usize
+        .checked_add(sample_data_len)
+        .ok_or("DSF data offset overflow")?;
+    if data_end > bytes.len() {
+        return Err("truncated DSF data chunk (file ends before declared data length)".into());
+    }
+    let data = &bytes[92..data_end];
+    let stride = ch_count
+        .checked_mul(block_size)
+        .ok_or("DSF block stride overflow")?;
+    if data.len() % stride != 0 {
+        return Err("truncated or misaligned DSF final channel block".into());
+    }
     let num_blocks = data.len() / stride;
-    let ch_byte_len = total_bits.div_ceil(8) as usize;
-    let mut channels = vec![Vec::with_capacity(num_blocks * block_size); ch_count];
+    let ch_byte_len_u64 = total_bits.div_ceil(8);
+    let max_ch_bytes = num_blocks
+        .checked_mul(block_size)
+        .ok_or("DSF channel length overflow")?;
+    let ch_byte_len = usize::try_from(ch_byte_len_u64).map_err(|_| "DSF sample count overflow")?;
+    if ch_byte_len > max_ch_bytes {
+        return Err("DSF sample count exceeds available data blocks".into());
+    }
+    let mut channels = vec![Vec::with_capacity(max_ch_bytes); ch_count];
 
     for b in 0..num_blocks {
         let base = b * stride;

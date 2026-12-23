@@ -333,8 +333,58 @@ fn rotate_pose_for_listener(mut pose: ObjectPose, yaw: f64, pitch: f64, roll: f6
     pose
 }
 
-/// Apply non-destructive DRC profile (envelope-following soft-knee compressor + makeup).
-fn apply_drc_profile(channels: &mut [Vec<f64>], sample_rate: u32, profile: &DrcProfile) {
+/// Exact AmbiX (ACN ordering, SN3D normalization) real spherical-harmonic basis for
+/// HOA order 1 (`4` ch), order 2 (`9` ch), or order 3 (`16` ch).
+/// Convention: `+X` front (`az = 0°`), `+Y` left (`az = -90°`), `+Z` up (`el = +90°`).
+fn ambix_sn3d_gains(az_deg: f64, el_deg: f64, ch_count: usize) -> Vec<f64> {
+    let az = az_deg * PI / 180.0;
+    let el = el_deg * PI / 180.0;
+    let ce = el.cos();
+    let x = ce * az.cos();
+    let y = -ce * az.sin();
+    let z = el.sin();
+
+    let sqrt3 = 3.0f64.sqrt();
+    let sqrt15 = 15.0f64.sqrt();
+    let sqrt_3_8 = (3.0f64 / 8.0).sqrt();
+    let sqrt_5_8 = (5.0f64 / 8.0).sqrt();
+
+    let all = [
+        // Order 0
+        1.0,
+        // Order 1 (ACN 1..3)
+        y,
+        z,
+        x,
+        // Order 2 (ACN 4..8)
+        sqrt3 * x * y,
+        sqrt3 * y * z,
+        0.5 * (3.0 * z * z - 1.0),
+        sqrt3 * x * z,
+        0.5 * sqrt3 * (x * x - y * y),
+        // Order 3 (ACN 9..15)
+        sqrt_5_8 * y * (3.0 * x * x - y * y),
+        sqrt15 * x * y * z,
+        sqrt_3_8 * y * (5.0 * z * z - 1.0),
+        0.5 * z * (5.0 * z * z - 3.0),
+        sqrt_3_8 * x * (5.0 * z * z - 1.0),
+        0.5 * sqrt15 * z * (x * x - y * y),
+        sqrt_5_8 * x * (x * x - 3.0 * y * y),
+    ];
+    all[..ch_count.min(16)].to_vec()
+}
+
+/// Apply non-destructive DRC profile (envelope-following soft-knee compressor + makeup),
+/// keeping `env` state continuous across streaming blocks.
+fn apply_drc_profile_stateful(
+    channels: &mut [Vec<f64>],
+    sample_rate: u32,
+    profile: &DrcProfile,
+    env: &mut f64,
+) {
+    if channels.is_empty() || channels[0].is_empty() {
+        return;
+    }
     if profile.ratio <= 1.001 && profile.makeup_db.abs() < 0.01 {
         return; // Bit-transparent Reference profile!
     }
@@ -348,7 +398,6 @@ fn apply_drc_profile(channels: &mut [Vec<f64>], sample_rate: u32, profile: &DrcP
     let knee = profile.knee_db.max(0.0) as f64;
     let makeup = 10.0f64.powf(profile.makeup_db as f64 / 20.0);
 
-    let mut env = 0.0f64;
     for i in 0..frames {
         let mut peak = 0.0f64;
         for ch in channels.iter().take(chs) {
@@ -357,8 +406,8 @@ fn apply_drc_profile(channels: &mut [Vec<f64>], sample_rate: u32, profile: &DrcP
                 peak = a;
             }
         }
-        let coeff = if peak > env { attack } else { release };
-        env = coeff * env + (1.0 - coeff) * peak;
+        let coeff = if peak > *env { attack } else { release };
+        *env = coeff * *env + (1.0 - coeff) * peak;
 
         let db = 20.0 * (env.max(1e-9)).log10();
         let gr_db = if knee > 0.0 && (db - thresh) > -knee * 0.5 && (db - thresh) < knee * 0.5 {
@@ -376,8 +425,65 @@ fn apply_drc_profile(channels: &mut [Vec<f64>], sample_rate: u32, profile: &DrcP
     }
 }
 
+fn apply_drc_profile(channels: &mut [Vec<f64>], sample_rate: u32, profile: &DrcProfile) {
+    let mut env = 0.0f64;
+    apply_drc_profile_stateful(channels, sample_rate, profile, &mut env);
+}
+
+fn quantize_sample(s: f64, fmt: SampleFormat) -> i64 {
+    let s = if s.is_finite() { s } else { 0.0 };
+    match fmt {
+        SampleFormat::Int16 => (s * 32767.0).round().clamp(-32768.0, 32767.0) as i64,
+        SampleFormat::Int24 => (s * 8_388_607.0).round().clamp(-8_388_608.0, 8_388_607.0) as i64,
+        SampleFormat::Int32 => (s * 2_147_483_647.0)
+            .round()
+            .clamp(i32::MIN as f64, i32::MAX as f64) as i64,
+        SampleFormat::Float32 => (s as f32).to_bits() as u64 as i64,
+        SampleFormat::Float64 => s.to_bits() as i64,
+    }
+}
+
+const HOA_VIRTUAL_DOME: [(f64, f64); 14] = [
+    (0.0, 0.0),
+    (45.0, 0.0),
+    (90.0, 0.0),
+    (135.0, 0.0),
+    (180.0, 0.0),
+    (-135.0, 0.0),
+    (-90.0, 0.0),
+    (-45.0, 0.0),
+    (45.0, 40.0),
+    (135.0, 40.0),
+    (-135.0, 40.0),
+    (-45.0, 40.0),
+    (0.0, 75.0),
+    (0.0, -45.0),
+];
+
+fn validate_render_inputs(doc: &AuraDocument, opts: &RenderOptions) -> Result<(), String> {
+    let sr = doc.header.sample_rate;
+    if sr == 0 {
+        return Err("cannot render document with sample_rate == 0".into());
+    }
+    if opts.target == RenderTarget::Binaural && opts.use_fft_hrtf {
+        if let Some(ref b) = opts.hrtf_bank {
+            if b.sample_rate != sr {
+                return Err(format!(
+                    "HRIR bank sample rate ({} Hz) does not match program sample rate ({sr} Hz)",
+                    b.sample_rate
+                ));
+            }
+            if b.pairs.is_empty() || b.ir_len == 0 {
+                return Err("HRIR bank is empty".into());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Render an `AuraDocument` into a target speaker or binaural headphone `AudioBuffer`.
 pub fn render_document(doc: &AuraDocument, opts: &RenderOptions) -> Result<AudioBuffer, String> {
+    validate_render_inputs(doc, opts)?;
     let sr = doc.header.sample_rate;
     let frames = doc.header.total_frames as usize;
     let out_ch = opts.target.channels();
@@ -429,6 +535,9 @@ pub fn render_document(doc: &AuraDocument, opts: &RenderOptions) -> Result<Audio
         }
         let n = buf.num_frames().min(frames);
         let src_ch = buf.num_channels();
+        if src_ch == 0 {
+            continue;
+        }
         if src_ch == out_ch {
             for (c, out_vec) in mix.iter_mut().enumerate().take(out_ch) {
                 for (i, sample) in out_vec.iter_mut().enumerate().take(n) {
@@ -456,29 +565,76 @@ pub fn render_document(doc: &AuraDocument, opts: &RenderOptions) -> Result<Audio
                 mix[1][i] += buf.sample_as_f64(1, i) * g;
             }
         } else {
-            // Downmix surround bed gracefully using ITU weights
-            let src_dirs = speaker_directions(match src_ch {
-                6 => RenderTarget::Surround51,
-                12 => RenderTarget::Atmos714,
-                _ => RenderTarget::Stereo,
-            });
-            for (c, &(az, el)) in src_dirs.iter().enumerate().take(src_ch) {
-                let pgains = compute_speaker_gains(
-                    opts.target,
-                    ObjectPose {
-                        azimuth_deg: az,
-                        elevation_deg: el,
-                        distance_m: 1.0,
-                        spread: 0.0,
-                        gain: g,
-                        room_send: 0.0,
-                    },
-                );
-                for i in 0..n {
-                    let s = buf.sample_as_f64(c, i);
-                    for (oc, out_vec) in mix.iter_mut().enumerate().take(out_ch) {
-                        out_vec[i] += s * pgains[oc];
+            match (buf.layout, src_ch) {
+                (ChannelLayout::HoaOrder1, 4)
+                | (ChannelLayout::HoaOrder2, 9)
+                | (ChannelLayout::HoaOrder3, 16) => {
+                    // Explicit AmbiX (ACN / SN3D) spherical-harmonic decode over a 14-direction
+                    // elevated virtual dome so horizontal, vertical, and higher-order channels all
+                    // contribute non-zero spatialized energy (zero silent channel loss).
+                    let norm = 1.0 / HOA_VIRTUAL_DOME.len() as f64;
+                    let mut vgains = Vec::with_capacity(HOA_VIRTUAL_DOME.len());
+                    for &(vaz, vel) in &HOA_VIRTUAL_DOME {
+                        let rpose = rotate_pose_for_listener(
+                            ObjectPose {
+                                azimuth_deg: vaz,
+                                elevation_deg: vel,
+                                distance_m: 1.0,
+                                spread: 0.2,
+                                gain: g * norm,
+                                room_send: 0.0,
+                            },
+                            opts.listener_yaw_deg,
+                            opts.listener_pitch_deg,
+                            opts.listener_roll_deg,
+                        );
+                        let sh = ambix_sn3d_gains(vaz, vel, src_ch);
+                        let spk_g = compute_speaker_gains(opts.target, rpose);
+                        vgains.push((sh, spk_g));
                     }
+                    for i in 0..n {
+                        for (sh, spk_g) in &vgains {
+                            let mut v_sig = 0.0f64;
+                            for (c, &coeff) in sh.iter().enumerate() {
+                                v_sig += buf.sample_as_f64(c, i) * coeff;
+                            }
+                            for (oc, out_vec) in mix.iter_mut().enumerate().take(out_ch) {
+                                out_vec[i] += v_sig * spk_g[oc];
+                            }
+                        }
+                    }
+                }
+                (ChannelLayout::Surround51, 6) | (ChannelLayout::Atmos714, 12) => {
+                    let src_dirs = speaker_directions(if src_ch == 6 {
+                        RenderTarget::Surround51
+                    } else {
+                        RenderTarget::Atmos714
+                    });
+                    for (c, &(az, el)) in src_dirs.iter().enumerate().take(src_ch) {
+                        let pgains = compute_speaker_gains(
+                            opts.target,
+                            ObjectPose {
+                                azimuth_deg: az,
+                                elevation_deg: el,
+                                distance_m: 1.0,
+                                spread: 0.0,
+                                gain: g,
+                                room_send: 0.0,
+                            },
+                        );
+                        for i in 0..n {
+                            let s = buf.sample_as_f64(c, i);
+                            for (oc, out_vec) in mix.iter_mut().enumerate().take(out_ch) {
+                                out_vec[i] += s * pgains[oc];
+                            }
+                        }
+                    }
+                }
+                (layout, ch) => {
+                    return Err(format!(
+                        "unsupported layout {:?} ({ch} ch) for downmix to {:?}; use matching channel count or HoaOrder1/2/3 (4/9/16 ch), Surround51 (6 ch), or Atmos714 (12 ch)",
+                        layout, opts.target
+                    ));
                 }
             }
         }
@@ -713,19 +869,7 @@ pub fn render_document(doc: &AuraDocument, opts: &RenderOptions) -> Result<Audio
     let mut out_planar = vec![Vec::with_capacity(frames); out_ch];
     for c in 0..out_ch {
         for &s in &mix[c] {
-            let v = match opts.output_format {
-                SampleFormat::Int16 => (s * 32767.0).round().clamp(-32768.0, 32767.0) as i64,
-                SampleFormat::Int24 => {
-                    (s * 8_388_607.0).round().clamp(-8_388_608.0, 8_388_607.0) as i64
-                }
-                SampleFormat::Int32 => (s * 2_147_483_647.0)
-                    .round()
-                    .clamp(i32::MIN as f64, i32::MAX as f64)
-                    as i64,
-                SampleFormat::Float32 => (s as f32).to_bits() as u64 as i64,
-                SampleFormat::Float64 => s.to_bits() as i64,
-            };
-            out_planar[c].push(v);
+            out_planar[c].push(quantize_sample(s, opts.output_format));
         }
     }
 
@@ -735,4 +879,462 @@ pub fn render_document(doc: &AuraDocument, opts: &RenderOptions) -> Result<Audio
         opts.target.layout(),
         out_planar,
     ))
+}
+
+/// Real-time streaming spatial renderer with continuous DSP state across block boundaries.
+///
+/// Calls `pose_fn(frame_offset)` before every `block_size`-frame block to read live head-tracking
+/// `(yaw_deg, pitch_deg, roll_deg)` (e.g. from `OscTracker::current()`), smoothly interpolates
+/// listener orientation across each block via shortest-arc `lerp_angle_deg`, preserves per-object
+/// delay/filter/early-reflection and FFT overlap-add tails plus DRC envelope state across blocks,
+/// and invokes `on_block(&block_mix)` immediately for low-latency audio output.
+pub fn render_document_live<F, W>(
+    doc: &AuraDocument,
+    opts: &RenderOptions,
+    block_size: usize,
+    mut pose_fn: F,
+    mut on_block: W,
+) -> Result<u64, String>
+where
+    F: FnMut(u64) -> (f64, f64, f64),
+    W: FnMut(&[Vec<f64>]) -> Result<(), String>,
+{
+    validate_render_inputs(doc, opts)?;
+    let sr = doc.header.sample_rate;
+    let total_frames = doc.header.total_frames as usize;
+    let out_ch = opts.target.channels();
+    let blk_cap = block_size.clamp(64, 16_384);
+
+    let object_tracks: std::collections::HashSet<u32> =
+        doc.objects.iter().map(|o| o.track_id).collect();
+    let solo_active = !opts.solo_stems.is_empty();
+
+    let stem_gain_for_track = |tid: u32| -> f64 {
+        if let Some(stem) = doc.stems.iter().find(|s| s.track_id == tid) {
+            if solo_active
+                && !opts
+                    .solo_stems
+                    .iter()
+                    .any(|n| n.eq_ignore_ascii_case(&stem.name))
+            {
+                return 0.0;
+            }
+            if let Some(&ov) = opts
+                .stem_gains
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(&stem.name))
+                .map(|(_, v)| v)
+            {
+                return ov as f64;
+            }
+            if stem.muted_by_default && !solo_active {
+                0.0
+            } else {
+                stem.default_gain as f64
+            }
+        } else if solo_active {
+            0.0
+        } else {
+            1.0
+        }
+    };
+
+    // Validate any unsupported bed layout up front before streaming begins.
+    for (&tid, buf) in &doc.tracks_audio {
+        if object_tracks.contains(&tid) || stem_gain_for_track(tid) == 0.0 {
+            continue;
+        }
+        let src_ch = buf.num_channels();
+        if src_ch == 0 || src_ch == out_ch || src_ch == 1 || src_ch == 2 {
+            continue;
+        }
+        if !matches!(
+            (buf.layout, src_ch),
+            (ChannelLayout::HoaOrder1, 4)
+                | (ChannelLayout::HoaOrder2, 9)
+                | (ChannelLayout::HoaOrder3, 16)
+                | (ChannelLayout::Surround51, 6)
+                | (ChannelLayout::Atmos714, 12)
+        ) {
+            return Err(format!(
+                "unsupported layout {:?} ({src_ch} ch) for downmix to {:?}; use matching channel count or HoaOrder1/2/3 (4/9/16 ch), Surround51 (6 ch), or Atmos714 (12 ch)",
+                buf.layout, opts.target
+            ));
+        }
+    }
+
+    let head_radius_m = 0.0875;
+    let speed_of_sound = 343.0;
+    let max_itd_samples = (sr as f64 * (head_radius_m / speed_of_sound) * 3.0).ceil() as usize + 8;
+
+    let owned_bank =
+        if opts.target == RenderTarget::Binaural && opts.use_fft_hrtf && opts.hrtf_bank.is_none() {
+            Some(HrirBank::parametric(sr, 64))
+        } else {
+            None
+        };
+    let hrtf_bank = if opts.target == RenderTarget::Binaural && opts.use_fft_hrtf {
+        opts.hrtf_bank.as_ref().or(owned_bank.as_ref())
+    } else {
+        None
+    };
+
+    struct LiveObjectState<'a> {
+        track_id: u32,
+        default_pose: ObjectPose,
+        kfs: Vec<&'a ObjectKeyframe>,
+        obj_stem_mult: f64,
+        delay_l: DelayLine,
+        delay_r: DelayLine,
+        shadow_l: OnePole,
+        shadow_r: OnePole,
+        air_lp: OnePole,
+        er_l: DelayLine,
+        er_r: DelayLine,
+        tail_l: Vec<f64>,
+        tail_r: Vec<f64>,
+    }
+
+    let mut obj_states: Vec<LiveObjectState<'_>> = Vec::new();
+    for obj in &doc.objects {
+        if !doc.tracks_audio.contains_key(&obj.track_id) {
+            continue;
+        }
+        let obj_stem_mult = if solo_active {
+            if opts
+                .solo_stems
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(&obj.name))
+            {
+                1.0
+            } else {
+                0.0
+            }
+        } else {
+            opts.stem_gains
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(&obj.name))
+                .map(|(_, v)| *v as f64)
+                .unwrap_or(1.0)
+        };
+        if obj_stem_mult == 0.0 {
+            continue;
+        }
+        let mut kfs: Vec<&ObjectKeyframe> = doc
+            .keyframes
+            .iter()
+            .filter(|k| k.object_id == obj.id)
+            .collect();
+        kfs.sort_by_key(|k| k.frame);
+        let tail_len = hrtf_bank.map(|b| b.ir_len).unwrap_or(0);
+        obj_states.push(LiveObjectState {
+            track_id: obj.track_id,
+            default_pose: ObjectPose {
+                azimuth_deg: obj.default_azimuth_deg as f64,
+                elevation_deg: obj.default_elevation_deg as f64,
+                distance_m: obj.default_distance_m as f64,
+                spread: obj.default_spread as f64,
+                gain: obj.default_gain as f64,
+                room_send: obj.default_room_send as f64,
+            },
+            kfs,
+            obj_stem_mult,
+            delay_l: DelayLine::new(max_itd_samples),
+            delay_r: DelayLine::new(max_itd_samples),
+            shadow_l: OnePole::new(),
+            shadow_r: OnePole::new(),
+            air_lp: OnePole::new(),
+            er_l: DelayLine::new((sr as f64 * 0.045) as usize),
+            er_r: DelayLine::new((sr as f64 * 0.055) as usize),
+            tail_l: vec![0.0; tail_len],
+            tail_r: vec![0.0; tail_len],
+        });
+    }
+
+    let drc_profile = doc
+        .drc_profiles
+        .iter()
+        .find(|p| p.name.eq_ignore_ascii_case(&opts.profile_name));
+    let mut drc_env = 0.0f64;
+
+    let (mut prev_yaw, mut prev_pitch, mut prev_roll) = pose_fn(0);
+    if !prev_yaw.is_finite() {
+        prev_yaw = opts.listener_yaw_deg;
+    }
+    if !prev_pitch.is_finite() {
+        prev_pitch = opts.listener_pitch_deg;
+    }
+    if !prev_roll.is_finite() {
+        prev_roll = opts.listener_roll_deg;
+    }
+
+    let er_d_l = sr as f64 * 0.017;
+    let er_d_r = sr as f64 * 0.023;
+    let mut pos = 0usize;
+    let mut emitted = 0u64;
+
+    while pos < total_frames {
+        let len = (total_frames - pos).min(blk_cap);
+        let (raw_y, raw_p, raw_r) = pose_fn(pos as u64);
+        let cur_yaw = if raw_y.is_finite() { raw_y } else { prev_yaw };
+        let cur_pitch = if raw_p.is_finite() { raw_p } else { prev_pitch };
+        let cur_roll = if raw_r.is_finite() { raw_r } else { prev_roll };
+
+        let mut block = vec![vec![0.0f64; len]; out_ch];
+
+        // 1. Beds & non-object stems
+        for (&tid, buf) in &doc.tracks_audio {
+            if object_tracks.contains(&tid) {
+                continue;
+            }
+            let g = stem_gain_for_track(tid);
+            if g == 0.0 {
+                continue;
+            }
+            let src_ch = buf.num_channels();
+            if src_ch == 0 || pos >= buf.num_frames() {
+                continue;
+            }
+            let n = (buf.num_frames() - pos).min(len);
+            if src_ch == out_ch {
+                for (c, out_vec) in block.iter_mut().enumerate().take(out_ch) {
+                    for (i, sample) in out_vec.iter_mut().enumerate().take(n) {
+                        *sample += buf.sample_as_f64(c, pos + i) * g;
+                    }
+                }
+            } else if src_ch == 1 {
+                if out_ch == 2 {
+                    let lg = g * std::f64::consts::FRAC_1_SQRT_2;
+                    for i in 0..n {
+                        let s = buf.sample_as_f64(0, pos + i) * lg;
+                        block[0][i] += s;
+                        block[1][i] += s;
+                    }
+                } else {
+                    for (i, sample) in block[2].iter_mut().enumerate().take(n) {
+                        *sample += buf.sample_as_f64(0, pos + i) * g;
+                    }
+                }
+            } else if src_ch == 2 {
+                for i in 0..n {
+                    block[0][i] += buf.sample_as_f64(0, pos + i) * g;
+                    block[1][i] += buf.sample_as_f64(1, pos + i) * g;
+                }
+            } else {
+                match (buf.layout, src_ch) {
+                    (ChannelLayout::HoaOrder1, 4)
+                    | (ChannelLayout::HoaOrder2, 9)
+                    | (ChannelLayout::HoaOrder3, 16) => {
+                        let norm = 1.0 / HOA_VIRTUAL_DOME.len() as f64;
+                        let mut vgains = Vec::with_capacity(HOA_VIRTUAL_DOME.len());
+                        for &(vaz, vel) in &HOA_VIRTUAL_DOME {
+                            let rpose = rotate_pose_for_listener(
+                                ObjectPose {
+                                    azimuth_deg: vaz,
+                                    elevation_deg: vel,
+                                    distance_m: 1.0,
+                                    spread: 0.2,
+                                    gain: g * norm,
+                                    room_send: 0.0,
+                                },
+                                cur_yaw,
+                                cur_pitch,
+                                cur_roll,
+                            );
+                            let sh = ambix_sn3d_gains(vaz, vel, src_ch);
+                            let spk_g = compute_speaker_gains(opts.target, rpose);
+                            vgains.push((sh, spk_g));
+                        }
+                        for i in 0..n {
+                            for (sh, spk_g) in &vgains {
+                                let mut v_sig = 0.0f64;
+                                for (c, &coeff) in sh.iter().enumerate() {
+                                    v_sig += buf.sample_as_f64(c, pos + i) * coeff;
+                                }
+                                for (oc, out_vec) in block.iter_mut().enumerate().take(out_ch) {
+                                    out_vec[i] += v_sig * spk_g[oc];
+                                }
+                            }
+                        }
+                    }
+                    (ChannelLayout::Surround51, 6) | (ChannelLayout::Atmos714, 12) => {
+                        let src_dirs = speaker_directions(if src_ch == 6 {
+                            RenderTarget::Surround51
+                        } else {
+                            RenderTarget::Atmos714
+                        });
+                        for (c, &(az, el)) in src_dirs.iter().enumerate().take(src_ch) {
+                            let pgains = compute_speaker_gains(
+                                opts.target,
+                                ObjectPose {
+                                    azimuth_deg: az,
+                                    elevation_deg: el,
+                                    distance_m: 1.0,
+                                    spread: 0.0,
+                                    gain: g,
+                                    room_send: 0.0,
+                                },
+                            );
+                            for i in 0..n {
+                                let s = buf.sample_as_f64(c, pos + i);
+                                for (oc, out_vec) in block.iter_mut().enumerate().take(out_ch) {
+                                    out_vec[i] += s * pgains[oc];
+                                }
+                            }
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        }
+
+        // 2. Discrete 3D objects with continuous state & interpolated live listener pose
+        for st in &mut obj_states {
+            let Some(buf) = doc.tracks_audio.get(&st.track_id) else {
+                continue;
+            };
+            let src_ch = buf.num_channels();
+            if src_ch == 0 {
+                continue;
+            }
+            let avail = buf.num_frames().saturating_sub(pos).min(len);
+
+            if let Some(bank) = hrtf_bank {
+                let mut mono_blk = Vec::with_capacity(avail);
+                for i in 0..avail {
+                    let mut m = 0.0f64;
+                    for c in 0..src_ch {
+                        m += buf.sample_as_f64(c, pos + i);
+                    }
+                    mono_blk.push(m / src_ch as f64);
+                }
+                let mid_frame = (pos + avail / 2) as u64;
+                let y = lerp_angle_deg(prev_yaw, cur_yaw, 0.5);
+                let p = lerp(prev_pitch, cur_pitch, 0.5);
+                let r = lerp_angle_deg(prev_roll, cur_roll, 0.5);
+                let pose = rotate_pose_for_listener(
+                    evaluate_object_pose(st.default_pose, &st.kfs, mid_frame),
+                    y,
+                    p,
+                    r,
+                );
+                let dist_gain = 1.0 / (0.65 + 0.35 * pose.distance_m.max(0.4));
+                let g = pose.gain * st.obj_stem_mult * dist_gain;
+                let ir = bank.nearest(pose.azimuth_deg, pose.elevation_deg);
+                let full_len = len + st.tail_l.len();
+                let mut tmp_l = vec![0.0f64; full_len];
+                let mut tmp_r = vec![0.0f64; full_len];
+                let prev_copy = st.tail_l.len().min(full_len);
+                tmp_l[..prev_copy].copy_from_slice(&st.tail_l[..prev_copy]);
+                tmp_r[..prev_copy].copy_from_slice(&st.tail_r[..prev_copy]);
+                convolve_block_fft_add(&mono_blk, ir, g, &mut tmp_l, &mut tmp_r, 0);
+                for i in 0..len {
+                    block[0][i] += tmp_l[i];
+                    block[1][i] += tmp_r[i];
+                }
+                let tlen = st.tail_l.len();
+                for i in 0..tlen {
+                    st.tail_l[i] = *tmp_l.get(len + i).unwrap_or(&0.0);
+                    st.tail_r[i] = *tmp_r.get(len + i).unwrap_or(&0.0);
+                }
+            } else if opts.target == RenderTarget::Binaural {
+                let denom = len.max(1) as f64;
+                for i in 0..avail {
+                    let t = (i + 1) as f64 / denom;
+                    let y = lerp_angle_deg(prev_yaw, cur_yaw, t);
+                    let p = lerp(prev_pitch, cur_pitch, t);
+                    let r = lerp_angle_deg(prev_roll, cur_roll, t);
+                    let mut mono = 0.0f64;
+                    for c in 0..src_ch {
+                        mono += buf.sample_as_f64(c, pos + i);
+                    }
+                    mono /= src_ch as f64;
+                    let pose = rotate_pose_for_listener(
+                        evaluate_object_pose(st.default_pose, &st.kfs, (pos + i) as u64),
+                        y,
+                        p,
+                        r,
+                    );
+                    let az = pose.azimuth_deg * PI / 180.0;
+                    let el = pose.elevation_deg * PI / 180.0;
+                    let sin_az = az.sin();
+                    let cos_el = el.cos();
+                    let eff_sin = (sin_az * cos_el).clamp(-1.0, 1.0);
+                    let itd_sec = (head_radius_m / speed_of_sound) * (eff_sin + eff_sin.asin());
+                    let itd_samp = itd_sec * sr as f64;
+                    let (d_l, d_r) = if itd_samp >= 0.0 {
+                        (itd_samp, 0.0)
+                    } else {
+                        (0.0, -itd_samp)
+                    };
+                    let dist = pose.distance_m.max(0.4);
+                    let dist_gain = 1.0 / (0.65 + 0.35 * dist);
+                    let air_alpha = (1.0 / (1.0 + 0.08 * dist)).clamp(0.18, 1.0);
+                    let air_s = st.air_lp.process(mono, air_alpha);
+                    let pan = 0.5 * (eff_sin + 1.0);
+                    let gl = ((1.0 - pan).max(0.0).sqrt()) * 0.92 + 0.08;
+                    let gr = (pan.max(0.0).sqrt()) * 0.92 + 0.08;
+                    let rear_damp = if az.cos() < 0.0 {
+                        1.0 + 0.22 * az.cos()
+                    } else {
+                        1.0
+                    };
+                    let el_gain = 1.0 + 0.06 * el.sin();
+                    let raw_l = st.delay_l.push_and_read(air_s, d_l);
+                    let raw_r = st.delay_r.push_and_read(air_s, d_r);
+                    let alpha_l = (1.0
+                        - 0.72 * eff_sin.max(0.0)
+                        - if az.cos() < 0.0 {
+                            0.18 * (-az.cos())
+                        } else {
+                            0.0
+                        })
+                    .clamp(0.12, 1.0);
+                    let alpha_r = (1.0
+                        - 0.72 * (-eff_sin).max(0.0)
+                        - if az.cos() < 0.0 {
+                            0.18 * (-az.cos())
+                        } else {
+                            0.0
+                        })
+                    .clamp(0.12, 1.0);
+                    let dry_l = st.shadow_l.process(raw_l, alpha_l) * gl;
+                    let dry_r = st.shadow_r.process(raw_r, alpha_r) * gr;
+                    let room = pose.room_send.clamp(0.0, 1.0) * 0.26;
+                    let wet_l = st.er_l.push_and_read(dry_r * 0.65 + dry_l * 0.35, er_d_l) * room;
+                    let wet_r = st.er_r.push_and_read(dry_l * 0.65 + dry_r * 0.35, er_d_r) * room;
+                    let total_g = pose.gain * st.obj_stem_mult * dist_gain * rear_damp * el_gain;
+                    block[0][i] += (dry_l + wet_l) * total_g;
+                    block[1][i] += (dry_r + wet_r) * total_g;
+                }
+            } else {
+                for i in 0..avail {
+                    let mut mono = 0.0f64;
+                    for c in 0..src_ch {
+                        mono += buf.sample_as_f64(c, pos + i);
+                    }
+                    mono /= src_ch as f64;
+                    let pose = evaluate_object_pose(st.default_pose, &st.kfs, (pos + i) as u64);
+                    let gains = compute_speaker_gains(opts.target, pose);
+                    let g = mono * st.obj_stem_mult;
+                    for (oc, out_vec) in block.iter_mut().enumerate().take(out_ch) {
+                        out_vec[i] += g * gains[oc];
+                    }
+                }
+            }
+        }
+
+        if let Some(profile) = drc_profile {
+            apply_drc_profile_stateful(&mut block, sr, profile, &mut drc_env);
+        }
+
+        on_block(&block)?;
+        prev_yaw = cur_yaw;
+        prev_pitch = cur_pitch;
+        prev_roll = cur_roll;
+        pos += len;
+        emitted += len as u64;
+    }
+
+    Ok(emitted)
 }

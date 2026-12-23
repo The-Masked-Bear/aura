@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="AURA v0.2.0 — Zero-Compromise Pure Lossless Audio Codec &amp; 3D Spatial Container" width="100%" />
+  <img src="assets/banner.svg" alt="AURA v0.2.1 — Zero-Compromise Pure Lossless Audio Codec &amp; 3D Spatial Container" width="100%" />
 </p>
 
 <p align="center">
   <a href="https://github.com/The-Masked-Bear/aura/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/The-Masked-Bear/aura/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <img src="https://img.shields.io/badge/Rust-1.78%2B%20%7C%200%20deps-8CFFFB?style=flat-square&labelColor=111111" alt="Zero-dependency Pure Rust" />
-  <img src="https://img.shields.io/badge/WASM-257%20KB-FFDE59?style=flat-square&labelColor=111111" alt="257 KB WASM Decoder" />
+  <img src="https://img.shields.io/badge/WASM-272%20KB-FFDE59?style=flat-square&labelColor=111111" alt="272 KB WASM Decoder" />
   <img src="https://img.shields.io/badge/Lossless-100%25%20Bit--Exact-B2FF9E?style=flat-square&labelColor=111111" alt="100% Bit-Exact Lossless" />
   <img src="https://img.shields.io/badge/License-MIT%20%7C%20Apache--2.0-FF90E8?style=flat-square&labelColor=111111" alt="MIT OR Apache-2.0 License" />
 </p>
@@ -27,30 +27,38 @@ Built around one non-negotiable rule: **no lossy layers, no psychoacoustic disca
 
 ---
 
-## What's New in v0.2.0 (Bitstream v1.1)
+## What's New in v0.2.1 (Audit & Hardening Release)
+
+- **Hardened Container, WAV/RF64, DSF & `.ahri` Parsing:** Checked bounds/overflow caps on all untrusted inputs (`src/bits.rs`, `src/container.rs`, `src/hrtf.rs`, `src/dsd.rs`), strict RIFF/RF64 + `fmt_tag`/GUID validation, duplicate `AHDR`/`track_id` rejection, monotonic `AFRM` offset checks, and hardened `read_seek_slice`.
+- **Per-Track Streaming `BLAKE3-256` & Bounded RAM:** `verify_aura_stream` now verifies every track's `master_blake3` and aggregate `header.master_blake3` (even if `END!` is re-signed) while streaming unknown/metadata/`SEEK` chunks in a 64 KB buffer; `encode --stream` spools `SEEK` entries to disk with automatic `Drop` cleanup and preserves `--title`/`--artist` `META`.
+- **AmbiX HOA Decoding & Automatic `RF64` Output:** Replaced silent `Stereo` fallback with 14-direction AmbiX (ACN/SN3D) decoding for `HoaOrder1/2/3` (`4/9/16` ch) and explicit `Err` for unsupported `Custom` layouts; `encode_wav_header` emits valid 64-bit `RF64` + `ds64` headers above 4 GiB.
+- **True Live OSC Head-Tracking & Multi-Track Decode:** `render_document_live` streams 512-frame blocks with continuous DSP/DRC state and live `OscTracker` rotation in `aura play`; `aura decode` adds `--track ID` (with secondary-track notice) and `--all-tracks <out_dir>`.
+- **Official BLAKE3 Boundary Vectors & Regression Suite:** Added `BLAKE3-team/BLAKE3` chunk-boundary vectors (`1`–`8192` bytes) plus 10 integration regression tests (`AUR-01`–`AUR-12`).
+
+## Core Capabilities (v0.2.x / Bitstream v1.1)
 
 - **Self-Healing Cauchy Reed-Solomon FEC (`FPAR`):** `--parity K:P` protects stripes of `K` frames with `P` parity shards over `GF(2^8)`. `aura repair` (and the live browser button) reconstructs wiped/corrupted frames byte-for-byte and re-signs `END!`.
 - **Lossless 1-Bit DSD64–DSD512 (`DSD1`):** Order-10 adaptive binary arithmetic coding + stereo `L ^ R` XOR with native Sony `.dsf` encode/decode (`dsd-encode` / `dsd-decode`).
 - **MST 7.1.4 Decorrelation Tree & Transient Sub-Block Splits:** `EXT_TREE` decorrelates arbitrary 3+ channel layouts; `EXT_SPLIT` isolates sharp attacks (100% backward-compatible with `v1.0` `.aura` files).
-- **Multi-Threaded Encoding & Constant-RAM Streaming:** `std::thread::scope` parallel frame encoding (**~2.4× faster** on 4 cores), plus `encode --stream` and `verify --stream`.
-- **Overlap-Add FFT HRIR + `.ahri` Bank Loader + OSC Head-Tracking:** 252-direction analytical/parametric pinna HRIR convolver (loads external measured `.ahri` banks) and live zero-dep UDP OSC 1.0 head-tracking in `aura play`.
-- **257 KB Zero-Dependency WASM Decoder:** Try drag-and-drop verification, live bit-rot injection, Reed-Solomon self-healing, and real FFT-HRIR Web Audio decoding at **[the-masked-bear.github.io/aura/#wasm-lab](https://the-masked-bear.github.io/aura/#wasm-lab)**.
+- **Multi-Threaded Encoding & Bounded-RAM Streaming:** `std::thread::scope` parallel frame encoding (**~2.4× faster** on 4 cores), plus `encode --stream` (disk-spooled `SEEK`) and `verify --stream`.
+- **Overlap-Add FFT HRIR + `.ahri` Bank Loader + Live OSC Head-Tracking:** 252-direction analytical/parametric pinna HRIR convolver (loads validated external measured `.ahri` banks) and zero-dep UDP OSC 1.0 head-tracking driving live 512-frame blocks in `aura play`.
+- **Zero-Dependency WASM Decoder:** Try drag-and-drop verification, live bit-rot injection, Reed-Solomon self-healing, and real FFT-HRIR Web Audio decoding at **[the-masked-bear.github.io/aura/#wasm-lab](https://the-masked-bear.github.io/aura/#wasm-lab)**. *(The page clearly separates the simulated hero stream, procedural Web Audio preview rack, and mock CLI from the real compiled `aura_decoder.wasm` engine.)*
 
 ---
 
 ## Why AURA Exists
 
-| Capability | WAV / RF64 | FLAC 1.4 | WavPack 5.6 | Streaming Atmos (`E-AC-3 JOC`) | **AURA v0.2** |
+| Capability | WAV / RF64 | FLAC 1.4 | WavPack 5.6 | Streaming Atmos (`E-AC-3 JOC`) | **AURA v0.2.1** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **100% Bit-Exact Lossless** | Yes | Yes | Yes | No | **Yes** |
 | **IEEE 32/64-bit Float (`>0 dBFS`)** | Yes | No | 32f | No | **Yes (`f32` & `f64` `to_bits()`)** |
 | **1-Bit DSD64–DSD512 (`.dsf`)** | No | No | Yes | No | **Yes (`DSD1`)** |
 | **Delayed Cross-FIR + MST Channel Tree** | — | No | No | Lossy joint | **Yes (±96-tap + `EXT_TREE`)** |
 | **Self-Healing FEC (`FPAR`)** | No | No | No | No | **Yes (Cauchy RS over `GF(2⁸)`)** |
-| **Discrete Lossless 3D Objects + OSC** | No | No | No | Lossy | **Yes (`OBJD`/`OBJM` + OSC)** |
+| **Discrete Lossless 3D Objects + Live OSC** | No | No | No | Lossy | **Yes (`OBJD`/`OBJM` + OSC)** |
 | **Stems, Lyrics, Chapters, DRC & Peaks** | Partial | Partial | Partial | Metadata | **Yes (native chunks)** |
 | **Cryptographic Bit-Rot Protection** | No | MD5 | MD5 | No | **Yes (`BLAKE3-128` + `256`)** |
-| **Zero-Dep WASM Browser Decoder** | — | External | External | Proprietary | **Yes (257 KB pure Rust)** |
+| **Zero-Dep WASM Browser Decoder** | — | External | External | Proprietary | **Yes (pure Rust)** |
 
 > **Honest scope note:** On pure objective audio fidelity, discrete lossless beds + moving 3D objects surpass lossy streaming Atmos (`E-AC-3 JOC`). Commercially, Atmos's moat is DAW licensing and AV receiver hardware—AURA focuses on open, verifiable reference fidelity. Default FFT HRIR uses a built-in analytical/parametric pinna model (pass `--hrtf custom.ahri` for measured KEMAR/CIPIC/SOFA responses). No `crates.io` publish or upstream FFmpeg patch is claimed yet.
 
@@ -74,7 +82,7 @@ Measured with `aura bench --duration 6 --level default --block-size 4096` (multi
 
 *\*Standard FLAC rejects IEEE 32-bit float PCM and 1-bit DSD streams.*
 
-> **Disclosure:** Benchmark signals are reproducible synthetic musical mixes from [`src/demo.rs`](src/demo.rs). To benchmark real studio recordings (EBU SQAM, 2L Hi-Res, or your own DAW exports), run:
+> **Disclosure:** Benchmark signals are reproducible synthetic musical mixes from [`src/demo.rs`](src/demo.rs). To benchmark real studio recordings (EBU SQAM, 2L Hi-Res, or your own DAW exports — parses WAV `data` payload bytes), run:
 > ```bash
 > ./benches/real_bench.sh /path/to/your/wav/folder
 > ```
@@ -98,13 +106,17 @@ git clone https://github.com/The-Masked-Bear/aura.git
 cd aura
 cargo build --release
 
-# Constant-RAM streaming verification & random-access seek proof
+# Bounded-RAM streaming verification & random-access seek proof
 ./target/release/aura verify examples/orbital_horizon_3d.aura --stream
 ./target/release/aura verify docs/orbital_horizon_fec.aura --stream
 ./target/release/aura seek-test examples/orbital_horizon_3d.aura 95000 60000
 
-# Encode studio WAV masters (streaming, multi-threaded, with Reed-Solomon FEC!)
-./target/release/aura encode master.wav archive.aura --parity 16:2 --threads 0 --stream
+# Encode studio WAV/RF64 masters (streaming, multi-threaded, metadata preserved, RS FEC!)
+./target/release/aura encode master.wav archive.aura --parity 16:2 --threads 0 --stream --title "Master" --artist "Artist"
+
+# Decode primary track, a specific track ID, or all discrete tracks to WAV/RF64
+./target/release/aura decode examples/orbital_horizon_3d.aura out_bed.wav --track 0
+./target/release/aura decode examples/orbital_horizon_3d.aura --all-tracks ./stems_out/
 
 # Self-heal a corrupted .aura file byte-for-byte
 ./target/release/aura repair corrupt.aura healed.aura
@@ -117,10 +129,10 @@ cargo build --release
 ./target/release/aura render examples/orbital_horizon_3d.aura out.wav --target binaural --fft-hrtf --head-pose 45,10,0
 ./target/release/aura render examples/orbital_horizon_3d.aura out_714.wav --target 7.1.4 --format i24
 
-# Live head-tracked playback over UDP OSC 1.0
-./target/release/aura play examples/orbital_horizon_3d.aura --fft-hrtf --osc-bind 127.0.0.1:9000 --stdout | aplay -f FLOAT_LE -r 48000 -c 2
+# Live head-tracked playback over UDP OSC 1.0 (512-frame streaming blocks)
+./target/release/aura play examples/orbital_horizon_3d.aura --fft-hrtf --osc-bind 127.0.0.1:9000 --stdout | aplay -
 
-# Build the 257 KB zero-dependency WASM decoder
+# Build the zero-dependency WASM decoder
 rustup target add wasm32-unknown-unknown
 cargo rustc --lib --target wasm32-unknown-unknown --release --crate-type cdylib
 
@@ -134,7 +146,7 @@ cargo rustc --lib --target wasm32-unknown-unknown --release --crate-type cdylib
 cargo test --release
 ```
 
-All **15 unit tests** and **10 integration tests** verify BLAKE3 official vectors, all 5 PCM formats × 3 presets, pathological IEEE-754 floats, `7.1.4` MST spanning tree, transient sub-block splits, `FPAR` Reed-Solomon multi-frame recovery, constant-RAM streaming WAV→AURA + `verify --stream`, DSD64 `.dsf` roundtrips, FFT HRIR + listener head rotation, OSC 1.0 packet parsing, and frame-straddling seek accuracy.
+Unit tests + 20 integration & audit regression tests verify official `BLAKE3-team/BLAKE3` chunk-boundary vectors (`1`–`8192` bytes), all 5 PCM formats × 3 presets, pathological IEEE-754 floats, `7.1.4` MST spanning tree, transient sub-block splits, `FPAR` Reed-Solomon multi-frame recovery, bounded-RAM streaming WAV→AURA + `verify --stream` (including tampered per-track/master hash rejection), hostile truncated/overflow container rejection, AmbiX `HOA1/2/3` non-zero channel decoding + `Custom` error rejection, live UDP OSC block updates, strict WAV/DSF/AHRI validation, `RF64` header emission above 4 GiB, and frame-straddling seek accuracy.
 
 ---
 

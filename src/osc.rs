@@ -33,11 +33,14 @@ impl HeadPose {
 
 fn read_padded_cstr(data: &[u8], pos: &mut usize) -> Option<String> {
     let start = *pos;
+    if start >= data.len() {
+        return None;
+    }
     let nul = data[start..].iter().position(|&b| b == 0)?;
     let s = std::str::from_utf8(&data[start..start + nul])
         .ok()?
         .to_string();
-    *pos = start + ((nul + 4) & !3);
+    *pos = start.checked_add((nul + 4) & !3)?;
     if *pos <= data.len() {
         Some(s)
     } else {
@@ -46,12 +49,17 @@ fn read_padded_cstr(data: &[u8], pos: &mut usize) -> Option<String> {
 }
 
 fn read_f32_be(data: &[u8], pos: &mut usize) -> Option<f32> {
-    if *pos + 4 > data.len() {
+    let end = pos.checked_add(4)?;
+    if end > data.len() {
         return None;
     }
     let v = f32::from_be_bytes([data[*pos], data[*pos + 1], data[*pos + 2], data[*pos + 3]]);
-    *pos += 4;
-    Some(v)
+    *pos = end;
+    if v.is_finite() {
+        Some(v)
+    } else {
+        None
+    }
 }
 
 /// Parse one OSC 1.0 UDP message into a `HeadPose` if it matches a supported orientation path.
@@ -93,11 +101,13 @@ pub fn parse_osc_head_pose(packet: &[u8]) -> Option<HeadPose> {
         let roll = (2.0 * (w * x + y * z))
             .atan2(1.0 - 2.0 * (x * x + y * y))
             .to_degrees();
-        return Some(HeadPose {
-            yaw_deg: yaw,
-            pitch_deg: pitch,
-            roll_deg: roll,
-        });
+        if yaw.is_finite() && pitch.is_finite() && roll.is_finite() {
+            return Some(HeadPose {
+                yaw_deg: yaw,
+                pitch_deg: pitch,
+                roll_deg: roll,
+            });
+        }
     }
     None
 }
@@ -105,6 +115,7 @@ pub fn parse_osc_head_pose(packet: &[u8]) -> Option<HeadPose> {
 /// Live background OSC head-tracker handle.
 pub struct OscTracker {
     pub pose: Arc<Mutex<HeadPose>>,
+    local_addr: Option<std::net::SocketAddr>,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
@@ -113,7 +124,8 @@ impl OscTracker {
     pub fn spawn(bind_addr: &str) -> Result<Self, String> {
         let socket = UdpSocket::bind(bind_addr)
             .map_err(|e| format!("failed to bind OSC {bind_addr}: {e}"))?;
-        let _ = socket.set_read_timeout(Some(std::time::Duration::from_millis(100)));
+        let local_addr = socket.local_addr().ok();
+        let _ = socket.set_read_timeout(Some(std::time::Duration::from_millis(50)));
         let pose = Arc::new(Mutex::new(HeadPose::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let p_clone = Arc::clone(&pose);
@@ -132,9 +144,14 @@ impl OscTracker {
         });
         Ok(Self {
             pose,
+            local_addr,
             stop,
             handle: Some(handle),
         })
+    }
+
+    pub fn local_addr(&self) -> Option<std::net::SocketAddr> {
+        self.local_addr
     }
 
     pub fn current(&self) -> HeadPose {

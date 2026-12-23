@@ -180,35 +180,75 @@ impl HrirBank {
     /// Load a simple binary `.ahri` measured HRIR bank (`b"AHRI"`, u32 sr, u32 ir_len, u32 count,
     /// then `count` entries of `[f32 az, f32 el, f32 left[ir_len], f32 right[ir_len]]`).
     pub fn load_ahri(path: &Path) -> Result<Self, String> {
+        const MAX_IR_LEN: usize = 16_384;
+        const MAX_ENTRIES: usize = 65_536;
+        const MAX_AHRI_BYTES: u64 = 256 * 1024 * 1024;
         let mut bytes = Vec::new();
         File::open(path)
             .map_err(|e| format!("failed to open HRIR {}: {e}", path.display()))?
+            .take(MAX_AHRI_BYTES + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| format!("failed to read HRIR {}: {e}", path.display()))?;
+        if bytes.len() as u64 > MAX_AHRI_BYTES {
+            return Err(format!(
+                ".ahri HRIR file exceeds {MAX_AHRI_BYTES} byte safety limit"
+            ));
+        }
         if bytes.len() < 16 || &bytes[0..4] != b"AHRI" {
             return Err("invalid .ahri HRIR file (expected AHRI magic)".into());
         }
         let sample_rate = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
         let ir_len = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
         let count = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        if sample_rate == 0 {
+            return Err("invalid .ahri HRIR sample rate (must be non-zero)".into());
+        }
+        if ir_len == 0 || ir_len > MAX_IR_LEN {
+            return Err(format!(
+                "invalid .ahri IR length {ir_len} (must be in 1..={MAX_IR_LEN})"
+            ));
+        }
+        if count == 0 || count > MAX_ENTRIES {
+            return Err(format!(
+                "invalid .ahri direction count {count} (must be in 1..={MAX_ENTRIES})"
+            ));
+        }
         let mut pos = 16usize;
-        let entry_bytes = 8 + ir_len * 8;
-        if pos + count * entry_bytes > bytes.len() {
+        let entry_bytes = ir_len
+            .checked_mul(8)
+            .and_then(|v| v.checked_add(8))
+            .ok_or("invalid .ahri entry size overflow")?;
+        let total_needed = count
+            .checked_mul(entry_bytes)
+            .and_then(|v| v.checked_add(pos))
+            .ok_or("invalid .ahri total size overflow")?;
+        if total_needed > bytes.len() {
             return Err("truncated .ahri HRIR entries".into());
         }
         let mut pairs = Vec::with_capacity(count);
         for _ in 0..count {
             let az = f32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as f64;
             let el = f32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap()) as f64;
+            if !az.is_finite() || !el.is_finite() {
+                return Err("non-finite azimuth/elevation in .ahri bank".into());
+            }
             pos += 8;
             let mut left = Vec::with_capacity(ir_len);
             let mut right = Vec::with_capacity(ir_len);
             for _ in 0..ir_len {
-                left.push(f32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as f64);
+                let s = f32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as f64;
+                if !s.is_finite() {
+                    return Err("non-finite left HRIR tap in .ahri bank".into());
+                }
+                left.push(s);
                 pos += 4;
             }
             for _ in 0..ir_len {
-                right.push(f32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as f64);
+                let s = f32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as f64;
+                if !s.is_finite() {
+                    return Err("non-finite right HRIR tap in .ahri bank".into());
+                }
+                right.push(s);
                 pos += 4;
             }
             pairs.push(HrirPair {

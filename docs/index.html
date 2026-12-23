@@ -1264,14 +1264,14 @@
     <div class="marquee-track">
       <span>100% BIT-EXACT</span><span class="sep">★</span>
       <span>BEATS FLAC -8 &amp; WAVPACK -HX</span><span class="sep">★</span>
-      <span>257 KB ZERO-DEP WASM</span><span class="sep">★</span>
+      <span>272 KB ZERO-DEP WASM</span><span class="sep">★</span>
       <span>REED-SOLOMON SELF-HEALING</span><span class="sep">★</span>
       <span>DSD64–512 LOSSLESS</span><span class="sep">★</span>
       <span>FFT HRIR + OSC HEAD-TRACKING</span><span class="sep">★</span>
       <span>BLAKE3-128 PER FRAME</span><span class="sep">★</span>
       <span>100% BIT-EXACT</span><span class="sep">★</span>
       <span>BEATS FLAC -8 &amp; WAVPACK -HX</span><span class="sep">★</span>
-      <span>257 KB ZERO-DEP WASM</span><span class="sep">★</span>
+      <span>272 KB ZERO-DEP WASM</span><span class="sep">★</span>
       <span>REED-SOLOMON SELF-HEALING</span><span class="sep">★</span>
       <span>DSD64–512 LOSSLESS</span><span class="sep">★</span>
       <span>FFT HRIR + OSC HEAD-TRACKING</span><span class="sep">★</span>
@@ -1283,7 +1283,7 @@
   <section id="top" class="hero-section section-block">
     <div class="container hero-grid">
       <div>
-        <div class="hero-sticker">V0.2.0 · BITSTREAM V1.1 · 257 KB WASM</div>
+        <div class="hero-sticker">V0.2.1 · BITSTREAM V1.1 · ZERO-DEP WASM</div>
         <h1 class="hero-title">
           PURE BITS.<br>
           <span class="accent-word">ZERO</span><br>
@@ -1293,7 +1293,7 @@
           <strong>AURA</strong> is a zero-dependency pure-Rust lossless audio codec and discrete 3D spatial container.
           Smaller than <strong>FLAC -8</strong> and <strong>WavPack -hx</strong>, native
           <strong>32/64-bit float</strong> &amp; <strong>DSD64–512</strong>, <strong>Reed-Solomon FPAR</strong> self-healing,
-          multi-threaded encoding, <strong>FFT HRIR</strong> + OSC head-tracking, and a live <strong>257 KB WASM decoder</strong> right on this page.
+          multi-threaded encoding, <strong>FFT HRIR</strong> + live OSC head-tracking, and a real <strong>zero-dep Rust WASM decoder</strong> right on this page.
         </p>
         <div class="hero-actions">
           <a href="#wasm-lab" class="brutal-btn color-pink">⚡ TRY LIVE WASM DECODER</a>
@@ -1302,18 +1302,18 @@
         </div>
       </div>
 
-      <!-- Live Frame Stream Monitor -->
+      <!-- Simulated Frame Stream Visualizer -->
       <div class="stream-box">
         <div class="win-header">
           <span class="dot r"></span>
           <span class="dot y"></span>
           <span class="dot g"></span>
-          <span class="win-title">AFRM_VERIFY_STREAM</span>
-          <span class="win-pill">BIT-EXACT</span>
+          <span class="win-title">AFRM_STREAM_VISUALIZER</span>
+          <span class="win-pill">SIMULATED VISUALIZER</span>
         </div>
         <div class="stream-body" id="stream-feed"></div>
         <div class="stream-footer">
-          <span>FILE: <b>orbital_horizon_fec.aura</b></span>
+          <span>MODEL: <b>orbital_horizon_fec.aura</b></span>
           <span>FPAR: <b>30 × RS(16:2)</b></span>
         </div>
       </div>
@@ -1329,7 +1329,7 @@
         <span class="stat-sub">-5.19% vs WavPack -hx</span>
       </div>
       <div class="stat-item reveal">
-        <span class="stat-val" data-target="257" data-suffix=" KB">257 KB</span>
+        <span class="stat-val" data-target="272" data-suffix=" KB">272 KB</span>
         <span class="stat-label">WASM Decoder</span>
         <span class="stat-sub">Zero external crates</span>
       </div>
@@ -1350,9 +1350,9 @@
   <section id="studio" class="studio-section section-block">
     <div class="container">
       <div class="section-head reveal">
-        <div class="section-kicker">INTERACTIVE 3D DEMO</div>
+        <div class="section-kicker">PROCEDURAL WEB AUDIO PREVIEW (PannerNode HRTF)</div>
         <h2>ORBITAL HORIZON — LIVE HRTF STUDIO</h2>
-        <p>Put on headphones, hit Play, drag the 3D sound objects around your head, solo individual stems, and flip between non-destructive DRC profiles without touching the lossless master.</p>
+        <p>Put on headphones, hit Play, drag the 3D sound objects around your head, solo individual stems, and flip between non-destructive DRC profiles without touching the lossless master. (Runs instant Web Audio synthesis; use the <strong>Real Rust WASM Engine</strong> below for actual bit-exact <code>.aura</code> decoding.)</p>
       </div>
 
       <div class="studio-grid reveal">
@@ -1360,7 +1360,7 @@
         <div class="brutal-panel">
           <div class="panel-head">
             <h3>MASTER TRANSPORT &amp; PEAK WAVEFORM</h3>
-            <span class="panel-tag">200 REAL BINS · 120 BPM</span>
+            <span class="panel-tag">PROCEDURAL PREVIEW · 200 BINS</span>
           </div>
 
           <div class="transport">
@@ -1426,11 +1426,11 @@
         </div>
       </div>
 
-      <!-- Live 257 KB WASM Decoder & Reed-Solomon Self-Healer -->
+      <!-- Real Compiled Rust WASM Decoder & Reed-Solomon Self-Healer -->
       <div id="wasm-lab" class="wasm-panel reveal">
         <div class="panel-head">
-          <h3>⚡ LIVE WASM DECODER &amp; REED-SOLOMON SELF-HEALER</h3>
-          <span class="panel-tag">aura_decoder.wasm · 257 KB · 0 DEPS</span>
+          <h3>⚡ REAL COMPILED RUST WASM ENGINE &amp; REED-SOLOMON SELF-HEALER</h3>
+          <span class="panel-tag">aura_decoder.wasm · 0 DEPS</span>
         </div>
 
         <div id="wasmDrop" class="wasm-dropzone">
@@ -1463,7 +1463,7 @@
       </div>
 
       <div class="studio-note">
-        <strong>PREVIEW NOTE:</strong> Top rack runs instant Web Audio synthesis for zero-download knob tweaking; the <strong>WASM lab</strong> above runs the actual compiled pure-Rust <code>aura_decoder.wasm</code> binary (exact same codec, BLAKE3, Cauchy RS FEC, and radix-2 FFT HRIR convolution as the CLI). All benchmark numbers, waveform bins, keyframes, and digests match the repository files byte-for-byte.
+        <strong>HONESTY NOTE:</strong> The hero frame stream is a <em>simulated visualizer</em>, the top 3D studio rack is a <em>procedural Web Audio preview (PannerNode HRTF)</em> for zero-download knob tweaking, and the interactive CLI below prints <em>mock/canned output</em>. By contrast, the <strong>WASM lab</strong> above runs the <strong>real compiled pure-Rust <code>aura_decoder.wasm</code> binary</strong> (exact same codec, BLAKE3, Cauchy RS FEC, and radix-2 FFT HRIR convolution as the CLI).
       </div>
     </div>
   </section>
@@ -1487,7 +1487,7 @@
         <div class="arch-card reveal">
           <svg class="card-svg yl" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
           <h3>ZERO EXTERNAL CRATES</h3>
-          <p>BLAKE3, Cauchy RS, rANS, Levinson-Durbin, Burg, LMS, radix-2 FFT, OSC UDP, DSD, and WASM bindings—all pure Rust. 257 KB browser decoder.</p>
+          <p>BLAKE3, Cauchy RS, rANS, Levinson-Durbin, Burg, LMS, radix-2 FFT, OSC UDP, DSD, and WASM bindings—all pure Rust. 272 KB browser decoder.</p>
         </div>
 
         <div class="arch-card reveal">
@@ -1505,13 +1505,13 @@
         <div class="arch-card span-2 reveal">
           <svg class="card-svg or" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
           <h3>MULTI-THREADED INT LMS + 4-SUBBUCKET rANS</h3>
-          <p>Stage 1 removes stationary harmonics via windowed LPC / Burg (up to order 32). Stage 2 runs deterministic <code>i64/i128</code> causal LMS—zero float drift across x86_64, ARM64, and WASM. Scoped multi-threading encodes <strong>2.4× faster</strong>, plus constant-RAM streaming WAV→AURA &amp; <code>verify --stream</code> for massive archival sessions.</p>
+          <p>Stage 1 removes stationary harmonics via windowed LPC / Burg (up to order 32). Stage 2 runs deterministic <code>i64/i128</code> causal LMS—zero float drift across x86_64, ARM64, and WASM. Scoped multi-threading encodes <strong>2.4× faster</strong>, plus bounded-RAM streaming WAV→AURA (<code>SEEK</code> spooled to disk) &amp; <code>verify --stream</code> for massive archival sessions.</p>
         </div>
 
         <div class="arch-card reveal">
           <svg class="card-svg rd" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
-          <h3>FFT HRIR + OSC HEAD-TRACKING</h3>
-          <p>252-direction overlap-add radix-2 FFT pinna HRIR engine (with custom measured <code>.ahri</code> bank loader) and zero-dep UDP OSC 1.0 head-tracker listener for real-time <code>play</code>.</p>
+          <h3>FFT HRIR + LIVE OSC HEAD-TRACKING</h3>
+          <p>252-direction overlap-add radix-2 FFT analytical/parametric pinna HRIR engine (with validated <code>.ahri</code> bank loader) and zero-dep UDP OSC 1.0 head-tracker listener driving live 512-frame block rendering in <code>aura play</code>.</p>
         </div>
       </div>
     </div>
@@ -1522,14 +1522,14 @@
     <div class="container">
       <div class="section-head reveal">
         <div class="section-kicker" style="background:#111111;color:var(--yellow);border-color:#111111;">REAL NUMBERS</div>
-        <h2>AURA v0.2 VS FLAC 1.4.3 &amp; WAVPACK 5.6</h2>
+        <h2>AURA v0.2.1 VS FLAC 1.4.3 &amp; WAVPACK 5.6</h2>
         <p>Compressed size as % of raw uncompressed PCM/DSD (lower is better). Multi-threaded pure Rust, including SEEK, PEAK, DRCP, and BLAKE3 digests.</p>
       </div>
 
       <div class="bench-card reveal" id="benchList"></div>
 
       <div class="bench-disclosure">
-        DISCLOSURE: Measured on 6.0s deterministic musical test masters from <code>src/demo.rs</code> (chords, bass, drums, vibrato lead, noise floor, spaced-mic Haas delay, +3.8 dBFS float peaks, and stereo DSD64). Run <code>./benches/real_bench.sh /path/to/wavs</code> to benchmark against your own studio WAV masters.
+        DISCLOSURE: Measured on 6.0s deterministic musical test masters from <code>src/demo.rs</code> (chords, bass, drums, vibrato lead, noise floor, spaced-mic Haas delay, +3.8 dBFS float peaks, and stereo DSD64). Run <code>./benches/real_bench.sh /path/to/wavs</code> to benchmark against your own studio WAV masters (parses WAV <code>data</code> payload bytes).
       </div>
     </div>
   </section>
@@ -1538,9 +1538,9 @@
   <section id="cli" class="cli-section section-block">
     <div class="container">
       <div class="section-head reveal">
-        <div class="section-kicker">TRY IT LOCALLY</div>
+        <div class="section-kicker">MOCK CLI DEMO</div>
         <h2>INTERACTIVE TERMINAL &amp; CHUNK ANATOMY</h2>
-        <p>Copy the quickstart or type <code>help</code>, <code>verify</code>, <code>repair</code>, <code>dsd</code>, <code>wasm</code>, <code>bench</code>, <code>hash</code>, <code>projects</code>, or <code>matrix</code> inside the terminal.</p>
+        <p>Client-side mock terminal displaying canned CLI output. Copy the quickstart or type <code>help</code>, <code>verify</code>, <code>repair</code>, <code>dsd</code>, <code>wasm</code>, <code>bench</code>, <code>hash</code>, <code>projects</code>, or <code>matrix</code>.</p>
       </div>
 
       <div class="brutal-terminal reveal" id="terminal-box">
@@ -1548,7 +1548,7 @@
           <span class="dot r"></span>
           <span class="dot y"></span>
           <span class="dot g"></span>
-          <span class="term-title">AURA // BASH</span>
+          <span class="term-title">MOCK CLI // CANNED OUTPUT</span>
           <button id="copy-btn" class="brutal-btn color-yellow btn-small" style="margin-left:auto;">[ COPY ]</button>
         </div>
         <div class="term-body" id="term-container">
@@ -1556,12 +1556,12 @@
             <div><span class="prompt">&gt;</span><span class="cmd-hi">git</span> clone https://github.com/The-Masked-Bear/aura.git &amp;&amp; cd aura</div>
             <div><span class="prompt">&gt;</span><span class="cmd-hi">cargo</span> build --release</div>
             <div><span class="prompt">&gt;</span>./target/release/aura verify docs/orbital_horizon_fec.aura --stream</div>
-            <div class="ok">PASS (stream): 510 chunks | 470 AFRM frames | 30 FPAR stripes in 0.36s [CONSTANT RAM]</div>
+            <div class="ok">PASS (stream): 510 chunks | 470 AFRM frames | 30 FPAR stripes in 0.36s [BOUNDED RAM]</div>
             <div><span class="prompt">&gt;</span>./target/release/aura repair corrupt.aura healed.aura</div>
             <div class="ok">HEALED: 2 corrupt frames fixed · END! re-signed · BLAKE3-256 100% BIT-EXACT RESTORED</div>
             <div><span class="prompt">&gt;</span>./target/release/aura render examples/orbital_horizon_3d.aura out.wav --fft-hrtf --head-pose 45,10,0</div>
             <div class="cy">Rendered binaural FFT-HRIR 32-bit float PCM in 0.29s</div>
-            <div class="dim" style="margin-top:10px;">Type 'help' for interactive commands.</div>
+            <div class="dim" style="margin-top:10px;">Type 'help' for demo commands (canned client-side output).</div>
           </div>
           <div class="term-input-row">
             <span class="prompt">&gt;</span>
@@ -1626,7 +1626,7 @@
         </div>
         <div class="faq-item reveal">
           <button class="faq-q"><span>Can it play in VLC or my AV receiver yet?</span><span class="faq-icon">+</span></button>
-          <div class="faq-a"><p>Not in VLC/AVRs or FFmpeg yet—today AURA decodes via its zero-dependency Rust library, CLI (<code>play</code> with OSC head-tracking), and the <strong>live 257 KB WebAssembly decoder</strong> right on this page.</p></div>
+          <div class="faq-a"><p>Not in VLC/AVRs or FFmpeg yet—today AURA decodes via its zero-dependency Rust library, CLI (<code>play</code> with live OSC head-tracking), and the <strong>real compiled pure-Rust WebAssembly decoder</strong> right on this page.</p></div>
         </div>
       </div>
     </div>
@@ -1638,7 +1638,7 @@
     <p class="footer-desc">Inspect the pure-Rust bitstream, self-heal the included 5-track 3D master in WASM, or explore The-Masked-Bear's bare-metal &amp; systems lineup.</p>
     <div class="footer-links">
       <a href="https://github.com/The-Masked-Bear/aura" target="_blank" rel="noopener" class="brutal-btn color-yellow">GITHUB REPO</a>
-      <a href="https://github.com/The-Masked-Bear/aura/releases/tag/v0.2.0" target="_blank" rel="noopener" class="brutal-btn color-pink">RELEASE V0.2.0</a>
+      <a href="https://github.com/The-Masked-Bear/aura/releases/tag/v0.2.1" target="_blank" rel="noopener" class="brutal-btn color-pink">RELEASE V0.2.1</a>
       <a href="https://github.com/The-Masked-Bear/aura/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener" class="brutal-btn color-cyan">ARCHITECTURE</a>
       <a href="https://github.com/The-Masked-Bear" target="_blank" rel="noopener" class="brutal-btn color-mint">ALL PROJECTS</a>
     </div>
@@ -1874,13 +1874,13 @@ termInput.addEventListener("keydown", (e) => {
       termPrint(`Commands: <span class="cmd-hi">verify</span> <span class="cmd-hi">repair</span> <span class="cmd-hi">wasm</span> <span class="cmd-hi">dsd</span> <span class="cmd-hi">info</span> <span class="cmd-hi">bench</span> <span class="cmd-hi">hash</span> <span class="cmd-hi">projects</span> <span class="cmd-hi">matrix</span> <span class="cmd-hi">bear</span> <span class="cmd-hi">clear</span>`);
       break;
     case "verify":
-      termPrint(`<span class="ok">PASS (stream)</span> docs/orbital_horizon_fec.aura verified in 0.36s (510 chunks, 470 frames, 30 FPAR stripes, constant RAM)`);
+      termPrint(`<span class="ok">PASS (stream)</span> docs/orbital_horizon_fec.aura verified in 0.36s (510 chunks, 470 frames, 30 FPAR stripes, bounded RAM)`);
       break;
     case "repair":
       termPrint(`<span class="ok">HEALED</span> corrupt.aura → healed.aura in 0.46s (2 AFRM frames reconstructed via Cauchy RS over GF(2^8), END! re-signed, BLAKE3-256 restored)`);
       break;
     case "wasm":
-      termPrint(`aura_decoder.wasm: <span class="cy">257 KB</span> zero-dependency wasm32-unknown-unknown binary. Scroll up to <span class="cmd-hi">#wasm-lab</span> to test it live!`);
+      termPrint(`aura_decoder.wasm: <span class="cy">272 KB</span> zero-dependency wasm32-unknown-unknown binary. Scroll up to <span class="cmd-hi">#wasm-lab</span> to test it live!`);
       break;
     case "dsd":
       termPrint(`DSD1 (DSD64–DSD512): Order-10 adaptive binary arithmetic coder + stereo L^R XOR. DSD64 demo: 172.3 KB → <span class="ok">95.7 KB (55.6% raw)</span> in 72ms.`);
@@ -2323,7 +2323,7 @@ function tick(now) {
 requestAnimationFrame(tick);
 
 // ============================================================
-// LIVE 257 KB WASM DECODER & REED-SOLOMON SELF-HEALING LAB
+// LIVE 272 KB WASM DECODER & REED-SOLOMON SELF-HEALING LAB
 // ============================================================
 let wasmExports = null;
 let loadedAuraBytes = null;
@@ -2356,7 +2356,7 @@ function setWasmButtons({ loaded = false, valid = false, hasFec = false, playing
 
 async function ensureWasm() {
   if (wasmExports) return wasmExports;
-  setWasmStatus("Loading aura_decoder.wasm (257 KB, zero dependencies)...", "warn");
+  setWasmStatus("Loading aura_decoder.wasm (272 KB, zero dependencies)...", "warn");
   const resp = await fetch("./aura_decoder.wasm");
   if (!resp.ok) throw new Error(`Failed to fetch aura_decoder.wasm (HTTP ${resp.status})`);
   const bytes = await resp.arrayBuffer();

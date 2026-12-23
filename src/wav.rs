@@ -39,6 +39,7 @@ pub fn parse_wav(bytes: &[u8]) -> Result<AudioBuffer, String> {
     let mut fmt_found = false;
     let mut sample_rate = 0u32;
     let mut channels = 0u16;
+    let mut block_align = 0u16;
     let mut bits_per_sample = 0u16;
     let mut format_tag = 0u16;
     let mut valid_bits = 0u16;
@@ -84,9 +85,13 @@ pub fn parse_wav(bytes: &[u8]) -> Result<AudioBuffer, String> {
                 format_tag = u16::from_le_bytes([chunk[0], chunk[1]]);
                 channels = u16::from_le_bytes([chunk[2], chunk[3]]);
                 sample_rate = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+                block_align = u16::from_le_bytes([chunk[12], chunk[13]]);
                 bits_per_sample = u16::from_le_bytes([chunk[14], chunk[15]]);
                 valid_bits = bits_per_sample;
-                if format_tag == WAVE_FORMAT_EXTENSIBLE && chunk.len() >= 40 {
+                if format_tag == WAVE_FORMAT_EXTENSIBLE {
+                    if chunk.len() < 40 {
+                        return Err("truncated WAVE_FORMAT_EXTENSIBLE fmt chunk".into());
+                    }
                     valid_bits = u16::from_le_bytes([chunk[18], chunk[19]]);
                     subformat.copy_from_slice(&chunk[24..40]);
                 }
@@ -141,9 +146,21 @@ pub fn parse_wav(bytes: &[u8]) -> Result<AudioBuffer, String> {
 
     let ch_count = channels as usize;
     let bps = format.bytes_per_sample();
-    let frame_bytes = ch_count * bps;
+    let frame_bytes = ch_count
+        .checked_mul(bps)
+        .ok_or("WAV frame_bytes overflow")?;
+    if block_align as usize != frame_bytes {
+        return Err(format!(
+            "WAV block_align mismatch: expected {frame_bytes}, got {block_align}"
+        ));
+    }
     if data.len() % frame_bytes != 0 {
         return Err("WAV data size is not a multiple of frame size".into());
+    }
+    // Validate declared RIFF size does not claim bytes past EOF.
+    let declared_size = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as u64;
+    if !is_rf64 && declared_size.saturating_add(8) > bytes.len() as u64 {
+        return Err("WAV RIFF size exceeds actual file length".into());
     }
     let num_frames = data.len() / frame_bytes;
     let mut planar = vec![Vec::with_capacity(num_frames); ch_count];
@@ -182,46 +199,75 @@ pub fn parse_wav(bytes: &[u8]) -> Result<AudioBuffer, String> {
     Ok(AudioBuffer::new(sample_rate, format, layout, planar))
 }
 
-pub fn write_wav(path: &Path, buf: &AudioBuffer) -> Result<(), String> {
-    let bytes = encode_wav(buf);
-    let mut f =
-        File::create(path).map_err(|e| format!("failed to create WAV {}: {e}", path.display()))?;
-    f.write_all(&bytes)
-        .map_err(|e| format!("failed to write WAV {}: {e}", path.display()))
-}
+/// Encode a canonical WAV or RF64 header for `total_frames` samples (automatically switches to
+/// valid 64-bit `RF64` + `ds64` when `data_len` or `riff_size` exceeds the 4 GiB RIFF ceiling).
+pub fn encode_wav_header(
+    sample_rate: u32,
+    channels: u16,
+    format: SampleFormat,
+    layout: ChannelLayout,
+    total_frames: u64,
+) -> Result<Vec<u8>, String> {
+    if channels == 0 || sample_rate == 0 {
+        return Err("WAV header requires non-zero channels and sample rate".into());
+    }
+    let bits = format.bits_per_sample();
+    let bps = format.bytes_per_sample() as u16;
+    let block_align = channels
+        .checked_mul(bps)
+        .ok_or("WAV block_align overflow")?;
+    let byte_rate = sample_rate
+        .checked_mul(block_align as u32)
+        .ok_or("WAV byte_rate overflow")?;
+    let data_len = total_frames
+        .checked_mul(block_align as u64)
+        .ok_or("WAV data_len overflow")?;
 
-pub fn encode_wav(buf: &AudioBuffer) -> Vec<u8> {
-    let chs = buf.num_channels() as u16;
-    let sr = buf.sample_rate;
-    let bits = buf.format.bits_per_sample();
-    let bps = buf.format.bytes_per_sample() as u16;
-    let block_align = chs * bps;
-    let byte_rate = sr * block_align as u32;
-    let data = buf.to_canonical_le_bytes();
-
-    // Use WAVE_FORMAT_EXTENSIBLE for >2 channels, Int24, or Float64 for broad compatibility.
-    let use_ext = chs > 2 || bits == 24 || buf.format == SampleFormat::Float64;
+    let use_ext = channels > 2 || bits == 24 || format == SampleFormat::Float64;
     let fmt_len: u32 = if use_ext { 40 } else { 16 };
-    let data_len = data.len() as u32;
-    let riff_size = 4 + (8 + fmt_len) + (8 + data_len);
+    let classic_riff = 4u64
+        .checked_add(8 + fmt_len as u64)
+        .and_then(|v| v.checked_add(8))
+        .and_then(|v| v.checked_add(data_len))
+        .ok_or("WAV RIFF size overflow")?;
+    let use_rf64 = data_len > u32::MAX as u64 || classic_riff > u32::MAX as u64;
 
-    let mut out = Vec::with_capacity((riff_size + 8) as usize);
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&riff_size.to_le_bytes());
-    out.extend_from_slice(b"WAVE");
+    let mut out = Vec::with_capacity(128);
+    if use_rf64 {
+        let ds64_len: u32 = 28;
+        let rf64_riff = 4u64
+            .checked_add(8 + ds64_len as u64)
+            .and_then(|v| v.checked_add(8 + fmt_len as u64))
+            .and_then(|v| v.checked_add(8))
+            .and_then(|v| v.checked_add(data_len))
+            .ok_or("RF64 size overflow")?;
+        out.extend_from_slice(b"RF64");
+        out.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        out.extend_from_slice(b"WAVE");
+        out.extend_from_slice(b"ds64");
+        out.extend_from_slice(&ds64_len.to_le_bytes());
+        out.extend_from_slice(&rf64_riff.to_le_bytes());
+        out.extend_from_slice(&data_len.to_le_bytes());
+        out.extend_from_slice(&total_frames.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes()); // tableLength
+    } else {
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(classic_riff as u32).to_le_bytes());
+        out.extend_from_slice(b"WAVE");
+    }
 
     out.extend_from_slice(b"fmt ");
     out.extend_from_slice(&fmt_len.to_le_bytes());
     let tag: u16 = if use_ext {
         WAVE_FORMAT_EXTENSIBLE
-    } else if buf.format.is_float() {
+    } else if format.is_float() {
         WAVE_FORMAT_IEEE_FLOAT
     } else {
         WAVE_FORMAT_PCM
     };
     out.extend_from_slice(&tag.to_le_bytes());
-    out.extend_from_slice(&chs.to_le_bytes());
-    out.extend_from_slice(&sr.to_le_bytes());
+    out.extend_from_slice(&channels.to_le_bytes());
+    out.extend_from_slice(&sample_rate.to_le_bytes());
     out.extend_from_slice(&byte_rate.to_le_bytes());
     out.extend_from_slice(&block_align.to_le_bytes());
     out.extend_from_slice(&bits.to_le_bytes());
@@ -229,7 +275,7 @@ pub fn encode_wav(buf: &AudioBuffer) -> Vec<u8> {
     if use_ext {
         out.extend_from_slice(&22u16.to_le_bytes()); // cbSize
         out.extend_from_slice(&bits.to_le_bytes()); // wValidBitsPerSample
-        let mask: u32 = match buf.layout {
+        let mask: u32 = match layout {
             ChannelLayout::Mono => 0x4,
             ChannelLayout::Stereo => 0x3,
             ChannelLayout::Surround51 => 0x3F,
@@ -237,7 +283,7 @@ pub fn encode_wav(buf: &AudioBuffer) -> Vec<u8> {
             _ => 0,
         };
         out.extend_from_slice(&mask.to_le_bytes());
-        let sub = if buf.format.is_float() {
+        let sub = if format.is_float() {
             KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
         } else {
             KSDATAFORMAT_SUBTYPE_PCM
@@ -246,12 +292,72 @@ pub fn encode_wav(buf: &AudioBuffer) -> Vec<u8> {
     }
 
     out.extend_from_slice(b"data");
-    out.extend_from_slice(&data_len.to_le_bytes());
+    let data_field = if use_rf64 {
+        0xFFFF_FFFFu32
+    } else {
+        data_len as u32
+    };
+    out.extend_from_slice(&data_field.to_le_bytes());
+    Ok(out)
+}
+
+/// Stream a buffer directly to a WAV/RF64 file without buffering a second full copy in RAM.
+pub fn write_wav(path: &Path, buf: &AudioBuffer) -> Result<(), String> {
+    let header = encode_wav_header(
+        buf.sample_rate,
+        buf.num_channels() as u16,
+        buf.format,
+        buf.layout,
+        buf.num_frames() as u64,
+    )?;
+    let mut f =
+        File::create(path).map_err(|e| format!("failed to create WAV {}: {e}", path.display()))?;
+    f.write_all(&header)
+        .map_err(|e| format!("failed to write WAV header {}: {e}", path.display()))?;
+    let total = buf.num_frames();
+    let mut written_bytes = 0u64;
+    let mut pos = 0usize;
+    while pos < total {
+        let end = (pos + 8192).min(total);
+        let chunk = buf.canonical_slice_bytes(pos, end);
+        f.write_all(&chunk)
+            .map_err(|e| format!("failed to write WAV data {}: {e}", path.display()))?;
+        written_bytes += chunk.len() as u64;
+        pos = end;
+    }
+    if written_bytes & 1 == 1 {
+        f.write_all(&[0])
+            .map_err(|e| format!("failed to pad WAV {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Encode an `AudioBuffer` into an in-memory WAV/RF64 byte vector (rejects overflow cleanly).
+pub fn try_encode_wav(buf: &AudioBuffer) -> Result<Vec<u8>, String> {
+    let header = encode_wav_header(
+        buf.sample_rate,
+        buf.num_channels() as u16,
+        buf.format,
+        buf.layout,
+        buf.num_frames() as u64,
+    )?;
+    let data = buf.to_canonical_le_bytes();
+    let total_len = header
+        .len()
+        .checked_add(data.len())
+        .and_then(|v| v.checked_add(data.len() & 1))
+        .ok_or("WAV buffer size overflow")?;
+    let mut out = Vec::with_capacity(total_len);
+    out.extend_from_slice(&header);
     out.extend_from_slice(&data);
     if data.len() & 1 == 1 {
         out.push(0);
     }
-    out
+    Ok(out)
+}
+
+pub fn encode_wav(buf: &AudioBuffer) -> Vec<u8> {
+    try_encode_wav(buf).expect("WAV size exceeds platform limits; use write_wav for streaming")
 }
 
 #[cfg(test)]
