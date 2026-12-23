@@ -272,7 +272,7 @@
     }
     @media (prefers-reduced-motion: reduce) {
       .px-item, .px-grid-layer, .px-grid-major { transform: none !important; }
-      .marquee-track { animation: none !important; }
+      .marquee-track, .tilt-toggle .tilt-dot { animation: none !important; }
     }
 
     /* Reusable section blocks */
@@ -1317,6 +1317,48 @@
     }
     .fx-toggle:hover { transform: translate(4px, 4px); box-shadow: 0 0 0 var(--shadow); }
     .fx-toggle.off { background: var(--surface); color: var(--text-secondary); }
+    .tilt-toggle {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      font-family: 'Archivo Black', sans-serif;
+      font-size: 0.7rem;
+      letter-spacing: 0.8px;
+      padding: 6px 11px;
+      background: var(--cyan);
+      color: #111111;
+      border: 3px solid var(--border);
+      box-shadow: 4px 4px 0px var(--shadow);
+      cursor: pointer;
+      transition: transform 0.12s, box-shadow 0.12s, background 0.18s;
+    }
+    .tilt-toggle:hover { transform: translate(4px, 4px); box-shadow: 0 0 0 var(--shadow); }
+    .tilt-toggle.available { display: inline-flex; }
+    .tilt-toggle.on { background: var(--yellow); }
+    .tilt-toggle.off { background: var(--surface); color: var(--text-secondary); }
+    .tilt-toggle .tilt-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #6b7280;
+      border: 1.5px solid #111111;
+      flex-shrink: 0;
+    }
+    .tilt-toggle.needs-perm .tilt-dot {
+      background: var(--pink);
+      animation: tiltPulse 1.4s ease-in-out infinite;
+    }
+    .tilt-toggle.on .tilt-dot {
+      background: #16a34a;
+      box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.28);
+    }
+    @keyframes tiltPulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.4); opacity: 0.55; }
+    }
+    @media (hover: none) or (pointer: coarse) {
+      .tilt-toggle { display: inline-flex; }
+    }
     nav.top-nav a.nav-link.active::after { transform: scaleX(1); transform-origin: left; background: var(--yellow); }
 
     .brand-mark { cursor: pointer; transition: transform 0.18s cubic-bezier(.175,.885,.32,1.275), background 0.2s; }
@@ -1743,7 +1785,8 @@
 
     @media (max-width: 640px) {
       header#main-header { justify-content: center; }
-      nav.top-nav { justify-content: center; gap: 14px; }
+      nav.top-nav { justify-content: center; gap: 10px; }
+      .fx-toggle, .tilt-toggle { padding: 5px 9px; font-size: 0.66rem; }
       .hero-section { padding: 48px 0 56px; }
       .studio-section, .arch-section, .bench-section, .cli-section, .faq-section { padding: 60px 0; }
       .hash-strip { grid-template-columns: repeat(16, 1fr); }
@@ -1812,6 +1855,7 @@
       <a class="nav-link" href="#cli" data-sec="cli">CLI</a>
       <a class="nav-link" href="#faq" data-sec="faq">FAQ</a>
       <button id="fx-toggle" class="fx-toggle" title="Toggle parallax, tilt &amp; particle FX" aria-label="Toggle motion effects">FX: ON</button>
+      <button id="tilt-toggle" class="tilt-toggle" title="Phone motion parallax (tap to enable, disable, or recalibrate)" aria-label="Toggle phone motion parallax" aria-pressed="false"><span class="tilt-dot" aria-hidden="true"></span><span id="tilt-label">TILT: OFF</span></button>
       <button id="dark-toggle" class="dark-toggle" title="Toggle light / dark mode" aria-label="Toggle theme">
         <svg id="theme-icon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
       </button>
@@ -2407,6 +2451,8 @@ applyFxState();
 fxToggle.addEventListener("click", () => {
   fxEnabled = !fxEnabled;
   applyFxState();
+  if (fxEnabled && tiltEnabled) resetTiltBaseline();
+  syncTiltUi();
   showToast(fxEnabled ? "Parallax, 3D tilt & click FX enabled!" : "Motion FX paused (static mode).");
 });
 
@@ -2452,9 +2498,242 @@ let targetScrollY = window.scrollY;
 let curScrollY = window.scrollY;
 let targetPxX = 0, targetPxY = 0, curPxX = 0, curPxY = 0;
 
+// ============================================================
+// PHONE MOTION PARALLAX (DeviceOrientation + Motion fallback)
+// ============================================================
+const tiltToggle = document.getElementById("tilt-toggle");
+const tiltLabel = document.getElementById("tilt-label");
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const hasOriApi = typeof window.DeviceOrientationEvent !== "undefined";
+const hasMotApi = typeof window.DeviceMotionEvent !== "undefined";
+const needsOriPerm = hasOriApi && typeof DeviceOrientationEvent.requestPermission === "function";
+const needsMotPerm = hasMotApi && typeof DeviceMotionEvent.requestPermission === "function";
+const isIosUa = /iPad|iPhone|iPod/.test(navigator.userAgent);
+
+let tiltEnabled = false;
+let tiltActive = false;
+let tiltSource = "";
+let tiltPermState = needsOriPerm || needsMotPerm ? "prompt" : "auto";
+let tiltBaseX = null;
+let tiltBaseY = null;
+let tiltAllowMotFallback = false;
+let tiltOriBound = false;
+let tiltMotBound = false;
+let tiltFallbackTimer = null;
+let tiltNoSensorTimer = null;
+let savedTiltPref = null;
+try { savedTiltPref = localStorage.getItem("aura-tilt"); } catch (_) {}
+
+function clampVal(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function shortestAngleDelta(a, b) {
+  let d = a - b;
+  while (d > 180) d -= 360;
+  while (d < -180) d += 360;
+  return d;
+}
+function getScreenAngle() {
+  const raw = (screen.orientation && typeof screen.orientation.angle === "number")
+    ? screen.orientation.angle
+    : (typeof window.orientation === "number" ? window.orientation : 0);
+  return (Math.round(raw / 90) * 90 % 360 + 360) % 360;
+}
+function mapByScreenAngle(x, y) {
+  const a = getScreenAngle();
+  if (a === 90) return [y, -x];
+  if (a === 180) return [-x, -y];
+  if (a === 270) return [-y, x];
+  return [x, y];
+}
+function resetTiltBaseline() {
+  tiltBaseX = null;
+  tiltBaseY = null;
+}
+
+function syncTiltUi() {
+  if (!tiltToggle || !tiltLabel) return;
+  const activeVisual = tiltEnabled && fxEnabled && !reducedMotion;
+  tiltToggle.setAttribute("aria-pressed", activeVisual ? "true" : "false");
+  tiltToggle.classList.toggle("on", activeVisual && tiltActive);
+  tiltToggle.classList.toggle("needs-perm", !tiltEnabled && tiltPermState === "prompt");
+  tiltToggle.classList.toggle("off", (!tiltEnabled && tiltPermState !== "prompt") || (tiltEnabled && !fxEnabled));
+  if (!tiltEnabled) {
+    tiltLabel.textContent = tiltPermState === "prompt" ? "TILT: TAP" : "TILT: OFF";
+  } else if (!fxEnabled) {
+    tiltLabel.textContent = "TILT: PAUSED";
+  } else {
+    tiltLabel.textContent = tiltActive ? "TILT: ON" : "TILT: WAIT";
+  }
+}
+
+function revealTiltButton() {
+  if (tiltToggle) tiltToggle.classList.add("available");
+}
+
+function clearTiltTimers() {
+  if (tiltFallbackTimer) { clearTimeout(tiltFallbackTimer); tiltFallbackTimer = null; }
+  if (tiltNoSensorTimer) { clearTimeout(tiltNoSensorTimer); tiltNoSensorTimer = null; }
+}
+
+function onDeviceOrientation(e) {
+  if (e.beta === null || e.gamma === null || !Number.isFinite(e.beta) || !Number.isFinite(e.gamma)) return;
+  revealTiltButton();
+  if (!tiltEnabled || !fxEnabled || reducedMotion) return;
+  const [rx, ry] = mapByScreenAngle(e.gamma, e.beta);
+  if (tiltBaseX === null || tiltBaseY === null || tiltSource !== "ori") {
+    tiltBaseX = rx;
+    tiltBaseY = ry;
+    tiltSource = "ori";
+  }
+  tiltAllowMotFallback = false;
+  clearTiltTimers();
+  const wasActive = tiltActive;
+  tiltActive = true;
+  const dx = shortestAngleDelta(rx, tiltBaseX);
+  const dy = shortestAngleDelta(ry, tiltBaseY);
+  targetPxX = clampVal(dx / 20, -1.25, 1.25);
+  targetPxY = clampVal(dy / 20, -1.25, 1.25);
+  if (!wasActive) syncTiltUi();
+}
+
+function onDeviceMotion(e) {
+  const g = e.accelerationIncludingGravity;
+  if (!g || g.x === null || g.y === null || !Number.isFinite(g.x) || !Number.isFinite(g.y)) return;
+  revealTiltButton();
+  if (!tiltEnabled || !fxEnabled || reducedMotion) return;
+  if (tiltSource === "ori" || !tiltAllowMotFallback) return;
+  const sign = isIosUa ? -1 : 1;
+  const [rx, ry] = mapByScreenAngle(-g.x * sign, g.y * sign);
+  if (tiltBaseX === null || tiltBaseY === null || tiltSource !== "mot") {
+    tiltBaseX = rx;
+    tiltBaseY = ry;
+    tiltSource = "mot";
+  }
+  clearTiltTimers();
+  const wasActive = tiltActive;
+  tiltActive = true;
+  targetPxX = clampVal((rx - tiltBaseX) / 3.2, -1.25, 1.25);
+  targetPxY = clampVal((ry - tiltBaseY) / 3.2, -1.25, 1.25);
+  if (!wasActive) syncTiltUi();
+}
+
+function bindMotionListeners() {
+  if (hasOriApi && !tiltOriBound) {
+    window.addEventListener("deviceorientation", onDeviceOrientation, { passive: true });
+    tiltOriBound = true;
+  }
+  if (hasMotApi && !tiltMotBound) {
+    window.addEventListener("devicemotion", onDeviceMotion, { passive: true });
+    tiltMotBound = true;
+  }
+}
+
+function startTilt(fromUser = false) {
+  tiltEnabled = true;
+  tiltActive = false;
+  tiltSource = "";
+  tiltAllowMotFallback = false;
+  resetTiltBaseline();
+  clearTiltTimers();
+  bindMotionListeners();
+  try { localStorage.setItem("aura-tilt", "on"); } catch (_) {}
+  syncTiltUi();
+
+  tiltFallbackTimer = setTimeout(() => {
+    if (tiltEnabled && tiltSource !== "ori") tiltAllowMotFallback = true;
+  }, 700);
+  if (fromUser) {
+    tiltNoSensorTimer = setTimeout(() => {
+      if (tiltEnabled && !tiltActive) {
+        showToast("No motion sensor detected — check HTTPS or device motion settings.");
+      }
+    }, 1500);
+  }
+}
+
+function stopTilt(savePref = true) {
+  tiltEnabled = false;
+  tiltActive = false;
+  tiltSource = "";
+  tiltAllowMotFallback = false;
+  resetTiltBaseline();
+  clearTiltTimers();
+  targetPxX = 0;
+  targetPxY = 0;
+  if (savePref) {
+    try { localStorage.setItem("aura-tilt", "off"); } catch (_) {}
+  }
+  syncTiltUi();
+}
+
+if (needsOriPerm || needsMotPerm) revealTiltButton();
+if (screen.orientation && screen.orientation.addEventListener) {
+  screen.orientation.addEventListener("change", resetTiltBaseline);
+} else {
+  window.addEventListener("orientationchange", resetTiltBaseline, { passive: true });
+}
+
+if (tiltToggle) {
+  tiltToggle.addEventListener("click", async () => {
+    if (reducedMotion) {
+      showToast("Reduced motion is enabled in your device settings.");
+      return;
+    }
+    if (tiltEnabled) {
+      stopTilt(true);
+      showToast("Phone tilt paused — tap TILT again to recalibrate.");
+      return;
+    }
+    if (!fxEnabled) {
+      fxEnabled = true;
+      applyFxState();
+    }
+    if (needsOriPerm || needsMotPerm) {
+      try {
+        let granted = false;
+        if (needsOriPerm) {
+          const res = await DeviceOrientationEvent.requestPermission();
+          granted = res === "granted";
+        } else if (needsMotPerm) {
+          const res = await DeviceMotionEvent.requestPermission();
+          granted = res === "granted";
+        }
+        if (!granted) {
+          tiltPermState = "denied";
+          syncTiltUi();
+          showToast("Motion permission denied — allow Motion & Orientation in browser settings.");
+          return;
+        }
+        tiltPermState = "granted";
+      } catch (err) {
+        showToast("Could not enable motion sensors on this browser.");
+        syncTiltUi();
+        return;
+      }
+    }
+    startTilt(true);
+    showToast("Phone tilt enabled! Rock your phone to shift the background.");
+  });
+}
+
+// Auto-start silently on browsers that don't require a permission prompt (e.g. Android Chrome on HTTPS)
+if (!reducedMotion && (hasOriApi || hasMotApi) && !needsOriPerm && !needsMotPerm && savedTiltPref !== "off") {
+  startTilt(false);
+} else {
+  syncTiltUi();
+}
+
 window.addEventListener("mousemove", (e) => {
+  if (tiltActive) return;
   targetPxX = (e.clientX / window.innerWidth - 0.5) * 2;
   targetPxY = (e.clientY / window.innerHeight - 0.5) * 2;
+}, { passive: true });
+
+// Subtle touch-drag parallax fallback before/without gyro sensors
+window.addEventListener("touchmove", (e) => {
+  if (tiltActive || !fxEnabled || !e.touches || !e.touches.length) return;
+  const t = e.touches[0];
+  targetPxX = (t.clientX / window.innerWidth - 0.5) * 1.4;
+  targetPxY = (t.clientY / window.innerHeight - 0.5) * 1.0;
 }, { passive: true });
 
 // Scroll progress, sticky header, back-to-top & active nav scroll-spy
@@ -2483,16 +2762,18 @@ backTopBtn.addEventListener("click", () => window.scrollTo({ top: 0, behavior: "
 
 function parallaxLoop() {
   if (fxEnabled) {
+    const smooth = tiltActive ? 0.16 : 0.08;
+    const gridBoost = tiltActive ? 1.35 : 1;
     curScrollY += (targetScrollY - curScrollY) * 0.14;
-    curPxX += (targetPxX - curPxX) * 0.08;
-    curPxY += (targetPxY - curPxY) * 0.08;
+    curPxX += (targetPxX - curPxX) * smooth;
+    curPxY += (targetPxY - curPxY) * smooth;
     const vh = Math.max(window.innerHeight, 600);
     const pad = 420;
     const span = vh + pad * 2;
     for (const n of pxNodes) {
       if (n.isGrid > 0) {
-        const gx = ((-curPxX * n.mouse) % n.isGrid).toFixed(2);
-        const gy = (((-curScrollY * n.scroll) - curPxY * n.mouse) % n.isGrid).toFixed(2);
+        const gx = ((-curPxX * n.mouse * gridBoost) % n.isGrid).toFixed(2);
+        const gy = (((-curScrollY * n.scroll) - curPxY * n.mouse * gridBoost) % n.isGrid).toFixed(2);
         n.el.style.transform = `translate3d(${gx}px, ${gy}px, 0)`;
       } else {
         // Wrap strictly off-screen above/below viewport so items never pop mid-screen
@@ -2500,7 +2781,8 @@ function parallaxLoop() {
         const wrapped = (((raw % span) + span) % span) - pad;
         const dy = (wrapped - n.baseTop) - curPxY * n.mouse;
         const dx = -curPxX * n.mouse;
-        const deg = n.rot + curScrollY * n.spin;
+        const tiltRot = tiltActive ? curPxX * n.mouse * 0.09 : 0;
+        const deg = n.rot + curScrollY * n.spin + tiltRot;
         n.el.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) rotate(${deg.toFixed(1)}deg)`;
       }
     }
