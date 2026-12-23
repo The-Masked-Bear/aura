@@ -1,0 +1,20 @@
+[package]
+name = "aura-jni"
+version = "0.2.2"
+edition = "2021"
+authors = ["The-Masked-Bear"]
+description = "Zero-dependency Android native engine & lossless multi-format importer for AURA."
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "aura_jni"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+aura = { package = "aura-audio", path = "../.." }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"

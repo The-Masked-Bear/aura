@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AuraTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:statusBarColor">#0A0A0A</item>
+        <item name="android:navigationBarColor">#0A0A0A</item>
+        <item name="android:colorBackground">#F4F4F0</item>
+        <item name="android:colorPrimary">#FFDE59</item>
+        <item name="android:colorAccent">#FF90E8</item>
+    </style>
+</resources>

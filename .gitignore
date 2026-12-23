@@ -13,3 +13,11 @@
 Thumbs.db
 .vscode/
 .idea/
+
+# Android build outputs & signing keys
+/android/build/
+/android/aura-jni/target/
+/dist/
+*.apk
+*.keystore
+*.jks
