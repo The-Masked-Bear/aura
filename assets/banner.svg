@@ -1,92 +1,85 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="AURA — Zero-Compromise Pure Lossless Audio Codec &amp; 3D Spatial Container">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="AURA v0.2.0 — Zero-Compromise Lossless Audio Codec">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#07090e"/>
-      <stop offset="50%" stop-color="#0c121b"/>
-      <stop offset="100%" stop-color="#070b11"/>
-    </linearGradient>
-    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#38bdf8"/>
-      <stop offset="55%" stop-color="#22d3ee"/>
-      <stop offset="100%" stop-color="#34d399"/>
-    </linearGradient>
-    <radialGradient id="glowL" cx="18%" cy="48%" r="42%">
-      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="glowR" cx="84%" cy="50%" r="36%">
-      <stop offset="0%" stop-color="#34d399" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#34d399" stop-opacity="0"/>
-    </radialGradient>
-    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
-      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#ffffff" stroke-opacity="0.03" stroke-width="1"/>
+    <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+      <path d="M 22 0 L 0 0 0 22" fill="none" stroke="#111111" stroke-opacity="0.08" stroke-width="1"/>
     </pattern>
   </defs>
 
-  <rect width="1200" height="300" rx="16" fill="url(#bg)"/>
-  <rect width="1200" height="300" rx="16" fill="url(#grid)"/>
-  <rect width="1200" height="300" rx="16" fill="url(#glowL)"/>
-  <rect width="1200" height="300" rx="16" fill="url(#glowR)"/>
-  <rect x="0.75" y="0.75" width="1198.5" height="298.5" rx="15.5" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1.5"/>
+  <!-- Graph Paper Background -->
+  <rect width="1200" height="320" fill="#F4F4F0"/>
+  <rect width="1200" height="320" fill="url(#grid)"/>
 
-  <!-- Subtle right-hand spatial radar & waveform motif -->
-  <g transform="translate(965,150)" fill="none">
-    <circle r="102" stroke="#38bdf8" stroke-opacity="0.16" stroke-width="1"/>
-    <circle r="68" stroke="#ffffff" stroke-opacity="0.10" stroke-width="1" stroke-dasharray="4 5"/>
-    <circle r="34" stroke="#34d399" stroke-opacity="0.22" stroke-width="1"/>
-    <line x1="-112" y1="0" x2="112" y2="0" stroke="#ffffff" stroke-opacity="0.08"/>
-    <line x1="0" y1="-112" x2="0" y2="112" stroke="#ffffff" stroke-opacity="0.08"/>
-    <ellipse rx="92" ry="38" transform="rotate(-22)" stroke="url(#accent)" stroke-opacity="0.55" stroke-width="1.5" stroke-dasharray="6 4"/>
-    <circle cx="0" cy="0" r="8" fill="#111827" stroke="#e5edf7" stroke-opacity="0.7" stroke-width="1.5"/>
-    <path d="M -3.5 -7 L 0 -13 L 3.5 -7 Z" fill="#34d399"/>
-    <circle cx="66" cy="-42" r="7" fill="#38bdf8"/>
-    <circle cx="66" cy="-42" r="15" fill="#38bdf8" fill-opacity="0.18"/>
-    <circle cx="-54" cy="-58" r="5.5" fill="#fbbf24"/>
-    <circle cx="-54" cy="-58" r="12" fill="#fbbf24" fill-opacity="0.18"/>
-    <text x="0" y="-118" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#8b95a7" letter-spacing="1.5">3D OBJECT STAGE</text>
+  <!-- Thick outer brutalist border -->
+  <rect x="6" y="6" width="1188" height="308" fill="none" stroke="#111111" stroke-width="6"/>
+
+  <!-- Decorative offset corner chips -->
+  <rect x="1038" y="34" width="124" height="34" fill="#111111"/>
+  <rect x="1033" y="29" width="124" height="34" fill="#8CFFFB" stroke="#111111" stroke-width="3.5"/>
+  <text x="1095" y="51" font-family="monospace" font-size="13" font-weight="700" text-anchor="middle" fill="#111111">0 CRATES</text>
+
+  <!-- Sticker badge -->
+  <g transform="translate(56,36) rotate(-2)">
+    <rect x="4" y="4" width="336" height="34" fill="#111111"/>
+    <rect width="336" height="34" fill="#FFDE59" stroke="#111111" stroke-width="3.5"/>
+    <text x="168" y="22" font-family="Arial Black, Impact, sans-serif" font-size="13" font-weight="900" letter-spacing="1.4" text-anchor="middle" fill="#111111">V0.2.0 · BITSTREAM V1.1 · 257 KB WASM</text>
   </g>
 
-  <!-- Minimal harmonic waveform accent across bottom-left -->
-  <g transform="translate(72,226)" fill="url(#accent)" fill-opacity="0.65">
-    <rect x="0" y="-6" width="3" height="12" rx="1.5"/><rect x="9" y="-10" width="3" height="20" rx="1.5"/>
-    <rect x="18" y="-17" width="3" height="34" rx="1.5"/><rect x="27" y="-12" width="3" height="24" rx="1.5"/>
-    <rect x="36" y="-22" width="3" height="44" rx="1.5"/><rect x="45" y="-14" width="3" height="28" rx="1.5"/>
-    <rect x="54" y="-8" width="3" height="16" rx="1.5"/><rect x="63" y="-19" width="3" height="38" rx="1.5"/>
-    <rect x="72" y="-26" width="3" height="52" rx="1.5"/><rect x="81" y="-15" width="3" height="30" rx="1.5"/>
-    <rect x="90" y="-11" width="3" height="22" rx="1.5"/><rect x="99" y="-20" width="3" height="40" rx="1.5"/>
-    <rect x="108" y="-13" width="3" height="26" rx="1.5"/><rect x="117" y="-7" width="3" height="14" rx="1.5"/>
-    <rect x="126" y="-16" width="3" height="32" rx="1.5"/><rect x="135" y="-24" width="3" height="48" rx="1.5"/>
-    <rect x="144" y="-18" width="3" height="36" rx="1.5"/><rect x="153" y="-9" width="3" height="18" rx="1.5"/>
-    <rect x="162" y="-13" width="3" height="26" rx="1.5"/><rect x="171" y="-6" width="3" height="12" rx="1.5"/>
-    <rect x="180" y="-3" width="3" height="6" rx="1.5"/>
+  <!-- AU Square Brand Mark -->
+  <rect x="62" y="102" width="98" height="98" fill="#111111"/>
+  <rect x="54" y="94" width="98" height="98" fill="#FFDE59" stroke="#111111" stroke-width="5"/>
+  <text x="103" y="158" font-family="Arial Black, Impact, sans-serif" font-size="48" font-weight="900" letter-spacing="-2" text-anchor="middle" fill="#111111">AU</text>
+
+  <!-- Bold Title with Pink Hard Shadow -->
+  <text x="184" y="160" font-family="Arial Black, Impact, sans-serif" font-size="90" font-weight="900" letter-spacing="3" fill="#FF90E8">AURA</text>
+  <text x="177" y="153" font-family="Arial Black, Impact, sans-serif" font-size="90" font-weight="900" letter-spacing="3" fill="#111111">AURA</text>
+
+  <!-- Subtitle -->
+  <text x="180" y="196" font-family="monospace" font-size="17" font-weight="700" fill="#111111">ZERO-COMPROMISE LOSSLESS AUDIO CODEC &amp; 3D SPATIAL CONTAINER</text>
+
+  <!-- Right-side miniature waveform card -->
+  <g transform="translate(838,94)">
+    <rect x="7" y="7" width="302" height="106" fill="#111111"/>
+    <rect width="302" height="106" fill="#111318" stroke="#111111" stroke-width="4"/>
+    <rect width="302" height="24" fill="#FFFFFF" stroke="#111111" stroke-width="3"/>
+    <circle cx="15" cy="12" r="5" fill="#FF5A5F" stroke="#111111" stroke-width="2"/>
+    <circle cx="31" cy="12" r="5" fill="#FFDE59" stroke="#111111" stroke-width="2"/>
+    <circle cx="47" cy="12" r="5" fill="#B2FF9E" stroke="#111111" stroke-width="2"/>
+    <text x="64" y="16" font-family="monospace" font-size="10.5" font-weight="700" fill="#111111">BLAKE3-128 // FPAR</text>
+    <!-- Crisp waveform bars -->
+    <g fill="#8CFFFB">
+      <rect x="18" y="56" width="8" height="20"/><rect x="31" y="46" width="8" height="40"/>
+      <rect x="44" y="52" width="8" height="28"/><rect x="57" y="38" width="8" height="54"/>
+      <rect x="70" y="44" width="8" height="42"/><rect x="83" y="34" width="8" height="62"/>
+      <rect x="96" y="48" width="8" height="36"/><rect x="109" y="56" width="8" height="18"/>
+      <rect x="122" y="40" width="8" height="50"/><rect x="135" y="32" width="8" height="66"/>
+      <rect x="148" y="46" width="8" height="40"/>
+    </g>
+    <g fill="#FFDE59">
+      <rect x="161" y="50" width="8" height="30"/><rect x="174" y="36" width="8" height="58"/>
+      <rect x="187" y="44" width="8" height="44"/><rect x="200" y="54" width="8" height="24"/>
+      <rect x="213" y="38" width="8" height="56"/><rect x="226" y="46" width="8" height="38"/>
+      <rect x="239" y="52" width="8" height="28"/><rect x="252" y="42" width="8" height="48"/>
+      <rect x="265" y="56" width="8" height="20"/><rect x="278" y="59" width="8" height="14"/>
+    </g>
+    <rect x="157" y="25" width="3.5" height="79" fill="#FF5A5F"/>
   </g>
 
-  <!-- Brand Lockup -->
-  <g transform="translate(72,74)">
-    <rect x="0" y="0" width="44" height="22" rx="11" fill="#34d399" fill-opacity="0.12" stroke="#34d399" stroke-opacity="0.45"/>
-    <text x="22" y="14.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="700" fill="#34d399">v1.0</text>
-    <text x="58" y="15" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#8b95a7" letter-spacing="1.6">ZERO-DEPENDENCY PURE RUST · BIT-EXACT LOSSLESS</text>
+  <!-- Feature Pills Bottom Strip -->
+  <rect x="6" y="232" width="1188" height="82" fill="#B2FF9E" stroke="#111111" stroke-width="4"/>
+  <g font-family="Arial Black, Impact, sans-serif" font-size="13.5" font-weight="900" fill="#111111">
+    <rect x="54" y="253" width="188" height="40" fill="#FFFFFF" stroke="#111111" stroke-width="3.5"/>
+    <text x="148" y="278" text-anchor="middle">-4.83% VS FLAC -8</text>
 
-    <text x="0" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="68" font-weight="800" fill="url(#accent)" letter-spacing="6">AURA</text>
-    <text x="252" y="76" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="22" font-weight="500" fill="#dbe4f0">Adaptive Uncompressed-fidelity Reference Audio</text>
+    <rect x="258" y="253" width="174" height="40" fill="#FFDE59" stroke="#111111" stroke-width="3.5"/>
+    <text x="345" y="278" text-anchor="middle">32/64F + DSD512</text>
 
-    <text x="0" y="114" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="16" fill="#94a3b8">
-      No lossy tiers. No resampling. Smaller than FLAC -8, native 32/64-bit float, discrete 3D objects, BLAKE3 verified.
-    </text>
-  </g>
+    <rect x="448" y="253" width="194" height="40" fill="#FF90E8" stroke="#111111" stroke-width="3.5"/>
+    <text x="545" y="278" text-anchor="middle">RS FPAR SELF-HEAL</text>
 
-  <!-- Spec chips -->
-  <g transform="translate(300,226)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">
-    <rect x="0" y="-13" width="136" height="26" rx="6" fill="#111827" stroke="#ffffff" stroke-opacity="0.12"/>
-    <text x="68" y="4" text-anchor="middle" fill="#cbd5e1">16/24/32i · 32/64f</text>
+    <rect x="658" y="253" width="218" height="40" fill="#8CFFFB" stroke="#111111" stroke-width="3.5"/>
+    <text x="767" y="278" text-anchor="middle">FFT HRIR + OSC 3D</text>
 
-    <rect x="148" y="-13" width="130" height="26" rx="6" fill="#111827" stroke="#38bdf8" stroke-opacity="0.35"/>
-    <text x="213" y="4" text-anchor="middle" fill="#38bdf8">rANS + LPC + LMS</text>
-
-    <rect x="290" y="-13" width="138" height="26" rx="6" fill="#111827" stroke="#34d399" stroke-opacity="0.35"/>
-    <text x="359" y="4" text-anchor="middle" fill="#34d399">BLAKE3-128 / 256</text>
-
-    <rect x="440" y="-13" width="128" height="26" rx="6" fill="#111827" stroke="#fbbf24" stroke-opacity="0.35"/>
-    <text x="504" y="4" text-anchor="middle" fill="#fbbf24">7.1.4 + 3D Objects</text>
+    <rect x="892" y="253" width="254" height="40" fill="#111111"/>
+    <text x="1019" y="278" text-anchor="middle" fill="#FFDE59">BY THE-MASKED-BEAR</text>
   </g>
 </svg>

@@ -1,19 +1,20 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="AURA — Zero-Compromise Pure Lossless Audio Codec &amp; 3D Spatial Container" width="100%" />
+  <img src="assets/banner.svg" alt="AURA v0.2.0 — Zero-Compromise Pure Lossless Audio Codec &amp; 3D Spatial Container" width="100%" />
 </p>
 
 <p align="center">
   <a href="https://github.com/The-Masked-Bear/aura/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/The-Masked-Bear/aura/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
-  <img src="https://img.shields.io/badge/Rust-1.78%2B%20%7C%200%20deps-38bdf8?style=flat-square" alt="Zero-dependency Pure Rust" />
-  <img src="https://img.shields.io/badge/Lossless-100%25%20Bit--Exact-34d399?style=flat-square" alt="100% Bit-Exact Lossless" />
-  <img src="https://img.shields.io/badge/Integrity-BLAKE3--128%20%2F%20256-10b981?style=flat-square" alt="BLAKE3 Verified" />
-  <img src="https://img.shields.io/badge/License-MIT%20%7C%20Apache--2.0-fbbf24?style=flat-square" alt="MIT OR Apache-2.0 License" />
+  <img src="https://img.shields.io/badge/Rust-1.78%2B%20%7C%200%20deps-8CFFFB?style=flat-square&labelColor=111111" alt="Zero-dependency Pure Rust" />
+  <img src="https://img.shields.io/badge/WASM-257%20KB-FFDE59?style=flat-square&labelColor=111111" alt="257 KB WASM Decoder" />
+  <img src="https://img.shields.io/badge/Lossless-100%25%20Bit--Exact-B2FF9E?style=flat-square&labelColor=111111" alt="100% Bit-Exact Lossless" />
+  <img src="https://img.shields.io/badge/License-MIT%20%7C%20Apache--2.0-FF90E8?style=flat-square&labelColor=111111" alt="MIT OR Apache-2.0 License" />
 </p>
 
 <p align="center">
-  <a href="https://the-masked-bear.github.io/aura/"><strong>Interactive 3D Studio Preview</strong></a> ·
+  <a href="https://the-masked-bear.github.io/aura/#wasm-lab"><strong>Live WASM Self-Healing Lab</strong></a> ·
+  <a href="https://the-masked-bear.github.io/aura/"><strong>3D HRTF Studio</strong></a> ·
   <a href="docs/ARCHITECTURE.md"><strong>Architecture</strong></a> ·
-  <a href="docs/SPEC.md"><strong>Bitstream Spec</strong></a> ·
+  <a href="docs/SPEC.md"><strong>Bitstream Spec v1.1</strong></a> ·
   <a href="#benchmarks"><strong>Benchmarks</strong></a> ·
   <a href="#quickstart"><strong>Quickstart</strong></a>
 </p>
@@ -22,170 +23,138 @@
 
 **AURA** (*Adaptive Uncompressed-fidelity Reference Audio*) is a **zero-dependency, pure-Rust, 100% bit-exact lossless audio codec and discrete object-based 3D spatial container**.
 
-It was built around a single uncompromising rule: **no lossy layers, no psychoacoustic discarding, and no forced resampling—ever.** Every sample from studio master to speaker stays mathematically identical, whether it is CD-quality stereo, `+3.8 dBFS` 32-bit float DXD, 12-channel `7.1.4` surround, or a multi-stem scene with moving 3D audio objects.
+Built around one non-negotiable rule: **no lossy layers, no psychoacoustic discarding, and no forced resampling—ever.** Every sample stays mathematically identical from studio master to speaker, whether CD-quality stereo, `+3.8 dBFS` 32-bit float DXD, 1-bit **DSD64–DSD512**, 12-channel `7.1.4` surround, or a multi-stem scene with moving 3D audio objects.
+
+---
+
+## What's New in v0.2.0 (Bitstream v1.1)
+
+- **Self-Healing Cauchy Reed-Solomon FEC (`FPAR`):** `--parity K:P` protects stripes of `K` frames with `P` parity shards over `GF(2^8)`. `aura repair` (and the live browser button) reconstructs wiped/corrupted frames byte-for-byte and re-signs `END!`.
+- **Lossless 1-Bit DSD64–DSD512 (`DSD1`):** Order-10 adaptive binary arithmetic coding + stereo `L ^ R` XOR with native Sony `.dsf` encode/decode (`dsd-encode` / `dsd-decode`).
+- **MST 7.1.4 Decorrelation Tree & Transient Sub-Block Splits:** `EXT_TREE` decorrelates arbitrary 3+ channel layouts; `EXT_SPLIT` isolates sharp attacks (100% backward-compatible with `v1.0` `.aura` files).
+- **Multi-Threaded Encoding & Constant-RAM Streaming:** `std::thread::scope` parallel frame encoding (**~2.4× faster** on 4 cores), plus `encode --stream` and `verify --stream`.
+- **Overlap-Add FFT HRIR + `.ahri` Bank Loader + OSC Head-Tracking:** 252-direction analytical/parametric pinna HRIR convolver (loads external measured `.ahri` banks) and live zero-dep UDP OSC 1.0 head-tracking in `aura play`.
+- **257 KB Zero-Dependency WASM Decoder:** Try drag-and-drop verification, live bit-rot injection, Reed-Solomon self-healing, and real FFT-HRIR Web Audio decoding at **[the-masked-bear.github.io/aura/#wasm-lab](https://the-masked-bear.github.io/aura/#wasm-lab)**.
 
 ---
 
 ## Why AURA Exists
 
-| Capability | WAV / RF64 | FLAC 1.4 | Opus | Streaming Atmos (`E-AC-3 JOC`) | **AURA v1.0** |
+| Capability | WAV / RF64 | FLAC 1.4 | WavPack 5.6 | Streaming Atmos (`E-AC-3 JOC`) | **AURA v0.2** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **100% Bit-Exact Lossless** | Yes | Yes | No | No | **Yes** |
-| **IEEE 32-bit & 64-bit Float (`>0 dBFS`)** | Yes | No | N/A | No | **Yes (bit-exact `to_bits()`)** |
-| **Arbitrary Sample Rates (no resampling)** | Yes | Limited | Forced 48 kHz | Fixed | **Yes (`u32` Hz)** |
-| **Delayed Cross-Channel Decorrelation** | — | No | — | Lossy joint | **Yes (±96-sample FIR)** |
-| **Discrete Lossless 3D Objects + Keyframes** | No | No | No | Lossy | **Yes (`OBJD` / `OBJM`)** |
-| **Built-In Stems, Lyrics, Chapters & Peaks** | Partial | Partial | Tags | No | **Yes (native chunks)** |
-| **Non-Destructive DRC Profiles** | No | No | No | Metadata | **Yes (`Reference` / `Cinema` / `Night`)** |
-| **Cryptographic Bit-Rot Protection** | No | MD5 | No | No | **Yes (Per-frame BLAKE3-128 + Master 256)** |
-| **Zero External Crate Dependencies** | — | — | — | Proprietary | **Yes (Pure Rust)** |
+| **100% Bit-Exact Lossless** | Yes | Yes | Yes | No | **Yes** |
+| **IEEE 32/64-bit Float (`>0 dBFS`)** | Yes | No | 32f | No | **Yes (`f32` & `f64` `to_bits()`)** |
+| **1-Bit DSD64–DSD512 (`.dsf`)** | No | No | Yes | No | **Yes (`DSD1`)** |
+| **Delayed Cross-FIR + MST Channel Tree** | — | No | No | Lossy joint | **Yes (±96-tap + `EXT_TREE`)** |
+| **Self-Healing FEC (`FPAR`)** | No | No | No | No | **Yes (Cauchy RS over `GF(2⁸)`)** |
+| **Discrete Lossless 3D Objects + OSC** | No | No | No | Lossy | **Yes (`OBJD`/`OBJM` + OSC)** |
+| **Stems, Lyrics, Chapters, DRC & Peaks** | Partial | Partial | Partial | Metadata | **Yes (native chunks)** |
+| **Cryptographic Bit-Rot Protection** | No | MD5 | MD5 | No | **Yes (`BLAKE3-128` + `256`)** |
+| **Zero-Dep WASM Browser Decoder** | — | External | External | Proprietary | **Yes (257 KB pure Rust)** |
 
-> **Honest scope note:** On pure objective audio fidelity, storing discrete lossless beds and moving 3D objects surpasses lossy streaming Atmos (`E-AC-3 JOC`). Commercially, Dolby Atmos's moat is DAW integration, AV receiver hardware, and licensing rather than compression math—AURA focuses on open, verifiable reference fidelity and codec engineering.
-
----
-
-## Pipeline Architecture
-
-```mermaid
-flowchart LR
-    A["Master Audio\n(16/24/32i · 32/64f)"] --> B{"Float?"}
-    B -- Yes --> C["Exact IEEE-754\nInteger-Grid Lifting\n+ low_bits & exceptions"]
-    B -- No --> D["Wasted-LSB\nElimination"]
-    C --> D
-    D --> E["Multi-Channel Decorrelation\nIndep · M/S · L/S · R/S · Lifting\nLag-Centered ±96-tap Cross-FIR"]
-    E --> F["Stage 1 Predictor\nConstant · Verbatim · Fixed 0–4\nWindowed LPC / Burg (≤32)"]
-    F --> G["Stage 2 Adaptive\nPure-Integer Causal LMS\n(i64 / i128 deterministic)"]
-    G --> H["Entropy Competition\n4-Subbucket Context rANS\nvs. Partitioned Rice (0–6)"]
-    H --> I[".aura Container\nAFRM + BLAKE3-128\nSEEK + Master BLAKE3-256"]
-```
-
-Every `.aura` file is decoded and verified back against **three independent cryptographic checks**: per-frame `BLAKE3-128`, per-track/master `BLAKE3-256`, and the whole-container `END!` digest. Flipping a single bit anywhere in an audio frame immediately triggers a precise `BIT-ROT DETECTED` error identifying the exact track and sample offset.
+> **Honest scope note:** On pure objective audio fidelity, discrete lossless beds + moving 3D objects surpass lossy streaming Atmos (`E-AC-3 JOC`). Commercially, Atmos's moat is DAW licensing and AV receiver hardware—AURA focuses on open, verifiable reference fidelity. Default FFT HRIR uses a built-in analytical/parametric pinna model (pass `--hrtf custom.ahri` for measured KEMAR/CIPIC/SOFA responses). No `crates.io` publish or upstream FFmpeg patch is claimed yet.
 
 ---
 
 ## Benchmarks
 
-Measured with `aura bench --duration 6 --level default --block-size 4096` against **`flac 1.4.3 -5` and `-8`**. Every `.aura` size below **already includes** its `SEEK` table, 256-bin `PEAK` waveform preview, 3 `DRCP` profiles, and per-frame `BLAKE3-128` + master `BLAKE3-256` hashes:
+Measured with `aura bench --duration 6 --level default --block-size 4096` (multi-threaded auto, 4 cores) against **`flac 1.4.3 -8`** and **`wavpack 5.6.0 -hx`**. Every `.aura` size **already includes** `SEEK`, `PEAK`, `DRCP`, and per-frame `BLAKE3-128` + master `BLAKE3-256` hashes:
 
 <p align="center">
-  <img src="assets/benchmark.svg" alt="AURA v1.0 vs FLAC 1.4.3 Compression Benchmark Chart" width="100%" />
+  <img src="assets/benchmark.svg" alt="AURA v0.2 vs FLAC 1.4.3 -8 and WavPack 5.6.0 -hx Benchmark Chart" width="100%" />
 </p>
 
-| Test Signal *(6.0s deterministic musical masters)* | Raw PCM | FLAC `-5` | FLAC `-8` | **AURA v1.0** | vs. FLAC `-8` | Encode Time |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Music 16-bit / 44.1 kHz Stereo** | 1,033.6 KB | 464.2 KB | 427.6 KB | **410.8 KB** | **-3.92%** | 1.96 s *(3.1× RT)* |
-| **Hi-Res 24-bit / 96 kHz Stereo** | 3,375.0 KB | 1,955.8 KB | 1,895.2 KB | **1,889.5 KB** | **-0.30%** | 4.14 s *(1.5× RT)* |
-| **Spaced-Mic Haas 24-bit / 48 kHz** | 1,687.5 KB | 1,033.5 KB | 975.0 KB | **932.5 KB** | **-4.37%** | 2.11 s *(2.8× RT)* |
-| **Hot Master 32-bit Float / 96 kHz (+3.8 dBFS)** | 4,500.0 KB | N/A | N/A\* | **2,613.8 KB** | **FLAC N/A** | 4.22 s *(58.1% raw)* |
+| Test Signal *(6.0s deterministic musical masters)* | Raw Size | FLAC `-8` | WavPack `-hx` | **AURA v0.2** | vs. FLAC `-8` | vs. WV `-hx` | Encode Time |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Music 16-bit / 44.1 kHz Stereo** | 1,033.6 KB | 427.6 KB | 429.3 KB | **407.0 KB** | **-4.83%** | **-5.19%** | 823 ms *(7.3× RT)* |
+| **Hi-Res 24-bit / 96 kHz Stereo** | 3,375.0 KB | 1,895.2 KB | 1,971.7 KB | **1,887.0 KB** | **-0.43%** | **-4.30%** | 1.83 s *(3.3× RT)* |
+| **Spaced-Mic Haas 24-bit / 48 kHz** | 1,687.5 KB | 975.0 KB | 998.0 KB | **929.8 KB** | **-4.64%** | **-6.83%** | 881 ms *(6.8× RT)* |
+| **Hot Master 32-bit Float / 96 kHz (+3.8 dBFS)** | 4,500.0 KB | N/A\* | 2,700.8 KB | **2,613.5 KB** | **FLAC N/A** | **-3.23%** | 1.67 s *(58.1% raw)* |
+| **DSD64 1-bit Stereo (2.8224 MHz)** | 172.3 KB | N/A\* | — | **95.7 KB** | **55.6% raw** | — | 72 ms |
 
-*\*Standard FLAC does not support IEEE 32-bit float PCM or unclipped `>0 dBFS` headroom.*
+*\*Standard FLAC rejects IEEE 32-bit float PCM and 1-bit DSD streams.*
 
-> **Disclosure:** Benchmark signals are reproducible synthetic musical mixes generated in [`src/demo.rs`](src/demo.rs) (multi-voice chords, bass, kick/snare/hi-hat transients, vibrato lead, analog-style noise floor, spaced-mic Haas delay, and `+3.8 dBFS` float headroom). Because lossless codecs behave differently on real studio recordings, run `aura encode` on your own `.wav` masters to measure real-world performance.
+> **Disclosure:** Benchmark signals are reproducible synthetic musical mixes from [`src/demo.rs`](src/demo.rs). To benchmark real studio recordings (EBU SQAM, 2L Hi-Res, or your own DAW exports), run:
+> ```bash
+> ./benches/real_bench.sh /path/to/your/wav/folder
+> ```
 
 ---
 
-## Flagship 3D Spatial Scene (`examples/orbital_horizon_3d.aura`)
+## Included 3D Spatial & Self-Healing Masters
 
-Included right in this repository so you can inspect, verify, seek, and render immediately:
-- **5 discrete 24-bit / 48 kHz lossless tracks:** stereo `pad` bed, stereo `drums` stem, mono `bass` stem, moving 3D object `crystal_arp`, and overhead 3D object `sky_chime`
-- **34 sample-accurate `OBJM` keyframes** (cubic-interpolated 360° azimuth orbit + elevation arc), **4 chapters**, **4 synced lyric lines**, **3 non-destructive DRC profiles**, and **200 `PEAK` bins**
-- **8,064,000 bytes raw PCM → 1,422,170 bytes `.aura` (`17.64%`)**
-- **480 chunks / 470 frames verified in `0.48s`** · **Exact cross-boundary random-access seek in `23.70 ms`**
+- **`examples/orbital_horizon_3d.aura`** *(v1.0, `1.42 MB`)* — 5 discrete 24-bit/48 kHz tracks, 34 `OBJM` keyframes, 4 chapters, 4 lyrics, 3 DRC profiles, 200 `PEAK` bins (`8.06 MB` raw → `17.64%`). Verifies backward compatibility with `v1.1` decoders!
+- **`docs/orbital_horizon_fec.aura`** *(v1.1, `1.73 MB`)* — Same master protected with **30 systematic Cauchy RS `16:2` `FPAR` parity stripes**. Powers the interactive browser WASM bit-rot & self-healing demo.
 - **Master `BLAKE3-256`:** `8d4a9f74325d2b6381f3144cbc001ae698d27d6b9eb3ab9213c2a78c9d34e376`
-
----
-
-## Clever Engineering Highlights
-
-1. **Lag-centered cross-channel FIR** — Finds the acoustic arrival-delay peak via fast strided cross-correlation (`±48` / `±96` samples) and fits a compact 7–11 tap quantized FIR around it—eliminating spaced-mic and Haas delays with ~15 bytes of overhead instead of wide, slow filter tables.
-2. **Bit-exact IEEE-754 float lifting** — Maps `f32`/`f64` samples to integer grids strictly with bit shifts, storing shifted-out mantissa bits in a compact sideband and routing `-0.0`, subnormals, `Inf`, and custom `NaN` payloads to a sparse exception list.
-3. **Deterministic cross-CPU adaptive LMS** — Pure `i64`/`i128` causal state machine with symmetric range clamping guarantees bit-identical reconstruction across x86_64, ARM64, and WASM—zero floating-point drift.
-4. **4-subbucket context rANS + Rice competition** — Models sharp zero-peaked and Gaussian residual tails down to fractional bits on long frames, while letting partitioned Golomb-Rice (orders 0–6) win whenever frequency-table overhead matters.
-5. **Empirical block-size tuning** — A sweep across `4096`, `6144`, and `8192` showed `4096` beats larger blocks on musical transients while halving seek granularity. Read the full rationale in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ---
 
 ## Quickstart
 
-Requires **Rust 1.78+**. Zero external crates to download; installs `flac` only if running `aura bench`.
+Requires **Rust 1.78+**. Zero external crates to fetch.
 
 ```bash
 git clone https://github.com/The-Masked-Bear/aura.git
 cd aura
 cargo build --release
 
-# Verify the included 5-track 24-bit/48 kHz 3D spatial demo
-./target/release/aura verify examples/orbital_horizon_3d.aura
-./target/release/aura info examples/orbital_horizon_3d.aura
+# Constant-RAM streaming verification & random-access seek proof
+./target/release/aura verify examples/orbital_horizon_3d.aura --stream
+./target/release/aura verify docs/orbital_horizon_fec.aura --stream
 ./target/release/aura seek-test examples/orbital_horizon_3d.aura 95000 60000
 
-# Render non-destructively to headphones (binaural HRTF) or 12-channel 7.1.4!
-./target/release/aura render examples/orbital_horizon_3d.aura out_binaural.wav --target binaural --profile reference
-./target/release/aura render examples/orbital_horizon_3d.aura out_night.wav    --target binaural --profile night
-./target/release/aura render examples/orbital_horizon_3d.aura out_714.wav      --target 7.1.4    --format i24
+# Encode studio WAV masters (streaming, multi-threaded, with Reed-Solomon FEC!)
+./target/release/aura encode master.wav archive.aura --parity 16:2 --threads 0 --stream
 
-# Solo stems or remix dynamically without touching the lossless master
-./target/release/aura render examples/orbital_horizon_3d.aura drums_only.wav --solo drums --target stereo
-./target/release/aura render examples/orbital_horizon_3d.aura no_bass.wav    --stem bass=0 --target binaural
+# Self-heal a corrupted .aura file byte-for-byte
+./target/release/aura repair corrupt.aura healed.aura
 
-# Encode & decode your own studio WAV masters (16/24/32-bit int, 32/64-bit float, any sample rate)
-./target/release/aura encode master.wav master.aura --level default --title "My Track" --artist "Me"
-./target/release/aura decode master.aura restored.wav
+# Lossless 1-bit DSD64–DSD512 (.dsf)
+./target/release/aura dsd-encode album.dsf album.aura
+./target/release/aura dsd-decode album.aura restored.dsf
 
-# Run the reproducible FLAC 1.4.3 benchmark suite
+# Render binaural FFT-HRIR (with listener head pose or custom .ahri bank) or 7.1.4
+./target/release/aura render examples/orbital_horizon_3d.aura out.wav --target binaural --fft-hrtf --head-pose 45,10,0
+./target/release/aura render examples/orbital_horizon_3d.aura out_714.wav --target 7.1.4 --format i24
+
+# Live head-tracked playback over UDP OSC 1.0
+./target/release/aura play examples/orbital_horizon_3d.aura --fft-hrtf --osc-bind 127.0.0.1:9000 --stdout | aplay -f FLOAT_LE -r 48000 -c 2
+
+# Build the 257 KB zero-dependency WASM decoder
+rustup target add wasm32-unknown-unknown
+cargo rustc --lib --target wasm32-unknown-unknown --release --crate-type cdylib
+
+# Run reproducible FLAC -8 + WavPack -hx + DSD64 benchmark
 ./target/release/aura bench --duration 6 --level default --block-size 4096
 ```
 
-### Run Tests
+### Run Test Suite
 
 ```bash
 cargo test --release
 ```
 
-Covers BLAKE3 official test vectors, all 5 sample formats × 3 compression presets, pathological IEEE-754 float bit patterns, 12-channel `7.1.4` roundtrips, single-bit-flip corruption detection, frame-straddling random-access seeking, and full 3D spatial rendering across all targets and DRC profiles.
+All **15 unit tests** and **10 integration tests** verify BLAKE3 official vectors, all 5 PCM formats × 3 presets, pathological IEEE-754 floats, `7.1.4` MST spanning tree, transient sub-block splits, `FPAR` Reed-Solomon multi-frame recovery, constant-RAM streaming WAV→AURA + `verify --stream`, DSD64 `.dsf` roundtrips, FFT HRIR + listener head rotation, OSC 1.0 packet parsing, and frame-straddling seek accuracy.
 
 ---
 
 ## Container Format Overview
 
-Full wire-level details live in [`docs/SPEC.md`](docs/SPEC.md).
+Full wire-level spec: [`docs/SPEC.md`](docs/SPEC.md) · Engineering rationale: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 
 | FourCC | Role |
 | :--- | :--- |
-| `AHDR` | Stream header: sample rate, format, bed layout, track descriptors, master `BLAKE3-256` |
-| `META` | UTF-8 key-value metadata (title, artist, album, BPM, mastering notes, custom tags) |
-| `STEM` | Multi-stem roles (`Bed`, `Vocals`, `Drums`, `Bass`, `Dialogue`, `SFX`, `Ambience`) & default gains |
-| `OBJD` / `OBJM` | Discrete 3D object definitions & sample-accurate keyframes (`Step` / `Linear` / `Cubic`) |
-| `DRCP` | Non-destructive dynamic range / loudness listening profiles (`reference`, `cinema`, `night`, custom) |
-| `CHAP` / `LYRC` | Sample-accurate chapters and time-synced lyrics |
-| `PEAK` | Precomputed multi-resolution min/max waveform bins for instant scrubber rendering |
-| `ARTW` | Embedded cover artwork (MIME + bytes) |
-| `AFRM` | Compressed lossless audio frame + per-frame **`BLAKE3-128`** bit-rot hash |
-| `SEEK` | O(log N) sample-accurate random-access frame index |
-| `END!` | Footer with chunk count, seek offset, and whole-file **`BLAKE3-256`** digest |
-
----
-
-## Roadmap & Known Limitations
-
-**Honest limitations today:**
-- Playback ecosystem: `.aura` currently decodes via this Rust library/CLI (no native hardware/AVR or FFmpeg demuxer yet).
-- Binaural rendering uses an analytical spherical-head ITD/ILD + early-reflection model rather than measured KEMAR/SOFA HRTF impulse responses.
-- Multi-channel decorrelation pairs standard stereo groups (`L/R`, `Ls/Rs`, `Lrs/Rrs`, `Ltf/Rtf`, `Ltr/Rtr`) rather than full arbitrary channel trees.
-
-**Planned next milestones:**
-- [ ] `wasm32-unknown-unknown` decoder bindings so browsers decode real `.aura` files via drag-and-drop.
-- [ ] Optional measured KEMAR / SOFA HRTF convolution backend for studio-grade out-of-head binaural rendering.
-- [ ] Adaptive multi-channel decorrelation tree for 5.1, 7.1.4, and Higher-Order Ambisonics (HOA).
-- [ ] Lossless 1-bit DSD bit-packing support.
-- [ ] Multi-threaded frame encoding & SIMD-accelerated autocorrelation / rANS decoding.
+| `AHDR` | Stream header (`v1.0`/`v1.1`), sample rate, format, bed layout, tracks, master `BLAKE3-256` |
+| `META` / `ARTW` | UTF-8 key-value metadata and embedded cover artwork |
+| `STEM` / `OBJD` / `OBJM` | Multi-stem roles & discrete 3D objects with cubic keyframed trajectories |
+| `DRCP` / `CHAP` / `LYRC` / `PEAK` | Non-destructive DRC profiles, chapters, synced lyrics, precomputed waveform bins |
+| `AFRM` | Compressed lossless audio frame + per-frame **`BLAKE3-128`** digest |
+| `FPAR` | Optional systematic Cauchy Reed-Solomon parity stripe over `GF(2⁸)` |
+| `DSD1` | Optional lossless 1-bit DSD64–DSD512 stream (Order-10 binary AC + stereo XOR) |
+| `SEEK` / `END!` | O(log N) random-access index & whole-file **`BLAKE3-256`** footer digest |
 
 ---
 
 ## License
 
-Dual-licensed under either of:
-- [MIT License](LICENSE-MIT)
-- [Apache License, Version 2.0](LICENSE-APACHE)
-
-at your option. Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+Dual-licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE) at your option. Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).

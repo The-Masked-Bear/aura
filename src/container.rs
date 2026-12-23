@@ -21,15 +21,46 @@ use crate::bits::{
 };
 use crate::blake3;
 use crate::codec::{decode_block, encode_block, CompressionLevel};
+use crate::dsd::{decode_dsd_chunk, encode_dsd_chunk, DsdBuffer};
+use crate::fec::FecStripe;
 use crate::format::{AudioBuffer, ChannelLayout, SampleFormat};
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 pub const MAGIC: &[u8; 8] = b"AURA\x00\x01\x00\x00";
 pub const VERSION_MAJOR: u16 = 1;
-pub const VERSION_MINOR: u16 = 0;
+pub const VERSION_MINOR: u16 = 1;
+
+/// Options controlling multi-threaded encoding and self-healing `FPAR` parity.
+#[derive(Debug, Clone)]
+pub struct EncodeOptions {
+    pub level: CompressionLevel,
+    /// Optional Reed-Solomon FEC stripe `(data_frames_K, parity_frames_P)`.
+    pub parity: Option<(usize, usize)>,
+    /// Number of worker threads (`0` = auto-detect logical CPU cores).
+    pub threads: usize,
+}
+
+impl Default for EncodeOptions {
+    fn default() -> Self {
+        Self {
+            level: CompressionLevel::Default,
+            parity: None,
+            threads: 0,
+        }
+    }
+}
+
+/// Summary returned by `repair_aura_bytes` after self-healing with `FPAR` parity chunks.
+#[derive(Debug, Clone)]
+pub struct RepairReport {
+    pub stripes_checked: usize,
+    pub frames_repaired: usize,
+    pub footer_re_signed: bool,
+    pub master_blake3_valid: bool,
+}
 
 /// Metadata key-value store.
 #[derive(Debug, Clone, Default)]
@@ -476,6 +507,7 @@ pub struct AuraIndex {
     pub seek_table: Vec<SeekEntry>,
     pub file_size: u64,
     pub chunk_count: u64,
+    pub fec_stripes: usize,
     pub file_digest_valid: bool,
 }
 
@@ -874,8 +906,11 @@ fn decode_seek(data: &[u8]) -> Result<Vec<SeekEntry>, &'static str> {
     Ok(out)
 }
 
-/// Encode an `AuraDocument` into complete `.aura` container bytes.
-pub fn encode_aura(doc: &mut AuraDocument, level: CompressionLevel) -> Result<Vec<u8>, String> {
+/// Encode an `AuraDocument` into `.aura` bytes with multi-threading and optional `FPAR` FEC parity.
+pub fn encode_aura_with_options(
+    doc: &mut AuraDocument,
+    opts: &EncodeOptions,
+) -> Result<Vec<u8>, String> {
     doc.refresh_integrity_hashes();
     let block_size = (doc.header.block_size as usize).max(64);
     let mut out = Vec::new();
@@ -928,8 +963,15 @@ pub fn encode_aura(doc: &mut AuraDocument, level: CompressionLevel) -> Result<Ve
         chunk_count += 1;
     }
 
-    // AFRM chunks — compress every track losslessly with per-frame BLAKE3-128 hash.
-    let mut seek_table = Vec::new();
+    // Build flat frame job list so std::thread::scope encodes frames in parallel across cores!
+    struct FrameJob<'a> {
+        tid: u32,
+        offset: usize,
+        end: usize,
+        buf: &'a AudioBuffer,
+        pairs: Vec<(usize, usize)>,
+    }
+    let mut jobs = Vec::new();
     for (&tid, buf) in &doc.tracks_audio {
         let frames = buf.num_frames();
         let chs = buf.num_channels();
@@ -937,32 +979,109 @@ pub fn encode_aura(doc: &mut AuraDocument, level: CompressionLevel) -> Result<Ve
         let mut offset = 0usize;
         while offset < frames {
             let end = (offset + block_size).min(frames);
-            let fcount = end - offset;
-
-            let slices: Vec<&[i64]> = buf.channels.iter().map(|c| &c[offset..end]).collect();
-            let codec_payload = encode_block(buf.format, &slices, &pairs, level);
-            let canonical = buf.canonical_slice_bytes(offset, end);
-            let frame_hash = blake3::hash_128(&canonical);
-
-            let mut fpayload = Vec::with_capacity(32 + codec_payload.len());
-            fpayload.extend_from_slice(&tid.to_le_bytes());
-            fpayload.extend_from_slice(&(offset as u64).to_le_bytes());
-            fpayload.extend_from_slice(&(fcount as u32).to_le_bytes());
-            fpayload.extend_from_slice(&frame_hash);
-            fpayload.extend_from_slice(&codec_payload);
-
-            let byte_offset = out.len() as u64;
-            write_chunk(&mut out, b"AFRM", &fpayload);
-            let chunk_total_len = out.len() as u64 - byte_offset;
-            seek_table.push(SeekEntry {
-                track_id: tid,
-                sample_offset: offset as u64,
-                frame_count: fcount as u32,
-                byte_offset,
-                chunk_total_len,
+            jobs.push(FrameJob {
+                tid,
+                offset,
+                end,
+                buf,
+                pairs: pairs.clone(),
             });
-            chunk_count += 1;
             offset = end;
+        }
+    }
+
+    let encode_job = |job: &FrameJob<'_>| -> Vec<u8> {
+        let fcount = job.end - job.offset;
+        let slices: Vec<&[i64]> = job
+            .buf
+            .channels
+            .iter()
+            .map(|c| &c[job.offset..job.end])
+            .collect();
+        let codec_payload = encode_block(job.buf.format, &slices, &job.pairs, opts.level);
+        let canonical = job.buf.canonical_slice_bytes(job.offset, job.end);
+        let frame_hash = blake3::hash_128(&canonical);
+        let mut fpayload = Vec::with_capacity(32 + codec_payload.len());
+        fpayload.extend_from_slice(&job.tid.to_le_bytes());
+        fpayload.extend_from_slice(&(job.offset as u64).to_le_bytes());
+        fpayload.extend_from_slice(&(fcount as u32).to_le_bytes());
+        fpayload.extend_from_slice(&frame_hash);
+        fpayload.extend_from_slice(&codec_payload);
+        fpayload
+    };
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let encoded_payloads: Vec<Vec<u8>> = {
+        let n_threads = if opts.threads == 0 {
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1)
+        } else {
+            opts.threads
+        }
+        .clamp(1, jobs.len().max(1));
+
+        if n_threads <= 1 || jobs.len() <= 2 {
+            jobs.iter().map(encode_job).collect()
+        } else {
+            let chunk_len = jobs.len().div_ceil(n_threads);
+            let mut results: Vec<Vec<Vec<u8>>> = Vec::with_capacity(n_threads);
+            std::thread::scope(|scope| {
+                let mut handles = Vec::new();
+                for slice in jobs.chunks(chunk_len) {
+                    handles.push(scope.spawn(move || slice.iter().map(encode_job).collect()));
+                }
+                for h in handles {
+                    results.push(h.join().expect("AURA worker thread panicked"));
+                }
+            });
+            results.into_iter().flatten().collect()
+        }
+    };
+
+    #[cfg(target_arch = "wasm32")]
+    let encoded_payloads: Vec<Vec<u8>> = jobs.iter().map(encode_job).collect();
+
+    // Emit AFRM chunks + optional systematic Cauchy Reed-Solomon FPAR parity stripes!
+    let mut seek_table = Vec::with_capacity(jobs.len());
+    let mut stripe_buf: Vec<Vec<u8>> = Vec::new();
+    let mut stripe_first_idx = 0u64;
+    let mut stripe_id = 0u32;
+
+    for (idx, (job, fpayload)) in jobs.iter().zip(encoded_payloads).enumerate() {
+        let fcount = job.end - job.offset;
+        let byte_offset = out.len() as u64;
+        write_chunk(&mut out, b"AFRM", &fpayload);
+        let chunk_total_len = out.len() as u64 - byte_offset;
+        seek_table.push(SeekEntry {
+            track_id: job.tid,
+            sample_offset: job.offset as u64,
+            frame_count: fcount as u32,
+            byte_offset,
+            chunk_total_len,
+        });
+        chunk_count += 1;
+
+        if let Some((k, p)) = opts.parity {
+            if stripe_buf.is_empty() {
+                stripe_first_idx = idx as u64;
+            }
+            stripe_buf.push(fpayload);
+            if stripe_buf.len() == k {
+                let stripe = FecStripe::build(stripe_id, stripe_first_idx, &stripe_buf, p)?;
+                write_chunk(&mut out, b"FPAR", &stripe.encode());
+                chunk_count += 1;
+                stripe_id += 1;
+                stripe_buf.clear();
+            }
+        }
+    }
+
+    if let Some((_, p)) = opts.parity {
+        if !stripe_buf.is_empty() {
+            let stripe = FecStripe::build(stripe_id, stripe_first_idx, &stripe_buf, p)?;
+            write_chunk(&mut out, b"FPAR", &stripe.encode());
+            chunk_count += 1;
         }
     }
 
@@ -971,7 +1090,7 @@ pub fn encode_aura(doc: &mut AuraDocument, level: CompressionLevel) -> Result<Ve
     write_chunk(&mut out, b"SEEK", &encode_seek(&seek_table));
     chunk_count += 1;
 
-    // END! (digest hashes everything prior to the END! payload's digest bytes)
+    // END! (digest hashes everything prior to the END! chunk)
     let file_digest = blake3::hash(&out);
     let mut end_payload = Vec::with_capacity(48);
     end_payload.extend_from_slice(&chunk_count.to_le_bytes());
@@ -982,17 +1101,45 @@ pub fn encode_aura(doc: &mut AuraDocument, level: CompressionLevel) -> Result<Ve
     Ok(out)
 }
 
-pub fn write_aura_file(
+/// Encode an `AuraDocument` using default multi-threading and no parity overhead.
+pub fn encode_aura(doc: &mut AuraDocument, level: CompressionLevel) -> Result<Vec<u8>, String> {
+    encode_aura_with_options(
+        doc,
+        &EncodeOptions {
+            level,
+            parity: None,
+            threads: 0,
+        },
+    )
+}
+
+pub fn write_aura_file_opts(
     path: &Path,
     doc: &mut AuraDocument,
-    level: CompressionLevel,
+    opts: &EncodeOptions,
 ) -> Result<usize, String> {
-    let bytes = encode_aura(doc, level)?;
+    let bytes = encode_aura_with_options(doc, opts)?;
     let mut f =
         File::create(path).map_err(|e| format!("failed to create {}: {e}", path.display()))?;
     f.write_all(&bytes)
         .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
     Ok(bytes.len())
+}
+
+pub fn write_aura_file(
+    path: &Path,
+    doc: &mut AuraDocument,
+    level: CompressionLevel,
+) -> Result<usize, String> {
+    write_aura_file_opts(
+        path,
+        doc,
+        &EncodeOptions {
+            level,
+            parity: None,
+            threads: 0,
+        },
+    )
 }
 
 /// Read and decode an entire `.aura` file, verifying EVERY frame BLAKE3-128,
@@ -1016,6 +1163,7 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
     let mut seek_table = Vec::new();
     let mut tracks_audio: BTreeMap<u32, Vec<Vec<i64>>> = BTreeMap::new();
     let mut chunk_count = 0u64;
+    let mut fec_stripes = 0usize;
     let mut file_digest_valid = false;
     let mut end_seen = false;
 
@@ -1142,6 +1290,10 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
                 seek_table = decode_seek(payload).map_err(|e| format!("SEEK: {e}"))?;
                 chunk_count += 1;
             }
+            b"FPAR" => {
+                fec_stripes += 1;
+                chunk_count += 1;
+            }
             b"END!" => {
                 if payload.len() < 48 {
                     return Err("truncated END! chunk".into());
@@ -1218,6 +1370,7 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
         seek_table,
         file_size: bytes.len() as u64,
         chunk_count,
+        fec_stripes,
         file_digest_valid,
     };
 
@@ -1347,4 +1500,565 @@ pub fn read_seek_slice(
         tdesc.layout,
         out_channels,
     ))
+}
+
+/// Self-heal a corrupted `.aura` file in memory using its `FPAR` Reed-Solomon parity chunks.
+/// Reconstructs damaged `AFRM` payloads, re-signs `END!`, and verifies `BLAKE3-256` end to end.
+pub fn repair_aura_bytes(bytes: &[u8]) -> Result<(Vec<u8>, RepairReport), String> {
+    if bytes.len() < 8 || &bytes[0..8] != MAGIC {
+        return Err("not a valid AURA file (bad magic)".into());
+    }
+    let mut chunks: Vec<([u8; 4], Vec<u8>)> = Vec::new();
+    let mut pos = 8usize;
+    let mut afrm_positions: Vec<usize> = Vec::new();
+    let mut fpar_positions: Vec<(usize, FecStripe)> = Vec::new();
+
+    while pos + 12 <= bytes.len() {
+        let mut fourcc = [0u8; 4];
+        fourcc.copy_from_slice(&bytes[pos..pos + 4]);
+        let len = u64::from_le_bytes(bytes[pos + 4..pos + 12].try_into().unwrap()) as usize;
+        pos += 12;
+        if pos + len > bytes.len() {
+            break;
+        }
+        let payload = bytes[pos..pos + len].to_vec();
+        pos += len;
+        let ci = chunks.len();
+        if &fourcc == b"AFRM" {
+            afrm_positions.push(ci);
+        } else if &fourcc == b"FPAR" {
+            if let Ok(stripe) = FecStripe::decode(&payload) {
+                fpar_positions.push((ci, stripe));
+            }
+        }
+        chunks.push((fourcc, payload));
+        if &fourcc == b"END!" {
+            break;
+        }
+    }
+
+    if fpar_positions.is_empty() {
+        return Err("no valid FPAR Reed-Solomon parity chunks found in file".into());
+    }
+
+    let mut total_repaired = 0usize;
+    for (_, stripe) in &fpar_positions {
+        let first = stripe.first_frame_idx as usize;
+        let k = stripe.data_shards as usize;
+        let mut shards: Vec<Option<Vec<u8>>> = (0..k)
+            .map(|i| {
+                afrm_positions
+                    .get(first + i)
+                    .map(|&ci| chunks[ci].1.clone())
+            })
+            .collect();
+        let repaired = stripe.repair(&mut shards)?;
+        total_repaired += repaired;
+        for (i, slot) in shards.into_iter().enumerate() {
+            if let (Some(&ci), Some(data)) = (afrm_positions.get(first + i), slot) {
+                chunks[ci].1 = data;
+            }
+        }
+    }
+
+    // Rebuild container bytes, update SEEK offsets if lengths stayed identical, and re-sign END!.
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(MAGIC);
+    let mut seek_offset = 0u64;
+    let mut chunk_count = 0u64;
+    let mut seek_entries = Vec::new();
+
+    for (fourcc, payload) in &chunks {
+        if fourcc == b"END!" {
+            break;
+        }
+        if fourcc == b"SEEK" {
+            seek_offset = out.len() as u64;
+            write_chunk(&mut out, b"SEEK", &encode_seek(&seek_entries));
+            chunk_count += 1;
+            continue;
+        }
+        let off = out.len() as u64;
+        write_chunk(&mut out, fourcc, payload);
+        if fourcc == b"AFRM" && payload.len() >= 16 {
+            let tid = u32::from_le_bytes(payload[0..4].try_into().unwrap());
+            let soff = u64::from_le_bytes(payload[4..12].try_into().unwrap());
+            let fc = u32::from_le_bytes(payload[12..16].try_into().unwrap());
+            seek_entries.push(SeekEntry {
+                track_id: tid,
+                sample_offset: soff,
+                frame_count: fc,
+                byte_offset: off,
+                chunk_total_len: out.len() as u64 - off,
+            });
+        }
+        chunk_count += 1;
+    }
+
+    let file_digest = blake3::hash(&out);
+    let mut end_payload = Vec::with_capacity(48);
+    end_payload.extend_from_slice(&chunk_count.to_le_bytes());
+    end_payload.extend_from_slice(&seek_offset.to_le_bytes());
+    end_payload.extend_from_slice(&file_digest);
+    write_chunk(&mut out, b"END!", &end_payload);
+
+    // Full end-to-end cryptographic verification of the healed file!
+    let (_, idx) = decode_aura(&out)?;
+    Ok((
+        out,
+        RepairReport {
+            stripes_checked: fpar_positions.len(),
+            frames_repaired: total_repaired,
+            footer_re_signed: true,
+            master_blake3_valid: idx.file_digest_valid,
+        },
+    ))
+}
+
+/// Package a lossless 1-bit DSD64–DSD512 stream into a self-verifying `.aura` container (`DSD1` chunk).
+pub fn encode_dsd_aura(dsd: &DsdBuffer, metadata: &Metadata) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut chunk_count = 0u64;
+    out.extend_from_slice(MAGIC);
+
+    let payload = encode_dsd_chunk(dsd);
+    let dsd_hash = blake3::hash(&dsd.to_canonical_bytes());
+
+    let hdr = StreamHeader {
+        version_major: VERSION_MAJOR,
+        version_minor: VERSION_MINOR,
+        flags: 1, // bit 0 indicates DSD1 payload
+        sample_rate: dsd.sample_rate,
+        format: SampleFormat::Int16,
+        total_frames: dsd.total_bits,
+        block_size: 4096,
+        bed_layout: ChannelLayout::infer(dsd.num_channels() as u16),
+        bed_channels: dsd.num_channels() as u16,
+        track_count: 0,
+        master_blake3: dsd_hash,
+        tracks: Vec::new(),
+    };
+    write_chunk(&mut out, b"AHDR", &encode_header(&hdr));
+    chunk_count += 1;
+    if !metadata.tags.is_empty() {
+        write_chunk(&mut out, b"META", &metadata.encode());
+        chunk_count += 1;
+    }
+    write_chunk(&mut out, b"DSD1", &payload);
+    chunk_count += 1;
+
+    let seek_offset = out.len() as u64;
+    write_chunk(&mut out, b"SEEK", &encode_seek(&[]));
+    chunk_count += 1;
+
+    let file_digest = blake3::hash(&out);
+    let mut end_payload = Vec::with_capacity(48);
+    end_payload.extend_from_slice(&chunk_count.to_le_bytes());
+    end_payload.extend_from_slice(&seek_offset.to_le_bytes());
+    end_payload.extend_from_slice(&file_digest);
+    write_chunk(&mut out, b"END!", &end_payload);
+    out
+}
+
+/// Extract and BLAKE3-verify a `DSD1` 1-bit stream from an `.aura` container.
+pub fn decode_dsd_aura(bytes: &[u8]) -> Result<(DsdBuffer, Metadata), String> {
+    if bytes.len() < 8 || &bytes[0..8] != MAGIC {
+        return Err("bad AURA magic".into());
+    }
+    let mut pos = 8usize;
+    let mut meta = Metadata::default();
+    let mut dsd_out = None;
+    let mut end_valid = false;
+    while pos + 12 <= bytes.len() {
+        let start = pos;
+        let fourcc = &bytes[pos..pos + 4];
+        let len = u64::from_le_bytes(bytes[pos + 4..pos + 12].try_into().unwrap()) as usize;
+        pos += 12;
+        if pos + len > bytes.len() {
+            return Err("truncated chunk".into());
+        }
+        let payload = &bytes[pos..pos + len];
+        pos += len;
+        match fourcc {
+            b"META" => meta = Metadata::decode(payload).map_err(|e| e.to_string())?,
+            b"DSD1" => dsd_out = Some(decode_dsd_chunk(payload).map_err(|e| e.to_string())?),
+            b"END!" => {
+                if payload.len() >= 48 && blake3::hash(&bytes[..start]) == payload[16..48] {
+                    end_valid = true;
+                }
+                break;
+            }
+            _ => {}
+        }
+    }
+    if !end_valid {
+        return Err("DSD AURA footer digest invalid".into());
+    }
+    Ok((dsd_out.ok_or("no DSD1 chunk found")?, meta))
+}
+
+/// Constant-memory streaming verifier for multi-GB `.aura` archives.
+/// Streams chunk headers, checks every `AFRM` frame's `BLAKE3-128`, `FPAR` parity hash,
+/// running master `BLAKE3-256`, and `END!` file digest without buffering the file in RAM.
+pub fn verify_aura_stream(path: &Path) -> Result<(u64, u64, usize, [u8; 32]), String> {
+    let f = File::open(path).map_err(|e| format!("failed to open {}: {e}", path.display()))?;
+    let mut r = BufReader::with_capacity(64 * 1024, f);
+    let mut magic = [0u8; 8];
+    r.read_exact(&mut magic)
+        .map_err(|_| "file too short for AURA magic".to_string())?;
+    if &magic != MAGIC {
+        return Err("bad AURA magic signature".into());
+    }
+
+    let mut file_hasher = blake3::Hasher::new();
+    file_hasher.update(&magic);
+    let mut hdr: Option<StreamHeader> = None;
+    let mut chunk_count = 0u64;
+    let mut afrm_count = 0u64;
+    let mut fpar_count = 0usize;
+    let mut master_bytes_hasher = blake3::Hasher::new();
+    let mut end_seen = false;
+
+    loop {
+        let mut chdr = [0u8; 12];
+        if r.read_exact(&mut chdr).is_err() {
+            break;
+        }
+        let fourcc: [u8; 4] = chdr[0..4].try_into().unwrap();
+        let len = u64::from_le_bytes(chdr[4..12].try_into().unwrap()) as usize;
+        let mut payload = vec![0u8; len];
+        r.read_exact(&mut payload)
+            .map_err(|_| "truncated chunk payload".to_string())?;
+
+        if &fourcc == b"END!" {
+            if payload.len() < 48 {
+                return Err("truncated END! chunk".into());
+            }
+            let expected_file = &payload[16..48];
+            let got_file = file_hasher.finalize();
+            if got_file.as_slice() != expected_file {
+                return Err("CONTAINER INTEGRITY ERROR: streaming END! BLAKE3-256 mismatch".into());
+            }
+            end_seen = true;
+            break;
+        }
+
+        file_hasher.update(&chdr);
+        file_hasher.update(&payload);
+        chunk_count += 1;
+
+        match &fourcc {
+            b"AHDR" => hdr = Some(decode_header(&payload).map_err(|e| e.to_string())?),
+            b"AFRM" => {
+                let h = hdr.as_ref().ok_or("AFRM before AHDR")?;
+                let mut fp = 0;
+                let tid = read_u32_le(&payload, &mut fp).map_err(|e| e.to_string())?;
+                let soff = read_u64_le(&payload, &mut fp).map_err(|e| e.to_string())?;
+                let fc = read_u32_le(&payload, &mut fp).map_err(|e| e.to_string())? as usize;
+                let exp_hash: [u8; 16] = payload[fp..fp + 16].try_into().unwrap();
+                fp += 16;
+                let td = h
+                    .tracks
+                    .iter()
+                    .find(|t| t.track_id == tid)
+                    .ok_or("unknown track")?;
+                let dec = decode_block(td.format, td.channels as usize, fc, &payload[fp..])
+                    .map_err(|e| e.to_string())?;
+                let tmp = AudioBuffer::new(td.sample_rate, td.format, td.layout, dec);
+                let canon = tmp.to_canonical_le_bytes();
+                if blake3::hash_128(&canon) != exp_hash {
+                    return Err(format!("BIT-ROT DETECTED in track {tid} at sample {soff}"));
+                }
+                if h.tracks.len() == 1 {
+                    master_bytes_hasher.update(&canon);
+                }
+                afrm_count += 1;
+            }
+            b"FPAR" => {
+                let _ = FecStripe::decode(&payload).map_err(|e| e.to_string())?;
+                fpar_count += 1;
+            }
+            _ => {}
+        }
+    }
+
+    if !end_seen {
+        return Err("missing END! footer".into());
+    }
+    let h = hdr.ok_or("missing AHDR")?;
+    if h.tracks.len() == 1 && master_bytes_hasher.finalize() != h.master_blake3 {
+        return Err("streaming master BLAKE3-256 mismatch".into());
+    }
+    Ok((chunk_count, afrm_count, fpar_count, h.master_blake3))
+}
+
+/// Constant-memory streaming WAV -> AURA encoder (`O(block_size)` RAM for multi-GB masters!).
+pub fn encode_wav_to_aura_stream(
+    wav_path: &Path,
+    aura_path: &Path,
+    opts: &EncodeOptions,
+    block_size: usize,
+) -> Result<(u64, u64, [u8; 32]), String> {
+    let wf = File::open(wav_path).map_err(|e| format!("open WAV: {e}"))?;
+    let mut wr = BufReader::with_capacity(64 * 1024, wf);
+
+    let mut riff = [0u8; 12];
+    wr.read_exact(&mut riff).map_err(|_| "WAV too short")?;
+    let is_rf64 = &riff[0..4] == b"RF64";
+    if (&riff[0..4] != b"RIFF" && !is_rf64) || &riff[8..12] != b"WAVE" {
+        return Err("not a valid RIFF/RF64 WAV file".into());
+    }
+
+    let mut sr = 0u32;
+    let mut chs = 0u16;
+    let mut bps_bits = 0u16;
+    let mut fmt_tag = 0u16;
+    let mut subfmt = [0u8; 16];
+    let mut rf64_data = 0u64;
+    let data_len: u64;
+    let mut found_fmt = false;
+
+    loop {
+        let mut ch = [0u8; 8];
+        if wr.read_exact(&mut ch).is_err() {
+            return Err("WAV missing data chunk".into());
+        }
+        let id = &ch[0..4];
+        let sz = u32::from_le_bytes(ch[4..8].try_into().unwrap()) as u64;
+        if id == b"data" {
+            data_len = if is_rf64 && sz == 0xFFFF_FFFF {
+                rf64_data
+            } else {
+                sz
+            };
+            break;
+        }
+        let mut body = vec![0u8; sz as usize];
+        wr.read_exact(&mut body)
+            .map_err(|_| "truncated WAV header chunk")?;
+        if sz & 1 == 1 {
+            let mut pad = [0u8; 1];
+            let _ = wr.read_exact(&mut pad);
+        }
+        if id == b"ds64" && body.len() >= 16 {
+            rf64_data = u64::from_le_bytes(body[8..16].try_into().unwrap());
+        } else if id == b"fmt " && body.len() >= 16 {
+            fmt_tag = u16::from_le_bytes(body[0..2].try_into().unwrap());
+            chs = u16::from_le_bytes(body[2..4].try_into().unwrap());
+            sr = u32::from_le_bytes(body[4..8].try_into().unwrap());
+            bps_bits = u16::from_le_bytes(body[14..16].try_into().unwrap());
+            if fmt_tag == 0xFFFE && body.len() >= 40 {
+                subfmt.copy_from_slice(&body[24..40]);
+            }
+            found_fmt = true;
+        }
+    }
+    if !found_fmt || chs == 0 || sr == 0 {
+        return Err("invalid WAV fmt header".into());
+    }
+    let is_float = fmt_tag == 3 || (fmt_tag == 0xFFFE && subfmt[0] == 3);
+    let format = match (is_float, bps_bits) {
+        (false, 16) => SampleFormat::Int16,
+        (false, 24) => SampleFormat::Int24,
+        (false, 32) => SampleFormat::Int32,
+        (true, 32) => SampleFormat::Float32,
+        (true, 64) => SampleFormat::Float64,
+        _ => return Err("unsupported WAV sample format for streaming".into()),
+    };
+    let bps = format.bytes_per_sample();
+    let frame_bytes = chs as usize * bps;
+    let total_frames = data_len / frame_bytes as u64;
+    let layout = ChannelLayout::infer(chs);
+    let pairs = layout.stereo_pairs(chs as usize);
+
+    let af = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(aura_path)
+        .map_err(|e| format!("create AURA: {e}"))?;
+    let mut aw = BufWriter::with_capacity(64 * 1024, af);
+    aw.write_all(MAGIC).map_err(|e| e.to_string())?;
+
+    let mut hdr = StreamHeader {
+        version_major: VERSION_MAJOR,
+        version_minor: VERSION_MINOR,
+        flags: 0,
+        sample_rate: sr,
+        format,
+        total_frames,
+        block_size: block_size as u32,
+        bed_layout: layout,
+        bed_channels: chs,
+        track_count: 1,
+        master_blake3: [0u8; 32],
+        tracks: vec![TrackDesc {
+            track_id: 0,
+            label: "Master Bed".into(),
+            layout,
+            channels: chs,
+            format,
+            sample_rate: sr,
+            total_frames,
+            master_blake3: [0u8; 32],
+        }],
+    };
+    let ahdr_offset = 8u64;
+    let ahdr_bytes = encode_header(&hdr);
+    let mut ahdr_chunk = Vec::with_capacity(12 + ahdr_bytes.len());
+    write_chunk(&mut ahdr_chunk, b"AHDR", &ahdr_bytes);
+    aw.write_all(&ahdr_chunk).map_err(|e| e.to_string())?;
+    let mut cur_offset = 8 + ahdr_chunk.len() as u64;
+    let mut chunk_count = 1u64;
+
+    let mut master_hasher = blake3::Hasher::new();
+    let mut seek_table = Vec::new();
+    let mut stripe_buf: Vec<Vec<u8>> = Vec::new();
+    let mut stripe_first = 0u64;
+    let mut stripe_id = 0u32;
+    let mut sample_offset = 0u64;
+    let mut frame_idx = 0u64;
+    let mut raw_block = vec![0u8; block_size * frame_bytes];
+
+    while sample_offset < total_frames {
+        let fcount = (total_frames - sample_offset).min(block_size as u64) as usize;
+        let need = fcount * frame_bytes;
+        wr.read_exact(&mut raw_block[..need])
+            .map_err(|_| "unexpected EOF in WAV data")?;
+        master_hasher.update(&raw_block[..need]);
+
+        let mut planar = vec![Vec::with_capacity(fcount); chs as usize];
+        let mut dpos = 0usize;
+        for _ in 0..fcount {
+            for dst in &mut planar {
+                let val = match format {
+                    SampleFormat::Int16 => {
+                        i16::from_le_bytes([raw_block[dpos], raw_block[dpos + 1]]) as i64
+                    }
+                    SampleFormat::Int24 => {
+                        let b0 = raw_block[dpos] as i32;
+                        let b1 = (raw_block[dpos + 1] as i32) << 8;
+                        let b2 = (raw_block[dpos + 2] as i32) << 16;
+                        (((b0 | b1 | b2) << 8) >> 8) as i64
+                    }
+                    SampleFormat::Int32 => {
+                        i32::from_le_bytes(raw_block[dpos..dpos + 4].try_into().unwrap()) as i64
+                    }
+                    SampleFormat::Float32 => {
+                        u32::from_le_bytes(raw_block[dpos..dpos + 4].try_into().unwrap()) as u64
+                            as i64
+                    }
+                    SampleFormat::Float64 => {
+                        u64::from_le_bytes(raw_block[dpos..dpos + 8].try_into().unwrap()) as i64
+                    }
+                };
+                dst.push(val);
+                dpos += bps;
+            }
+        }
+        let slices: Vec<&[i64]> = planar.iter().map(Vec::as_slice).collect();
+        let codec_payload = encode_block(format, &slices, &pairs, opts.level);
+        let frame_hash = blake3::hash_128(&raw_block[..need]);
+
+        let mut fpayload = Vec::with_capacity(32 + codec_payload.len());
+        fpayload.extend_from_slice(&0u32.to_le_bytes());
+        fpayload.extend_from_slice(&sample_offset.to_le_bytes());
+        fpayload.extend_from_slice(&(fcount as u32).to_le_bytes());
+        fpayload.extend_from_slice(&frame_hash);
+        fpayload.extend_from_slice(&codec_payload);
+
+        let mut ch_bytes = Vec::with_capacity(12 + fpayload.len());
+        write_chunk(&mut ch_bytes, b"AFRM", &fpayload);
+        aw.write_all(&ch_bytes).map_err(|e| e.to_string())?;
+        seek_table.push(SeekEntry {
+            track_id: 0,
+            sample_offset,
+            frame_count: fcount as u32,
+            byte_offset: cur_offset,
+            chunk_total_len: ch_bytes.len() as u64,
+        });
+        cur_offset += ch_bytes.len() as u64;
+        chunk_count += 1;
+
+        if let Some((k, p)) = opts.parity {
+            if stripe_buf.is_empty() {
+                stripe_first = frame_idx;
+            }
+            stripe_buf.push(fpayload);
+            if stripe_buf.len() == k {
+                let st = FecStripe::build(stripe_id, stripe_first, &stripe_buf, p)?;
+                let mut pc = Vec::new();
+                write_chunk(&mut pc, b"FPAR", &st.encode());
+                aw.write_all(&pc).map_err(|e| e.to_string())?;
+                cur_offset += pc.len() as u64;
+                chunk_count += 1;
+                stripe_id += 1;
+                stripe_buf.clear();
+            }
+        }
+        sample_offset += fcount as u64;
+        frame_idx += 1;
+    }
+
+    if let Some((_, p)) = opts.parity {
+        if !stripe_buf.is_empty() {
+            let st = FecStripe::build(stripe_id, stripe_first, &stripe_buf, p)?;
+            let mut pc = Vec::new();
+            write_chunk(&mut pc, b"FPAR", &st.encode());
+            aw.write_all(&pc).map_err(|e| e.to_string())?;
+            cur_offset += pc.len() as u64;
+            chunk_count += 1;
+        }
+    }
+
+    let seek_offset = cur_offset;
+    let mut seek_chunk = Vec::new();
+    write_chunk(&mut seek_chunk, b"SEEK", &encode_seek(&seek_table));
+    aw.write_all(&seek_chunk).map_err(|e| e.to_string())?;
+    cur_offset += seek_chunk.len() as u64;
+    chunk_count += 1;
+
+    // Patch AHDR master BLAKE3-256 hash cleanly in-place!
+    let master_hash = master_hasher.finalize();
+    hdr.master_blake3 = master_hash;
+    hdr.tracks[0].master_blake3 = master_hash;
+    let patched_ahdr = encode_header(&hdr);
+    debug_assert_eq!(patched_ahdr.len(), ahdr_bytes.len());
+    aw.flush().map_err(|e| e.to_string())?;
+    let mut af_inner = aw.into_inner().map_err(|e| e.to_string())?;
+    af_inner
+        .seek(SeekFrom::Start(ahdr_offset + 12))
+        .map_err(|e| e.to_string())?;
+    af_inner
+        .write_all(&patched_ahdr)
+        .map_err(|e| e.to_string())?;
+    af_inner.flush().map_err(|e| e.to_string())?;
+
+    // Stream-hash file prefix `[0..cur_offset)` in 64 KB chunks to sign END! in constant RAM!
+    af_inner
+        .seek(SeekFrom::Start(0))
+        .map_err(|e| e.to_string())?;
+    let mut fhash = blake3::Hasher::new();
+    let mut rem = cur_offset;
+    let mut hbuf = vec![0u8; 64 * 1024];
+    while rem > 0 {
+        let take = (rem as usize).min(hbuf.len());
+        af_inner
+            .read_exact(&mut hbuf[..take])
+            .map_err(|e| e.to_string())?;
+        fhash.update(&hbuf[..take]);
+        rem -= take as u64;
+    }
+    let file_digest = fhash.finalize();
+    let mut end_payload = Vec::with_capacity(48);
+    end_payload.extend_from_slice(&chunk_count.to_le_bytes());
+    end_payload.extend_from_slice(&seek_offset.to_le_bytes());
+    end_payload.extend_from_slice(&file_digest);
+    let mut end_chunk = Vec::new();
+    write_chunk(&mut end_chunk, b"END!", &end_payload);
+    af_inner.write_all(&end_chunk).map_err(|e| e.to_string())?;
+    let final_size = cur_offset + end_chunk.len() as u64;
+
+    Ok((data_len, final_size, master_hash))
 }

@@ -1,83 +1,70 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 390" width="920" height="390" role="img" aria-label="Verified AURA vs FLAC 1.4.3 lossless compression benchmark chart">
-  <defs>
-    <linearGradient id="auraBar" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#38bdf8"/>
-      <stop offset="100%" stop-color="#34d399"/>
-    </linearGradient>
-  </defs>
-  <rect width="920" height="390" rx="14" fill="#0b0f16" stroke="#ffffff" stroke-opacity="0.09"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 490" width="1120" height="490" role="img" aria-label="AURA v0.2.0 vs FLAC 1.4.3 -8 and WavPack 5.6.0 -hx Benchmark Chart">
+  <!-- Cyan Neobrutalist Background -->
+  <rect width="1120" height="490" fill="#8CFFFB"/>
+  <rect x="5" y="5" width="1110" height="480" fill="none" stroke="#111111" stroke-width="6"/>
 
-  <text x="30" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="16" font-weight="700" fill="#eef2f7">
-    Compressed Size (% of Raw PCM) — Lower Is Better · Zero Bits Lost
-  </text>
-  <text x="30" y="57" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#8b95a7">
-    6.0s deterministic musical test masters · AURA Default (block=4096, incl. SEEK + PEAK + DRCP + BLAKE3) vs flac 1.4.3
-  </text>
+  <!-- White inner card with hard shadow -->
+  <rect x="38" y="88" width="1054" height="360" fill="#111111"/>
+  <rect x="28" y="78" width="1054" height="360" fill="#FFFFFF" stroke="#111111" stroke-width="4.5"/>
+
+  <!-- Title -->
+  <rect x="28" y="24" width="214" height="34" fill="#111111"/>
+  <text x="135" y="46" font-family="Arial Black, Impact, sans-serif" font-size="13" font-weight="900" letter-spacing="1.2" text-anchor="middle" fill="#FFDE59">VERIFIED BENCHMARK</text>
+  <text x="260" y="50" font-family="Arial Black, Impact, sans-serif" font-size="25" font-weight="900" fill="#111111">AURA v0.2 VS FLAC 1.4.3 -8 &amp; WAVPACK 5.6 -hx</text>
 
   <!-- Legend -->
-  <g transform="translate(615,32)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#cbd5e1">
-    <rect x="0" y="-9" width="12" height="10" rx="2" fill="#a78bfa" fill-opacity="0.82"/>
-    <text x="18" y="0">FLAC -5</text>
-    <rect x="82" y="-9" width="12" height="10" rx="2" fill="#fbbf24" fill-opacity="0.88"/>
-    <text x="100" y="0">FLAC -8</text>
-    <rect x="164" y="-9" width="12" height="10" rx="2" fill="url(#auraBar)"/>
-    <text x="182" y="0">AURA v1.0</text>
+  <g font-family="monospace" font-size="12" font-weight="700" fill="#111111">
+    <rect x="52" y="96" width="14" height="14" fill="#FF90E8" stroke="#111111" stroke-width="2"/><text x="72" y="108">WavPack 5.6 -hx</text>
+    <rect x="210" y="96" width="14" height="14" fill="#FFDE59" stroke="#111111" stroke-width="2"/><text x="230" y="108">FLAC 1.4.3 -8</text>
+    <rect x="360" y="96" width="14" height="14" fill="#B2FF9E" stroke="#111111" stroke-width="2"/><text x="380" y="108">AURA v0.2 (multi-thread)</text>
+    <text x="1058" y="108" text-anchor="end" fill="#4D4D4D">% of raw uncompressed size — lower is better</text>
   </g>
 
-  <!-- Gridlines (0% to 70% mapped to x=255..815, width=560px => 8px per 1%) -->
-  <g stroke="#ffffff" stroke-opacity="0.06" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#64748b">
-    <line x1="255" y1="80" x2="255" y2="345"/><text x="255" y="362" text-anchor="middle" stroke="none">0%</text>
-    <line x1="335" y1="80" x2="335" y2="345"/><text x="335" y="362" text-anchor="middle" stroke="none">10%</text>
-    <line x1="415" y1="80" x2="415" y2="345"/><text x="415" y="362" text-anchor="middle" stroke="none">20%</text>
-    <line x1="495" y1="80" x2="495" y2="345"/><text x="495" y="362" text-anchor="middle" stroke="none">30%</text>
-    <line x1="575" y1="80" x2="575" y2="345"/><text x="575" y="362" text-anchor="middle" stroke="none">40%</text>
-    <line x1="655" y1="80" x2="655" y2="345"/><text x="655" y="362" text-anchor="middle" stroke="none">50%</text>
-    <line x1="735" y1="80" x2="735" y2="345"/><text x="735" y="362" text-anchor="middle" stroke="none">60%</text>
-    <line x1="815" y1="80" x2="815" y2="345"/><text x="815" y="362" text-anchor="middle" stroke="none">70%</text>
+  <!-- Divider -->
+  <line x1="48" y1="120" x2="1062" y2="120" stroke="#111111" stroke-width="2.5" stroke-dasharray="6,5"/>
+
+  <!-- Row 1: Music 16/44.1 -->
+  <g transform="translate(52,138)">
+    <text x="0" y="14" font-family="Arial Black, sans-serif" font-size="13.5" fill="#111111">MUSIC 16-BIT / 44.1 KHZ STEREO (1,033.6 KB RAW)</text>
+    <rect x="760" y="0" width="248" height="22" fill="#B2FF9E" stroke="#111111" stroke-width="2.5"/>
+    <text x="884" y="15" font-family="monospace" font-size="11.5" font-weight="700" text-anchor="middle" fill="#111111">-4.83% FLAC · -5.19% WV · 823ms</text>
+    <rect x="0" y="28" width="291" height="12" fill="#FF90E8" stroke="#111111" stroke-width="2"/><text x="299" y="38" font-family="monospace" font-size="11" font-weight="700" fill="#111111">429.3 KB (41.5%)</text>
+    <rect x="0" y="42" width="290" height="12" fill="#FFDE59" stroke="#111111" stroke-width="2"/><text x="298" y="52" font-family="monospace" font-size="11" font-weight="700" fill="#111111">427.6 KB (41.4%)</text>
+    <rect x="0" y="56" width="276" height="12" fill="#B2FF9E" stroke="#111111" stroke-width="2"/><text x="284" y="66" font-family="monospace" font-size="11" font-weight="700" fill="#111111">407.0 KB (39.4%)</text>
   </g>
 
-  <!-- Row 1: Music 16-bit/44.1kHz (Raw 1033.6KB) -> FLAC-5 44.91%, FLAC-8 41.37%, AURA 39.74% -->
-  <g transform="translate(0,92)">
-    <text x="30" y="20" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="13" font-weight="600" fill="#eef2f7">Music 16-bit / 44.1 kHz</text>
-    <text x="30" y="36" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#8b95a7">Stereo · Raw 1,033.6 KB</text>
-    <rect x="255" y="2" width="359.3" height="12" rx="3" fill="#a78bfa" fill-opacity="0.82"/>
-    <text x="622" y="12" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#cbd5e1">464.2 KB (44.9%)</text>
-    <rect x="255" y="18" width="331.0" height="12" rx="3" fill="#fbbf24" fill-opacity="0.88"/>
-    <text x="594" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#fde68a">427.6 KB (41.4%)</text>
-    <rect x="255" y="34" width="318.0" height="12" rx="3" fill="url(#auraBar)"/>
-    <text x="581" y="44" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" font-weight="700" fill="#34d399">410.8 KB (39.7%) · -3.92% vs FLAC -8</text>
+  <!-- Row 2: Hi-Res 24/96 -->
+  <g transform="translate(52,216)">
+    <text x="0" y="14" font-family="Arial Black, sans-serif" font-size="13.5" fill="#111111">HI-RES 24-BIT / 96 KHZ STEREO (3,375.0 KB RAW)</text>
+    <rect x="760" y="0" width="248" height="22" fill="#B2FF9E" stroke="#111111" stroke-width="2.5"/>
+    <text x="884" y="15" font-family="monospace" font-size="11.5" font-weight="700" text-anchor="middle" fill="#111111">-0.43% FLAC · -4.30% WV · 1.83s</text>
+    <rect x="0" y="28" width="409" height="12" fill="#FF90E8" stroke="#111111" stroke-width="2"/><text x="417" y="38" font-family="monospace" font-size="11" font-weight="700" fill="#111111">1,971.7 KB (58.4%)</text>
+    <rect x="0" y="42" width="393" height="12" fill="#FFDE59" stroke="#111111" stroke-width="2"/><text x="401" y="52" font-family="monospace" font-size="11" font-weight="700" fill="#111111">1,895.2 KB (56.2%)</text>
+    <rect x="0" y="56" width="391" height="12" fill="#B2FF9E" stroke="#111111" stroke-width="2"/><text x="399" y="66" font-family="monospace" font-size="11" font-weight="700" fill="#111111">1,887.0 KB (55.9%)</text>
   </g>
 
-  <!-- Row 2: Hi-Res 24-bit/96kHz (Raw 3375.0KB) -> FLAC-5 57.95%, FLAC-8 56.15%, AURA 55.99% -->
-  <g transform="translate(0,158)">
-    <text x="30" y="20" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="13" font-weight="600" fill="#eef2f7">Hi-Res 24-bit / 96 kHz</text>
-    <text x="30" y="36" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#8b95a7">Stereo · Raw 3,375.0 KB</text>
-    <rect x="255" y="2" width="463.6" height="12" rx="3" fill="#a78bfa" fill-opacity="0.82"/>
-    <text x="726" y="12" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#cbd5e1">1,955.8 KB (58.0%)</text>
-    <rect x="255" y="18" width="449.2" height="12" rx="3" fill="#fbbf24" fill-opacity="0.88"/>
-    <text x="712" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#fde68a">1,895.2 KB (56.2%)</text>
-    <rect x="255" y="34" width="447.9" height="12" rx="3" fill="url(#auraBar)"/>
-    <text x="711" y="44" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" font-weight="700" fill="#34d399">1,889.5 KB (56.0%) · -0.30%</text>
+  <!-- Row 3: Spaced-Mic Haas 24/48 -->
+  <g transform="translate(52,294)">
+    <text x="0" y="14" font-family="Arial Black, sans-serif" font-size="13.5" fill="#111111">SPACED-MIC HAAS 24-BIT / 48 KHZ (1,687.5 KB RAW)</text>
+    <rect x="760" y="0" width="248" height="22" fill="#B2FF9E" stroke="#111111" stroke-width="2.5"/>
+    <text x="884" y="15" font-family="monospace" font-size="11.5" font-weight="700" text-anchor="middle" fill="#111111">-4.64% FLAC · -6.83% WV · 881ms</text>
+    <rect x="0" y="28" width="414" height="12" fill="#FF90E8" stroke="#111111" stroke-width="2"/><text x="422" y="38" font-family="monospace" font-size="11" font-weight="700" fill="#111111">998.0 KB (59.1%)</text>
+    <rect x="0" y="42" width="404" height="12" fill="#FFDE59" stroke="#111111" stroke-width="2"/><text x="412" y="52" font-family="monospace" font-size="11" font-weight="700" fill="#111111">975.0 KB (57.8%)</text>
+    <rect x="0" y="56" width="386" height="12" fill="#B2FF9E" stroke="#111111" stroke-width="2"/><text x="394" y="66" font-family="monospace" font-size="11" font-weight="700" fill="#111111">929.8 KB (55.1%)</text>
   </g>
 
-  <!-- Row 3: Spaced-Mic Haas 24-bit/48kHz (Raw 1687.5KB) -> FLAC-5 61.24%, FLAC-8 57.78%, AURA 55.26% -->
-  <g transform="translate(0,224)">
-    <text x="30" y="20" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="13" font-weight="600" fill="#eef2f7">Spaced-Mic Haas 24 / 48</text>
-    <text x="30" y="36" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#8b95a7">~11-sample delay · 1,687.5 KB</text>
-    <rect x="255" y="2" width="490.0" height="12" rx="3" fill="#a78bfa" fill-opacity="0.82"/>
-    <text x="753" y="12" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#cbd5e1">1,033.5 KB (61.2%)</text>
-    <rect x="255" y="18" width="462.2" height="12" rx="3" fill="#fbbf24" fill-opacity="0.88"/>
-    <text x="725" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#fde68a">975.0 KB (57.8%)</text>
-    <rect x="255" y="34" width="442.1" height="12" rx="3" fill="url(#auraBar)"/>
-    <text x="705" y="44" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" font-weight="700" fill="#34d399">932.5 KB (55.3%) · -4.37%</text>
+  <!-- Row 4: Hot Master 32f/96 + DSD64 side-by-side -->
+  <g transform="translate(52,372)">
+    <text x="0" y="14" font-family="Arial Black, sans-serif" font-size="13.5" fill="#111111">32-BIT FLOAT / 96 KHZ (+3.8 dBFS)</text>
+    <rect x="0" y="24" width="360" height="14" fill="#FF90E8" stroke="#111111" stroke-width="2"/><text x="368" y="35" font-family="monospace" font-size="11" font-weight="700" fill="#111111">WV: 2,700.8 KB</text>
+    <rect x="0" y="40" width="348" height="14" fill="#B2FF9E" stroke="#111111" stroke-width="2"/><text x="356" y="51" font-family="monospace" font-size="11" font-weight="700" fill="#111111">AURA: 2,613.5 KB (-3.23% WV · FLAC N/A)</text>
+
+    <line x1="650" y1="-2" x2="650" y2="56" stroke="#111111" stroke-width="2" stroke-dasharray="4,4"/>
+    <text x="670" y="14" font-family="Arial Black, sans-serif" font-size="13.5" fill="#111111">DSD64 1-BIT STEREO (2.8224 MHZ)</text>
+    <rect x="670" y="24" width="220" height="14" fill="#d1d5db" stroke="#111111" stroke-width="2"/><text x="898" y="35" font-family="monospace" font-size="11" font-weight="700" fill="#111111">Raw: 172.3 KB</text>
+    <rect x="670" y="40" width="122" height="14" fill="#B2FF9E" stroke="#111111" stroke-width="2"/><text x="800" y="51" font-family="monospace" font-size="11" font-weight="700" fill="#111111">95.7 KB (55.6% · 72ms)</text>
   </g>
 
-  <!-- Row 4: Hot Master 32-bit Float/96kHz (Raw 4500.0KB) -> FLAC N/A, AURA 58.08% -->
-  <g transform="translate(0,290)">
-    <text x="30" y="20" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="13" font-weight="600" fill="#eef2f7">Hot Master 32f / 96 kHz</text>
-    <text x="30" y="36" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#8b95a7">+3.8 dBFS headroom · 4,500 KB</text>
-    <text x="260" y="22" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#fb7185">FLAC -5 / -8: unsupported (no IEEE float or &gt;0 dBFS PCM)</text>
-    <rect x="255" y="34" width="464.7" height="12" rx="3" fill="url(#auraBar)"/>
-    <text x="728" y="44" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" font-weight="700" fill="#34d399">2,613.8 KB (58.1%) · Bit-Exact</text>
-  </g>
+  <!-- Disclosure footer -->
+  <text x="560" y="468" font-family="monospace" font-size="11.5" font-weight="700" text-anchor="middle" fill="#111111">Measured on 6.0s deterministic musical test masters (src/demo.rs) · Every .aura includes SEEK, PEAK, DRCP &amp; BLAKE3-128/256 · Run benches/real_bench.sh on your own WAVs</text>
 </svg>

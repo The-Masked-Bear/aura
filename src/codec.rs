@@ -1314,8 +1314,124 @@ fn decode_pair(
     }
 }
 
-/// Encode a single multi-channel block (planar `channels[ch][0..frame_count]`) losslessly.
-pub fn encode_block(
+const EXT_FLAG_BIT: u8 = 0x80;
+const EXT_SPLIT: u8 = 0x01;
+const EXT_TREE: u8 = 0x02;
+
+/// Detect a sharp transient boundary inside a block; returns split point if energy jumps > 3.2x.
+fn find_transient_split(channels: &[&[i64]]) -> Option<usize> {
+    let n = channels.first().map_or(0, |c| c.len());
+    if n < 1024 {
+        return None;
+    }
+    let quarters = [0, n / 4, n / 2, (3 * n) / 4, n];
+    let mut energies = [0.0f64; 4];
+    for q in 0..4 {
+        let mut sum = 0.0f64;
+        let len = (quarters[q + 1] - quarters[q]).max(1);
+        for ch in channels {
+            let mut i = quarters[q];
+            while i < quarters[q + 1] {
+                let s = ch[i] as f64;
+                sum += s * s;
+                i += 4;
+            }
+        }
+        energies[q] = sum / (len as f64 / 4.0).max(1.0);
+    }
+    let min_e = energies
+        .iter()
+        .copied()
+        .fold(f64::INFINITY, f64::min)
+        .max(1.0);
+    let max_e = energies.iter().copied().fold(0.0f64, f64::max);
+    if max_e / min_e < 3.5 {
+        return None;
+    }
+    // Choose the boundary with the steepest energy ratio step.
+    let mut best_idx = 2usize;
+    let mut best_ratio = 0.0f64;
+    for k in 1..=3 {
+        let a = energies[k - 1].max(1.0);
+        let b = energies[k].max(1.0);
+        let ratio = (a / b).max(b / a);
+        if ratio > best_ratio {
+            best_ratio = ratio;
+            best_idx = k;
+        }
+    }
+    Some(quarters[best_idx])
+}
+
+/// Build a greedy spanning decorrelation tree over `ch_count >= 3` channels (`dst -= round(c * ref / 256)`).
+fn build_channel_tree(channels: &[Vec<i64>]) -> Vec<(usize, usize, i16)> {
+    let k = channels.len();
+    let n = channels[0].len();
+    if k < 3 || n < 32 {
+        return Vec::new();
+    }
+    let mut energies = vec![0.0f64; k];
+    for (c, ch) in channels.iter().enumerate() {
+        let mut s = 0.0f64;
+        let mut i = 0;
+        while i < n {
+            let v = ch[i] as f64;
+            s += v * v;
+            i += 4;
+        }
+        energies[c] = s;
+    }
+    // Root at highest-energy channel.
+    let root = (0..k)
+        .max_by(|&a, &b| energies[a].total_cmp(&energies[b]))
+        .unwrap_or(0);
+    let mut in_tree = vec![false; k];
+    in_tree[root] = true;
+    let mut edges = Vec::new();
+
+    for _ in 1..k {
+        let mut best: Option<(f64, usize, usize, i16)> = None;
+        for (dst, dst_ch) in channels.iter().enumerate() {
+            if in_tree[dst] || energies[dst] <= 1e-6 {
+                continue;
+            }
+            for (ref_i, ref_ch) in channels.iter().enumerate() {
+                if !in_tree[ref_i] || energies[ref_i] <= 1e-6 {
+                    continue;
+                }
+                let mut dot = 0.0f64;
+                let mut i = 0;
+                while i < n {
+                    dot += (ref_ch[i] as f64) * (dst_ch[i] as f64);
+                    i += 4;
+                }
+                let corr = (dot / (energies[ref_i] * energies[dst]).sqrt()).abs();
+                if corr > 0.30 {
+                    let coeff = ((dot / energies[ref_i]) * 256.0)
+                        .round()
+                        .clamp(-1024.0, 1024.0) as i16;
+                    let is_better = match best {
+                        None => true,
+                        Some((bc, _, _, _)) => corr > bc,
+                    };
+                    if coeff != 0 && is_better {
+                        best = Some((corr, dst, ref_i, coeff));
+                    }
+                }
+            }
+        }
+        if let Some((_, dst, ref_i, coeff)) = best {
+            in_tree[dst] = true;
+            edges.push((dst, ref_i, coeff));
+        } else {
+            break;
+        }
+    }
+    edges
+}
+
+/// Core v1.0 block encoder (no split / no tree header).
+fn encode_block_core(
     format: SampleFormat,
     channels: &[&[i64]],
     pairs: &[(usize, usize)],
@@ -1386,8 +1502,75 @@ pub fn encode_block(
     out
 }
 
-/// Decode a single multi-channel block back to bit-exact planar samples.
-pub fn decode_block(
+/// Encode a single multi-channel block losslessly.
+/// Competes standard v1.0 framing, adaptive multi-channel decorrelation trees (for `ch >= 3`),
+/// and transient-driven variable sub-block splitting, keeping strictly the smallest payload.
+pub fn encode_block(
+    format: SampleFormat,
+    channels: &[&[i64]],
+    pairs: &[(usize, usize)],
+    level: CompressionLevel,
+) -> Vec<u8> {
+    let ch_count = channels.len();
+    let mut best = encode_block_core(format, channels, pairs, level);
+
+    // 1. Adaptive multi-channel spanning decorrelation tree for 5.1 / 7.1.4 / HOA beds.
+    if ch_count >= 3 && !format.is_float() && !matches!(level, CompressionLevel::Fast) {
+        let mut work: Vec<Vec<i64>> = channels.iter().map(|c| c.to_vec()).collect();
+        let edges = build_channel_tree(&work);
+        if !edges.is_empty() {
+            for &(dst, ref_i, coeff) in &edges {
+                let rref = work[ref_i].clone();
+                for (d, &r) in work[dst].iter_mut().zip(rref.iter()) {
+                    *d = d.wrapping_sub(round_lift(coeff as i64, r));
+                }
+            }
+            let refs: Vec<&[i64]> = work.iter().map(Vec::as_slice).collect();
+            let core = encode_block_core(format, &refs, &[], level);
+            let mut cand = Vec::with_capacity(3 + edges.len() * 4 + core.len());
+            cand.push((ch_count as u8) | EXT_FLAG_BIT);
+            cand.push(EXT_TREE);
+            cand.push(edges.len() as u8);
+            for &(dst, ref_i, coeff) in &edges {
+                cand.push(dst as u8);
+                cand.push(ref_i as u8);
+                cand.extend_from_slice(&coeff.to_le_bytes());
+            }
+            cand.extend_from_slice(&core);
+            if cand.len() < best.len() {
+                best = cand;
+            }
+        }
+    }
+
+    // 2. Transient-driven variable sub-block splitting (strictly competed on byte size).
+    if !matches!(level, CompressionLevel::Fast) && ch_count < 128 {
+        if let Some(split) = find_transient_split(channels) {
+            let total = channels[0].len();
+            let left_slices: Vec<&[i64]> = channels.iter().map(|c| &c[..split]).collect();
+            let right_slices: Vec<&[i64]> = channels.iter().map(|c| &c[split..]).collect();
+            let p_left = encode_block_core(format, &left_slices, pairs, level);
+            let p_right = encode_block_core(format, &right_slices, pairs, level);
+            let mut cand = Vec::with_capacity(16 + p_left.len() + p_right.len());
+            cand.push((ch_count as u8) | EXT_FLAG_BIT);
+            cand.push(EXT_SPLIT);
+            cand.push(2u8); // 2 sub-blocks
+            write_varint(&mut cand, split as u64);
+            write_varint(&mut cand, p_left.len() as u64);
+            cand.extend_from_slice(&p_left);
+            write_varint(&mut cand, (total - split) as u64);
+            write_varint(&mut cand, p_right.len() as u64);
+            cand.extend_from_slice(&p_right);
+            if cand.len() < best.len() {
+                best = cand;
+            }
+        }
+    }
+
+    best
+}
+
+fn decode_block_core(
     format: SampleFormat,
     expected_channels: usize,
     frame_count: usize,
@@ -1470,4 +1653,93 @@ pub fn decode_block(
         }
     }
     Ok(out)
+}
+
+/// Decode a single multi-channel block (v1.0 legacy or v1.1 extended) back to bit-exact samples.
+pub fn decode_block(
+    format: SampleFormat,
+    expected_channels: usize,
+    frame_count: usize,
+    payload: &[u8],
+) -> Result<Vec<Vec<i64>>, &'static str> {
+    if payload.is_empty() {
+        return Err("empty block payload");
+    }
+    let head = payload[0];
+    if (head & EXT_FLAG_BIT) == 0 {
+        return decode_block_core(format, expected_channels, frame_count, payload);
+    }
+
+    let ch_count = (head & 0x7F) as usize;
+    if ch_count != expected_channels {
+        return Err("extended block channel count mismatch");
+    }
+    if payload.len() < 3 {
+        return Err("truncated extended block header");
+    }
+    let ext_flags = payload[1];
+    let mut pos = 2usize;
+
+    match ext_flags {
+        EXT_TREE => {
+            let num_edges = payload[pos] as usize;
+            pos += 1;
+            let mut edges = Vec::with_capacity(num_edges);
+            for _ in 0..num_edges {
+                if pos + 4 > payload.len() {
+                    return Err("truncated channel tree edge");
+                }
+                let dst = payload[pos] as usize;
+                let ref_i = payload[pos + 1] as usize;
+                pos += 2;
+                let coeff = read_i16_le(payload, &mut pos)?;
+                if dst >= ch_count || ref_i >= ch_count || dst == ref_i {
+                    return Err("invalid channel tree indices");
+                }
+                edges.push((dst, ref_i, coeff));
+            }
+            let mut decoded =
+                decode_block_core(format, expected_channels, frame_count, &payload[pos..])?;
+            // Invert tree edges strictly in reverse topological order.
+            for &(dst, ref_i, coeff) in edges.iter().rev() {
+                let rref = decoded[ref_i].clone();
+                for (d, &r) in decoded[dst].iter_mut().zip(rref.iter()) {
+                    *d = d.wrapping_add(round_lift(coeff as i64, r));
+                }
+            }
+            Ok(decoded)
+        }
+        EXT_SPLIT => {
+            let num_subs = payload[pos] as usize;
+            pos += 1;
+            if num_subs == 0 || num_subs > 8 {
+                return Err("invalid transient sub-block count");
+            }
+            let mut out = vec![Vec::with_capacity(frame_count); ch_count];
+            let mut acc_frames = 0usize;
+            for _ in 0..num_subs {
+                let sub_frames = read_varint(payload, &mut pos)? as usize;
+                let sub_len = read_varint(payload, &mut pos)? as usize;
+                if pos + sub_len > payload.len() {
+                    return Err("truncated transient sub-block payload");
+                }
+                let sub_decoded = decode_block_core(
+                    format,
+                    expected_channels,
+                    sub_frames,
+                    &payload[pos..pos + sub_len],
+                )?;
+                pos += sub_len;
+                for (c, ch_vec) in sub_decoded.into_iter().enumerate() {
+                    out[c].extend_from_slice(&ch_vec);
+                }
+                acc_frames += sub_frames;
+            }
+            if acc_frames != frame_count {
+                return Err("transient sub-block frame count mismatch");
+            }
+            Ok(out)
+        }
+        _ => Err("unknown extended block flags"),
+    }
 }

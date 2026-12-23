@@ -6,8 +6,15 @@ pub mod blake3;
 pub mod codec;
 pub mod container;
 pub mod demo;
+pub mod dsd;
+pub mod fec;
 pub mod float_lift;
 pub mod format;
+pub mod hrtf;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod osc;
 pub mod rans;
 pub mod spatial;
+#[cfg(target_arch = "wasm32")]
+pub mod wasm;
 pub mod wav;

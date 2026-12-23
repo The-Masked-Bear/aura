@@ -3,6 +3,19 @@
 All notable changes to AURA are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] — 2026-12-23
+
+### Added
+- **Systematic Cauchy Reed-Solomon FEC (`src/fec.rs`, `FPAR` chunk):** Optional `--parity K:P` over `GF(2^8)` (`0x11D`) self-heals up to `P` wiped/corrupted `AFRM` frames per stripe via `aura repair`, re-signs `END!`, and restores exact `BLAKE3-256` master integrity without altering audio payloads.
+- **Lossless 1-bit DSD64–DSD512 codec & Sony `.dsf` I/O (`src/dsd.rs`, `DSD1` chunk):** Order-10 adaptive binary arithmetic coder (Witten-Neal-Cleary 32-bit E1/E2/E3) with stereo `L ^ R` XOR decorrelation (`dsd-encode`, `dsd-decode`).
+- **Bitstream v1.1 adaptive extensions (`src/codec.rs`, 100% v1.0 backward-compatible):** Greedy spanning decorrelation tree (`EXT_TREE`) for multi-channel `5.1` / `7.1.4` / HOA layouts and transient-driven variable sub-block splitting (`EXT_SPLIT`).
+- **Multi-threaded encoding & constant-RAM streaming I/O (`src/container.rs`):** `std::thread::scope` parallel frame encoding (`--threads N`, ~2.4× faster on 4 cores), streaming WAV→AURA (`encode --stream`), and constant-RAM `verify --stream`.
+- **Overlap-add radix-2 FFT HRIR & `.ahri` bank loader (`src/hrtf.rs`):** 252-direction analytical/parametric pinna + head-shadow HRIR bank (plus loader for external measured `.ahri` banks) and listener head-pose rotation (`--fft-hrtf --hrtf path.ahri --head-pose y,p,r`).
+- **Zero-dependency OSC 1.0 UDP head-tracking & playback (`src/osc.rs`, `aura play`):** Supports `/head/pose`, `/aura/listener/ypr`, `/tracking/euler`, and `/quaternion` with live `--osc-bind` / `--stdout`.
+- **Zero-dependency WebAssembly decoder (`src/wasm.rs`, 257 KB `docs/aura_decoder.wasm`):** C-ABI exports (`aura_alloc`, `aura_free`, `aura_last_error`, `aura_inspect_json`, `aura_decode_binaural_f32`, `aura_repair`) with exact `Box<[u8]>` layout safety and live drag-and-drop self-healing lab in `docs/index.html`.
+- **Benchmarking vs WavPack `5.6.0 -hx` & `benches/real_bench.sh`:** Added WavPack and DSD64 comparisons to `aura bench`, plus a reusable script for real studio `.wav` folders.
+- **Cross-OS release workflow (`.github/workflows/release.yml`):** Automated release build matrix (`x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`, plus `aura_decoder.wasm`).
+
 ## [0.1.0] — 2026-12-22
 
 ### Added

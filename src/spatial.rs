@@ -13,6 +13,7 @@
 
 use crate::container::{AuraDocument, DrcProfile, InterpMode, ObjectKeyframe};
 use crate::format::{AudioBuffer, ChannelLayout, SampleFormat};
+use crate::hrtf::{convolve_block_fft_add, HrirBank};
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
@@ -266,6 +267,14 @@ pub struct RenderOptions {
     pub profile_name: String,
     /// Master headroom normalization (prevents clipping in integer output formats).
     pub normalize_peak_db: Option<f64>,
+    /// Use overlap-add FFT HRIR convolution for binaural rendering (otherwise analytical ITD/ILD).
+    pub use_fft_hrtf: bool,
+    /// Optional externally loaded measured HRIR bank (`.ahri`); defaults to built-in parametric pinna bank.
+    pub hrtf_bank: Option<HrirBank>,
+    /// Listener head-tracking rotation in degrees (`yaw`: +right, `pitch`: +up, `roll`: +tilt right).
+    pub listener_yaw_deg: f64,
+    pub listener_pitch_deg: f64,
+    pub listener_roll_deg: f64,
 }
 
 impl Default for RenderOptions {
@@ -277,8 +286,51 @@ impl Default for RenderOptions {
             solo_stems: Vec::new(),
             profile_name: "reference".into(),
             normalize_peak_db: Some(-1.0),
+            use_fft_hrtf: false,
+            hrtf_bank: None,
+            listener_yaw_deg: 0.0,
+            listener_pitch_deg: 0.0,
+            listener_roll_deg: 0.0,
         }
     }
+}
+
+/// Rotate an object pose into the listener's head-centered frame given head yaw/pitch/roll.
+fn rotate_pose_for_listener(mut pose: ObjectPose, yaw: f64, pitch: f64, roll: f64) -> ObjectPose {
+    if yaw == 0.0 && pitch == 0.0 && roll == 0.0 {
+        return pose;
+    }
+    let az = pose.azimuth_deg * PI / 180.0;
+    let el = pose.elevation_deg * PI / 180.0;
+    let (mut x, mut y, mut z) = (el.cos() * az.sin(), el.cos() * az.cos(), el.sin());
+
+    // Inverse yaw around Z (head turns right => objects shift left)
+    let yr = -yaw * PI / 180.0;
+    let (cy, sy) = (yr.cos(), yr.sin());
+    let nx = x * cy - y * sy;
+    let ny = x * sy + y * cy;
+    x = nx;
+    y = ny;
+
+    // Inverse pitch around X (head tilts up => objects drop)
+    let pr = -pitch * PI / 180.0;
+    let (cp, sp) = (pr.cos(), pr.sin());
+    let ny2 = y * cp - z * sp;
+    let nz2 = y * sp + z * cp;
+    y = ny2;
+    z = nz2;
+
+    // Inverse roll around Y (head tilts right => objects roll counter-clockwise)
+    let rr = -roll * PI / 180.0;
+    let (cr, sr) = (rr.cos(), rr.sin());
+    let nx3 = x * cr + z * sr;
+    let nz3 = -x * sr + z * cr;
+    x = nx3;
+    z = nz3;
+
+    pose.azimuth_deg = x.atan2(y).to_degrees();
+    pose.elevation_deg = z.clamp(-1.0, 1.0).asin().to_degrees();
+    pose
 }
 
 /// Apply non-destructive DRC profile (envelope-following soft-knee compressor + makeup).
@@ -480,7 +532,46 @@ pub fn render_document(doc: &AuraDocument, opts: &RenderOptions) -> Result<Audio
             continue;
         }
 
-        if opts.target == RenderTarget::Binaural {
+        if opts.target == RenderTarget::Binaural && opts.use_fft_hrtf {
+            let owned_bank;
+            let bank = if let Some(ref b) = opts.hrtf_bank {
+                b
+            } else {
+                owned_bank = HrirBank::parametric(sr, 64);
+                &owned_bank
+            };
+            let blk = 512usize;
+            let mut mono_blk = Vec::with_capacity(blk);
+            let (mut out_l, mut out_r) = (vec![0.0f64; frames], vec![0.0f64; frames]);
+            let mut pos = 0usize;
+            while pos < n {
+                let end = (pos + blk).min(n);
+                mono_blk.clear();
+                for i in pos..end {
+                    let mut m = 0.0f64;
+                    for c in 0..src_ch {
+                        m += buf.sample_as_f64(c, i);
+                    }
+                    mono_blk.push(m / src_ch.max(1) as f64);
+                }
+                let mid = (pos + end) / 2;
+                let pose = rotate_pose_for_listener(
+                    evaluate_object_pose(default_pose, &obj_kfs, mid as u64),
+                    opts.listener_yaw_deg,
+                    opts.listener_pitch_deg,
+                    opts.listener_roll_deg,
+                );
+                let dist_gain = 1.0 / (0.65 + 0.35 * pose.distance_m.max(0.4));
+                let g = pose.gain * obj_stem_mult * dist_gain;
+                let ir = bank.nearest(pose.azimuth_deg, pose.elevation_deg);
+                convolve_block_fft_add(&mono_blk, ir, g, &mut out_l, &mut out_r, pos);
+                pos = end;
+            }
+            for i in 0..frames {
+                mix[0][i] += out_l[i];
+                mix[1][i] += out_r[i];
+            }
+        } else if opts.target == RenderTarget::Binaural {
             let mut delay_l = DelayLine::new(max_itd_samples);
             let mut delay_r = DelayLine::new(max_itd_samples);
             let mut shadow_l = OnePole::new();
@@ -499,7 +590,12 @@ pub fn render_document(doc: &AuraDocument, opts: &RenderOptions) -> Result<Audio
                 }
                 mono /= src_ch.max(1) as f64;
 
-                let pose = evaluate_object_pose(default_pose, &obj_kfs, i as u64);
+                let pose = rotate_pose_for_listener(
+                    evaluate_object_pose(default_pose, &obj_kfs, i as u64),
+                    opts.listener_yaw_deg,
+                    opts.listener_pitch_deg,
+                    opts.listener_roll_deg,
+                );
                 let az = pose.azimuth_deg * PI / 180.0;
                 let el = pose.elevation_deg * PI / 180.0;
 

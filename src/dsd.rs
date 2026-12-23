@@ -1,0 +1,539 @@
+//! Lossless 1-bit DSD / SACD compression & Sony DSF container I/O.
+//!
+//! Supports DSD64 (2.8224 MHz), DSD128 (5.6448 MHz), DSD256 (11.2896 MHz), and DSD512 (22.5792 MHz).
+//! Compresses raw 1-bit PDM streams strictly bit-for-bit using a zero-dependency
+//! Order-10 adaptive binary range coder (1024 context states) competed against raw bytes
+//! and stereo XOR decorrelation (`L ^ R`).
+
+use crate::bits::{read_u32_le, read_u64_le, read_varint, write_varint};
+use crate::blake3;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::Path;
+
+const MODE_RAW: u8 = 0;
+const MODE_ARITH_O10: u8 = 1;
+const MODE_ARITH_O10_XOR: u8 = 2;
+
+/// Lossless planar DSD container (8 packed LSB-first DSD bits per byte, per Sony DSF).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DsdBuffer {
+    /// 1-bit DSD sample rate in Hz (e.g., `2_822_400` for DSD64).
+    pub sample_rate: u32,
+    pub channels: Vec<Vec<u8>>,
+    /// Exact total 1-bit samples per channel.
+    pub total_bits: u64,
+}
+
+impl DsdBuffer {
+    pub fn num_channels(&self) -> usize {
+        self.channels.len()
+    }
+
+    pub fn raw_bytes_len(&self) -> u64 {
+        self.channels.iter().map(|c| c.len() as u64).sum()
+    }
+
+    pub fn to_canonical_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.raw_bytes_len() as usize);
+        for ch in &self.channels {
+            out.extend_from_slice(ch);
+        }
+        out
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self.sample_rate {
+            2_822_400 => "DSD64 (2.8224 MHz)",
+            5_644_800 => "DSD128 (5.6448 MHz)",
+            11_289_600 => "DSD256 (11.2896 MHz)",
+            22_579_200 => "DSD512 (22.5792 MHz)",
+            _ => "DSD 1-bit PDM",
+        }
+    }
+}
+
+/// Textbook Witten-Neal-Cleary 32-bit E1/E2/E3 binary arithmetic encoder.
+/// Strictly lossless and mathematically carry-safe for any stream length.
+struct BinRangeEnc {
+    low: u64,
+    high: u64,
+    pending: usize,
+    out: Vec<u8>,
+    cur_byte: u8,
+    cur_bits: u8,
+}
+
+const AC_MAX: u64 = 0xFFFF_FFFF;
+const AC_HALF: u64 = 1u64 << 31;
+const AC_QUARTER: u64 = 1u64 << 30;
+const AC_THREE_Q: u64 = 3u64 << 30;
+
+impl BinRangeEnc {
+    fn new(cap: usize) -> Self {
+        Self {
+            low: 0,
+            high: AC_MAX,
+            pending: 0,
+            out: Vec::with_capacity(cap),
+            cur_byte: 0,
+            cur_bits: 0,
+        }
+    }
+
+    #[inline]
+    fn put_bit(&mut self, b: u8) {
+        self.cur_byte = (self.cur_byte << 1) | (b & 1);
+        self.cur_bits += 1;
+        if self.cur_bits == 8 {
+            self.out.push(self.cur_byte);
+            self.cur_byte = 0;
+            self.cur_bits = 0;
+        }
+    }
+
+    #[inline]
+    fn put_bit_plus_pending(&mut self, b: u8) {
+        self.put_bit(b);
+        let opp = b ^ 1;
+        while self.pending > 0 {
+            self.put_bit(opp);
+            self.pending -= 1;
+        }
+    }
+
+    #[inline]
+    fn encode_bit(&mut self, bit: u8, prob_zero: u16) {
+        let p = prob_zero.clamp(16, 4080) as u64;
+        let range = self.high - self.low + 1;
+        let split = self.low + ((range * p) >> 12);
+        if bit == 0 {
+            self.high = split - 1;
+        } else {
+            self.low = split;
+        }
+        loop {
+            if self.high < AC_HALF {
+                self.put_bit_plus_pending(0);
+            } else if self.low >= AC_HALF {
+                self.put_bit_plus_pending(1);
+                self.low -= AC_HALF;
+                self.high -= AC_HALF;
+            } else if self.low >= AC_QUARTER && self.high < AC_THREE_Q {
+                self.pending += 1;
+                self.low -= AC_QUARTER;
+                self.high -= AC_QUARTER;
+            } else {
+                break;
+            }
+            self.low <<= 1;
+            self.high = (self.high << 1) | 1;
+        }
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+        self.pending += 1;
+        if self.low < AC_QUARTER {
+            self.put_bit_plus_pending(0);
+        } else {
+            self.put_bit_plus_pending(1);
+        }
+        if self.cur_bits > 0 {
+            self.cur_byte <<= 8 - self.cur_bits;
+            self.out.push(self.cur_byte);
+        }
+        self.out
+    }
+}
+
+struct BinRangeDec<'a> {
+    data: &'a [u8],
+    byte_pos: usize,
+    bit_pos: u8,
+    low: u64,
+    high: u64,
+    code: u64,
+}
+
+impl<'a> BinRangeDec<'a> {
+    #[inline]
+    fn next_bit(data: &[u8], byte_pos: &mut usize, bit_pos: &mut u8) -> u64 {
+        if *byte_pos >= data.len() {
+            return 0;
+        }
+        let b = ((data[*byte_pos] >> (7 - *bit_pos)) & 1) as u64;
+        *bit_pos += 1;
+        if *bit_pos == 8 {
+            *bit_pos = 0;
+            *byte_pos += 1;
+        }
+        b
+    }
+
+    fn new(data: &'a [u8]) -> Self {
+        let mut byte_pos = 0usize;
+        let mut bit_pos = 0u8;
+        let mut code = 0u64;
+        for _ in 0..32 {
+            code = (code << 1) | Self::next_bit(data, &mut byte_pos, &mut bit_pos);
+        }
+        Self {
+            data,
+            byte_pos,
+            bit_pos,
+            low: 0,
+            high: AC_MAX,
+            code,
+        }
+    }
+
+    #[inline]
+    fn decode_bit(&mut self, prob_zero: u16) -> u8 {
+        let p = prob_zero.clamp(16, 4080) as u64;
+        let range = self.high - self.low + 1;
+        let split = self.low + ((range * p) >> 12);
+        let bit = if self.code < split {
+            self.high = split - 1;
+            0u8
+        } else {
+            self.low = split;
+            1u8
+        };
+        loop {
+            if self.high < AC_HALF {
+                // nothing to subtract
+            } else if self.low >= AC_HALF {
+                self.low -= AC_HALF;
+                self.high -= AC_HALF;
+                self.code -= AC_HALF;
+            } else if self.low >= AC_QUARTER && self.high < AC_THREE_Q {
+                self.low -= AC_QUARTER;
+                self.high -= AC_QUARTER;
+                self.code -= AC_QUARTER;
+            } else {
+                break;
+            }
+            self.low <<= 1;
+            self.high = (self.high << 1) | 1;
+            let nb = Self::next_bit(self.data, &mut self.byte_pos, &mut self.bit_pos);
+            self.code = ((self.code << 1) | nb) & AC_MAX;
+        }
+        bit
+    }
+}
+
+/// Encode one DSD byte stream using a 10-bit context (1024 states) adaptive binary range coder.
+fn encode_o10(bytes: &[u8]) -> Vec<u8> {
+    let mut probs = [2048u16; 1024];
+    let mut enc = BinRangeEnc::new(bytes.len() / 2 + 16);
+    let mut ctx: usize = 0;
+
+    for &b in bytes {
+        for bit_idx in 0..8 {
+            let bit = (b >> bit_idx) & 1; // LSB-first matching Sony DSF
+            let p = probs[ctx];
+            enc.encode_bit(bit, p);
+            let target = if bit == 0 { 4096i32 } else { 0i32 };
+            probs[ctx] = (p as i32 + ((target - p as i32) >> 5)).clamp(16, 4080) as u16;
+            ctx = ((ctx << 1) | bit as usize) & 0x3FF;
+        }
+    }
+    enc.finish()
+}
+
+fn decode_o10(data: &[u8], byte_len: usize) -> Vec<u8> {
+    let mut probs = [2048u16; 1024];
+    let mut dec = BinRangeDec::new(data);
+    let mut ctx: usize = 0;
+    let mut out = vec![0u8; byte_len];
+
+    for byte_slot in &mut out {
+        let mut b = 0u8;
+        for bit_idx in 0..8 {
+            let p = probs[ctx];
+            let bit = dec.decode_bit(p);
+            b |= bit << bit_idx;
+            let target = if bit == 0 { 4096i32 } else { 0i32 };
+            probs[ctx] = (p as i32 + ((target - p as i32) >> 5)).clamp(16, 4080) as u16;
+            ctx = ((ctx << 1) | bit as usize) & 0x3FF;
+        }
+        *byte_slot = b;
+    }
+    out
+}
+
+/// Compress a `DsdBuffer` into a compact `DSD1` chunk payload with BLAKE3-256 verification.
+pub fn encode_dsd_chunk(buf: &DsdBuffer) -> Vec<u8> {
+    let ch_count = buf.num_channels();
+    let ch_len = buf.channels.first().map_or(0, Vec::len);
+    let digest = blake3::hash(&buf.to_canonical_bytes());
+
+    let mut out = Vec::new();
+    out.extend_from_slice(&buf.sample_rate.to_le_bytes());
+    out.extend_from_slice(&(ch_count as u16).to_le_bytes());
+    out.extend_from_slice(&buf.total_bits.to_le_bytes());
+    out.extend_from_slice(&(ch_len as u64).to_le_bytes());
+    out.extend_from_slice(&digest);
+
+    // Choose best mode across whole chunk (for stereo, also compete L ^ R XOR decorrelation).
+    let mut raw_payload = Vec::new();
+    for ch in &buf.channels {
+        raw_payload.extend_from_slice(ch);
+    }
+
+    let mut o10_parts = Vec::with_capacity(ch_count);
+    for ch in &buf.channels {
+        o10_parts.push(encode_o10(ch));
+    }
+    let o10_size: usize = o10_parts.iter().map(|p| p.len() + 4).sum();
+
+    let mut best_mode = MODE_RAW;
+    let mut best_size = raw_payload.len();
+    let mut best_parts: Vec<Vec<u8>> = Vec::new();
+
+    if o10_size < best_size {
+        best_mode = MODE_ARITH_O10;
+        best_size = o10_size;
+        best_parts = o10_parts;
+    }
+
+    if ch_count == 2 {
+        let xored: Vec<u8> = buf.channels[0]
+            .iter()
+            .zip(buf.channels[1].iter())
+            .map(|(&a, &b)| a ^ b)
+            .collect();
+        let p0 = encode_o10(&buf.channels[0]);
+        let p1 = encode_o10(&xored);
+        let xor_size = p0.len() + p1.len() + 8;
+        if xor_size < best_size {
+            best_mode = MODE_ARITH_O10_XOR;
+            best_parts = vec![p0, p1];
+        }
+    }
+
+    out.push(best_mode);
+    if best_mode == MODE_RAW {
+        out.extend_from_slice(&raw_payload);
+    } else {
+        for part in &best_parts {
+            write_varint(&mut out, part.len() as u64);
+            out.extend_from_slice(part);
+        }
+    }
+    out
+}
+
+/// Decode and BLAKE3-verify a `DSD1` chunk payload back to exact 1-bit DSD bytes.
+pub fn decode_dsd_chunk(data: &[u8]) -> Result<DsdBuffer, &'static str> {
+    let mut pos = 0usize;
+    let sample_rate = read_u32_le(data, &mut pos)?;
+    let ch_count = crate::bits::read_u16_le(data, &mut pos)? as usize;
+    let total_bits = read_u64_le(data, &mut pos)?;
+    let ch_len = read_u64_le(data, &mut pos)? as usize;
+    if pos + 32 > data.len() {
+        return Err("truncated DSD1 digest");
+    }
+    let mut expected = [0u8; 32];
+    expected.copy_from_slice(&data[pos..pos + 32]);
+    pos += 32;
+    if pos >= data.len() {
+        return Err("truncated DSD1 mode");
+    }
+    let mode = data[pos];
+    pos += 1;
+
+    let mut channels = Vec::with_capacity(ch_count);
+    match mode {
+        MODE_RAW => {
+            if pos + ch_count * ch_len > data.len() {
+                return Err("truncated raw DSD1 payload");
+            }
+            for _ in 0..ch_count {
+                channels.push(data[pos..pos + ch_len].to_vec());
+                pos += ch_len;
+            }
+        }
+        MODE_ARITH_O10 | MODE_ARITH_O10_XOR => {
+            for _ in 0..ch_count {
+                let len = read_varint(data, &mut pos)? as usize;
+                if pos + len > data.len() {
+                    return Err("truncated DSD1 arithmetic payload");
+                }
+                channels.push(decode_o10(&data[pos..pos + len], ch_len));
+                pos += len;
+            }
+            if mode == MODE_ARITH_O10_XOR && ch_count == 2 {
+                let ch0 = channels[0].clone();
+                for (dst, &a) in channels[1].iter_mut().zip(ch0.iter()) {
+                    *dst ^= a;
+                }
+            }
+        }
+        _ => return Err("unknown DSD1 compression mode"),
+    }
+
+    let buf = DsdBuffer {
+        sample_rate,
+        channels,
+        total_bits,
+    };
+    if blake3::hash(&buf.to_canonical_bytes()) != expected {
+        return Err("DSD1 BLAKE3-256 verification failed");
+    }
+    Ok(buf)
+}
+
+/// Read a standard Sony `.dsf` file (DSD64..DSD512).
+pub fn read_dsf(path: &Path) -> Result<DsdBuffer, String> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .map_err(|e| format!("failed to open DSF {}: {e}", path.display()))?
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("failed to read DSF {}: {e}", path.display()))?;
+    if bytes.len() < 92 || &bytes[0..4] != b"DSD " || &bytes[28..32] != b"fmt " {
+        return Err("not a valid Sony DSF file".into());
+    }
+    let ch_count = u32::from_le_bytes(bytes[52..56].try_into().unwrap()) as usize;
+    let sample_rate = u32::from_le_bytes(bytes[56..60].try_into().unwrap());
+    let total_bits = u64::from_le_bytes(bytes[64..72].try_into().unwrap());
+    let block_size = u32::from_le_bytes(bytes[72..76].try_into().unwrap()) as usize;
+    if &bytes[80..84] != b"data" || ch_count == 0 || block_size == 0 {
+        return Err("malformed DSF fmt/data header".into());
+    }
+    let data_bytes = u64::from_le_bytes(bytes[84..92].try_into().unwrap()) as usize;
+    let sample_data_len = data_bytes.saturating_sub(12);
+    let data = &bytes[92..(92 + sample_data_len).min(bytes.len())];
+    let stride = ch_count * block_size;
+    let num_blocks = data.len() / stride;
+    let ch_byte_len = total_bits.div_ceil(8) as usize;
+    let mut channels = vec![Vec::with_capacity(num_blocks * block_size); ch_count];
+
+    for b in 0..num_blocks {
+        let base = b * stride;
+        for (c, dst) in channels.iter_mut().enumerate() {
+            let off = base + c * block_size;
+            dst.extend_from_slice(&data[off..off + block_size]);
+        }
+    }
+    for ch in &mut channels {
+        ch.truncate(ch_byte_len);
+    }
+    Ok(DsdBuffer {
+        sample_rate,
+        channels,
+        total_bits,
+    })
+}
+
+/// Write a standard Sony `.dsf` file (4096-byte interleaved channel blocks, LSB-first).
+pub fn write_dsf(path: &Path, buf: &DsdBuffer) -> Result<(), String> {
+    let ch_count = buf.num_channels();
+    let block_size = 4096usize;
+    let ch_bytes = buf.channels.first().map_or(0, Vec::len);
+    let num_blocks = ch_bytes.div_ceil(block_size);
+    let sample_data_len = (num_blocks * ch_count * block_size) as u64;
+    let total_size = 28 + 52 + 12 + sample_data_len;
+
+    let mut out = Vec::with_capacity(total_size as usize);
+    // DSD chunk (28 bytes)
+    out.extend_from_slice(b"DSD ");
+    out.extend_from_slice(&28u64.to_le_bytes());
+    out.extend_from_slice(&total_size.to_le_bytes());
+    out.extend_from_slice(&0u64.to_le_bytes()); // no ID3v2 pointer
+
+    // fmt chunk (52 bytes)
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&52u64.to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes()); // format version
+    out.extend_from_slice(&0u32.to_le_bytes()); // DSD raw
+    out.extend_from_slice(&(if ch_count == 1 { 1u32 } else { 2u32 }).to_le_bytes());
+    out.extend_from_slice(&(ch_count as u32).to_le_bytes());
+    out.extend_from_slice(&buf.sample_rate.to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes()); // 1 bit per sample
+    out.extend_from_slice(&buf.total_bits.to_le_bytes());
+    out.extend_from_slice(&(block_size as u32).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+
+    // data chunk (12 + payload)
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(12 + sample_data_len).to_le_bytes());
+    for b in 0..num_blocks {
+        let off = b * block_size;
+        for ch in &buf.channels {
+            let end = (off + block_size).min(ch.len());
+            if off < ch.len() {
+                out.extend_from_slice(&ch[off..end]);
+            }
+            let pad = block_size - end.saturating_sub(off);
+            if pad > 0 {
+                out.resize(out.len() + pad, 0);
+            }
+        }
+    }
+
+    File::create(path)
+        .map_err(|e| format!("failed to create DSF {}: {e}", path.display()))?
+        .write_all(&out)
+        .map_err(|e| format!("failed to write DSF {}: {e}", path.display()))
+}
+
+/// Generate a realistic 1-bit sigma-delta DSD64 test buffer (2nd-order noise-shaped sine).
+pub fn generate_demo_dsd64(duration_secs: f64) -> DsdBuffer {
+    let sr = 2_822_400u32;
+    let total_bits = (sr as f64 * duration_secs) as u64;
+    let n_bytes = total_bits.div_ceil(8) as usize;
+    let mut l_bytes = vec![0u8; n_bytes];
+    let mut r_bytes = vec![0u8; n_bytes];
+    let (mut int1_l, mut int2_l) = (0.0f64, 0.0f64);
+    let (mut int1_r, mut int2_r) = (0.0f64, 0.0f64);
+    let (mut q_l, mut q_r) = (0.0f64, 0.0f64);
+    let two_pi = std::f64::consts::TAU;
+
+    for bit_i in 0..total_bits {
+        let t = bit_i as f64 / sr as f64;
+        let xl = 0.45 * (two_pi * 440.0 * t).sin() + 0.2 * (two_pi * 659.25 * t).sin();
+        let xr = 0.45 * (two_pi * 440.0 * t + 0.08).sin() + 0.2 * (two_pi * 659.25 * t).sin();
+
+        int1_l += xl - q_l;
+        int2_l += int1_l - 1.5 * q_l;
+        let bl = if int2_l >= 0.0 { 1u8 } else { 0u8 };
+        q_l = if bl == 1 { 1.0 } else { -1.0 };
+
+        int1_r += xr - q_r;
+        int2_r += int1_r - 1.5 * q_r;
+        let br = if int2_r >= 0.0 { 1u8 } else { 0u8 };
+        q_r = if br == 1 { 1.0 } else { -1.0 };
+
+        let byte_idx = (bit_i / 8) as usize;
+        let shift = (bit_i % 8) as u8;
+        l_bytes[byte_idx] |= bl << shift;
+        r_bytes[byte_idx] |= br << shift;
+    }
+
+    DsdBuffer {
+        sample_rate: sr,
+        channels: vec![l_bytes, r_bytes],
+        total_bits,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dsd64_lossless_roundtrip_and_compression() {
+        let dsd = generate_demo_dsd64(0.05); // 141,120 bits per channel
+        let raw = dsd.raw_bytes_len();
+        let enc = encode_dsd_chunk(&dsd);
+        let dec = decode_dsd_chunk(&enc).unwrap();
+        assert_eq!(dec, dsd);
+        assert!(
+            (enc.len() as u64) < raw,
+            "expected DSD64 compression ({} >= {})",
+            enc.len(),
+            raw
+        );
+    }
+}

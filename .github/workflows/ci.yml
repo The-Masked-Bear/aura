@@ -11,7 +11,7 @@ env:
 
 jobs:
   check:
-    name: Format, Clippy & Bit-Exact Tests (${{ matrix.os }})
+    name: Format, Clippy, Tests & WASM (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -25,6 +25,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
 
       - name: Check formatting
         if: matrix.os == 'ubuntu-latest'
@@ -37,13 +38,18 @@ jobs:
       - name: Run unit & integration tests (release)
         run: cargo test --release
 
-      - name: Verify included 3D spatial demo & seek integrity
+      - name: Build zero-dependency WASM decoder
+        run: cargo rustc --lib --target wasm32-unknown-unknown --release --crate-type cdylib
+
+      - name: Verify v1.0 & v1.1 spatial demos, streaming verify & seek integrity
         run: |
           cargo run --release -- verify examples/orbital_horizon_3d.aura
+          cargo run --release -- verify examples/orbital_horizon_3d.aura --stream
+          cargo run --release -- verify docs/orbital_horizon_fec.aura --stream
           cargo run --release -- seek-test examples/orbital_horizon_3d.aura 95000 60000
 
-      - name: Benchmark smoke test vs FLAC (Linux)
+      - name: Benchmark smoke test vs FLAC & WavPack (Linux)
         if: matrix.os == 'ubuntu-latest'
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq flac
+          sudo apt-get update -qq && sudo apt-get install -y -qq flac wavpack
           cargo run --release -- bench --duration 2 --level default --block-size 4096

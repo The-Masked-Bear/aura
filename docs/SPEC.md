@@ -1,22 +1,23 @@
-# AURA Bitstream & Container Specification (v1.0 Draft)
+# AURA Bitstream & Container Specification (v1.1)
 
-**AURA** (*Adaptive Uncompressed-fidelity Reference Audio*) is a **zero-compromise, 100% bit-exact lossless** audio codec and object-based spatial container. There are **no lossy tiers**, no forced resampling, and no psychoacoustic discarding of audio data.
+**AURA** (*Adaptive Uncompressed-fidelity Reference Audio*) is a **zero-compromise, 100% bit-exact lossless** audio codec and object-based spatial container. There are **no lossy tiers**, no forced resampling, and no psychoacoustic discarding of audio data. Bitstream `v1.1` is **100% backward-compatible** with `v1.0` decoders on streams that do not set extended block flags.
 
 ## Design Goals
-1. **Unrestricted Master Fidelity:** Native lossless storage for `Int16`, `Int24`, `Int32`, `Float32` (IEEE 754 bit-exact, including headroom above 0 dBFS, `-0.0`, subnormals, `Inf`/`NaN`), and `Float64` at any sample rate up to `u32::MAX` Hz (44.1, 48, 88.2, 96, 176.4, 192, 352.8 DXD, 384, 768 kHz+).
-2. **Superior Lossless Compression:** Beats FLAC on typical music and hi-res audio via:
+1. **Unrestricted Master Fidelity:** Native lossless storage for `Int16`, `Int24`, `Int32`, `Float32` (IEEE 754 bit-exact, including `>0 dBFS`, `-0.0`, subnormals, `Inf`/`NaN`), `Float64`, and **1-bit DSD64–DSD512** (`.dsf`) at arbitrary sample rates up to `u32::MAX` Hz.
+2. **Superior Lossless Compression:** Beats `flac 1.4.3 -8` and `wavpack 5.6.0 -hx` via:
    - Exact wasted-LSB elimination per subframe.
-   - Multi-channel decorrelation: Independent, Mid/Side, Left/Side, Right/Side, **reversible integer-lifting correlation removal**, and **non-zero-delay cross-channel causal FIR prediction** (eliminating inter-channel room/Haas delays).
-   - Cascaded temporal prediction: Constant/Silence, Verbatim, Fixed Polynomial (orders 0–4), Windowed LPC (Levinson-Durbin / Burg, orders 1–32), and **pure-integer causal adaptive NLMS / Sign-Sign LMS** stage.
-   - **Context-modeled 32-bit byte-renorm rANS** entropy coding with hybrid sub-exponential token + raw bypass bits (plus partitioned Golomb-Rice fallback for tiny blocks).
-3. **Lossless Object-Based 3D Spatial Audio:** Discrete lossless channel beds (`Mono`, `Stereo`, `Surround51`, `Atmos714`, `HOA1/2/3`, `Custom`) plus independent lossless **3D audio objects** with exact sample-accurate keyframed trajectories (`x, y, z` / azimuth, elevation, distance, spread, gain, room send).
-4. **Modern Native Container Features:** Multi-stem grouping & solo/mute roles, non-destructive DRC/loudness profiles (`Reference`, `Cinema`, `Night`, custom), synced lyrics, chapters, precomputed multi-resolution waveform peaks, rich metadata, embedded cover artwork, instant random-access seek table, and **per-frame BLAKE3-128 + whole-master BLAKE3-256** integrity verification.
+   - Multi-channel decorrelation: Independent, Mid/Side, Left/Side, Right/Side, reversible integer lifting, **lag-centered ±96-sample cross-channel causal FIR**, and **`v1.1` greedy spanning decorrelation tree (`EXT_TREE`)** for 3+ channel beds (`5.1`, `7.1.4`, `HOA`).
+   - Transient-driven **variable sub-block splitting (`EXT_SPLIT`)**.
+   - Cascaded temporal prediction: Constant/Silence, Verbatim, Fixed Polynomial (orders 0–4), Windowed LPC (Levinson-Durbin / Burg, orders 1–32), and **pure-integer causal adaptive LMS**.
+   - **Context-modeled 32-bit byte-renorm rANS** (4 sub-buckets per octave + raw bypass) competing directly against partitioned Golomb-Rice (orders 0–6).
+3. **Self-Healing Forward Error Correction (`FPAR`):** Optional systematic Cauchy Reed-Solomon parity stripes over `GF(2^8)` (`0x11D`). Audio payloads remain untouched; up to `P` wiped or corrupted `AFRM` frames per stripe of `K` can be reconstructed byte-for-byte.
+4. **Lossless Object-Based 3D Spatial Audio:** Discrete channel beds (`Mono`, `Stereo`, `Surround51`, `Atmos714`, `HOA1/2/3`, `Custom`) plus moving 3D objects with cubic keyframed trajectories (`OBJD` / `OBJM`), rendered analytically or via **252-direction overlap-add FFT HRIR** (with external `.ahri` bank support) and live **OSC 1.0** head-tracking.
 
 ## Container Framing
 Every `.aura` file starts with the 8-byte signature:
 `41 55 52 41 00 01 00 00` (`"AURA\x00\x01\x00\x00"`).
 
-Followed by a sequence of self-describing chunks:
+Followed by self-describing chunks:
 ```text
 [4 bytes: FourCC]
 [8 bytes: payload_len (little-endian u64)]
@@ -26,16 +27,36 @@ Followed by a sequence of self-describing chunks:
 ### Standard Chunks
 | FourCC | Description |
 | :--- | :--- |
-| `AHDR` | Stream header: version, flags, sample rate, sample format, total frames, block size, bed layout & channel count, stem count, object count, master BLAKE3-256 digest |
-| `META` | Structured track/album metadata (UTF-8 key-value pairs) |
-| `STEM` | Multi-stem definitions (name, role, channel indices, gain, spatial anchor) |
-| `OBJD` | 3D audio object definitions (id, name, category, linked audio track, defaults) |
-| `OBJM` | Sample-accurate 3D object trajectory keyframes (`Step`/`Linear`/`Cubic`) |
-| `DRCP` | Non-destructive dynamic range / loudness listening profiles |
-| `CHAP` | Sample-accurate chapter / section markers |
-| `LYRC` | Sample-accurate synchronized lyrics |
+| `AHDR` | Stream header: version (`1.0` / `1.1`), flags, sample rate, sample format, total frames, block size, bed layout & channels, tracks, master `BLAKE3-256` |
+| `META` | Structured UTF-8 key-value metadata |
+| `STEM` | Multi-stem definitions (name, role, channels, gain, spatial anchor) |
+| `OBJD` / `OBJM` | 3D audio object definitions & sample-accurate keyframes (`Step`/`Linear`/`Cubic`) |
+| `DRCP` | Non-destructive dynamic range / loudness listening profiles (`reference`, `cinema`, `night`, custom) |
+| `CHAP` / `LYRC` | Sample-accurate chapter markers and synchronized lyrics |
 | `PEAK` | Multi-resolution precomputed min/max waveform peaks |
 | `ARTW` | Embedded cover artwork (MIME type + raw bytes) |
-| `AFRM` | Compressed lossless audio frame (`track_id`, `sample_offset`, `frame_count`, channel payloads, BLAKE3-128 hash of canonical raw PCM bytes) |
-| `SEEK` | Random-access index mapping frame entries to `(track_id, sample_offset, byte_offset, byte_len)` |
-| `END!` | Footer with chunk count, seek chunk offset, and whole-file integrity digest |
+| `AFRM` | Compressed lossless audio frame (`track_id`, `sample_offset`, `frame_count`, channel payload, `BLAKE3-128` hash) |
+| `FPAR` | Optional `v1.1` systematic Cauchy Reed-Solomon parity stripe (`stripe_id`, `first_frame_idx`, `k`, `p`, original frame lengths, `p` parity shards over `GF(2^8)`) |
+| `DSD1` | Optional `v1.1` lossless 1-bit DSD64–DSD512 stream (Order-10 adaptive binary arithmetic coding + stereo `L ^ R` XOR) |
+| `SEEK` | O(log N) random-access index (`track_id`, `sample_offset`, `frame_count`, `byte_offset`, `chunk_total_len`) |
+| `END!` | Footer with chunk count, seek chunk offset, and whole-file `BLAKE3-256` digest |
+
+## Bitstream v1.1 Block Flags
+Inside an `AFRM` codec payload, bit 7 (`0x80`, `EXT_FLAG_BIT`) of the leading channel-count byte signals a `v1.1` extended header byte immediately following:
+- `0x01` (`EXT_SPLIT`): Block splits into adaptive power-of-two sub-blocks when transient energy spikes.
+- `0x02` (`EXT_TREE`): Greedy spanning decorrelation tree (`(dst_ch, ref_ch, q8_coeff)` edges) applied across arbitrary `ch_count >= 3` non-float channels.
+When bit 7 is `0`, the block follows the exact `v1.0` layout.
+
+## External HRIR Bank Format (`.ahri`)
+Compact little-endian binary bank loaded by `--hrtf path.ahri`:
+```text
+[4 bytes: "AHRI"]
+[u32: version (1)]
+[u32: sample_rate_hz]
+[u32: tap_len]
+[u32: entry_count]
+repeat entry_count:
+  [f32: azimuth_deg] [f32: elevation_deg]
+  [tap_len * f32: left_ir] [tap_len * f32: right_ir]
+```
+When no `--hrtf` file is supplied, AURA synthesizes its built-in 252-direction analytical/parametric pinna & spherical head-shadow HRIR bank (zero external dataset licensing requirements).
