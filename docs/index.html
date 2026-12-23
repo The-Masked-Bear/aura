@@ -1324,28 +1324,11 @@
     }
     footer .brutal-btn { border-color: #FFFFFF; box-shadow: 5px 5px 0px #FFFFFF; }
     footer .brutal-btn:hover { transform: translate(5px, 5px); box-shadow: 0 0 0 #FFFFFF; }
-    .ecosystem-row {
-      display: flex;
-      justify-content: center;
-      flex-wrap: wrap;
-      gap: 12px;
-      padding-top: 28px;
-      border-top: 2px dashed rgba(255,255,255,0.16);
-      max-width: 820px;
-      margin: 0 auto;
-    }
-    .eco-link {
-      font-family: 'Space Mono', monospace;
-      font-size: 0.78rem;
-      color: #cbd5e1;
-      text-decoration: none;
-      padding: 6px 12px;
-      border: 2px solid rgba(255,255,255,0.22);
-      transition: background 0.15s, color 0.15s, border-color 0.15s;
-    }
-    .eco-link:hover { background: var(--mint); color: #111111; border-color: var(--mint); font-weight: 700; }
     .copyright {
-      margin-top: 38px;
+      margin: 0 auto;
+      max-width: 820px;
+      padding-top: 26px;
+      border-top: 2px dashed rgba(255,255,255,0.16);
       font-size: 0.76rem;
       color: #7c8596;
       letter-spacing: 1px;
@@ -2328,18 +2311,12 @@
   <!-- FOOTER -->
   <footer class="brutal-footer">
     <h2 class="footer-title" id="footer-title" title="Click for confetti!">OWN EVERY BIT.</h2>
-    <p class="footer-desc">Inspect the pure-Rust bitstream, self-heal the included 5-track 3D master in WASM, or explore The-Masked-Bear's bare-metal &amp; systems lineup.</p>
+    <p class="footer-desc">Inspect the pure-Rust bitstream, self-heal the included 5-track 3D master in WASM, or read the full architecture spec.</p>
     <div class="footer-links">
       <a href="https://github.com/The-Masked-Bear/aura" target="_blank" rel="noopener" class="brutal-btn color-yellow">GITHUB REPO</a>
       <a href="https://github.com/The-Masked-Bear/aura/releases/tag/v0.2.2" target="_blank" rel="noopener" class="brutal-btn color-pink">RELEASE V0.2.2</a>
       <a href="https://github.com/The-Masked-Bear/aura/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener" class="brutal-btn color-cyan">ARCHITECTURE</a>
       <a href="https://github.com/The-Masked-Bear" target="_blank" rel="noopener" class="brutal-btn color-mint">ALL PROJECTS</a>
-    </div>
-
-    <div class="ecosystem-row">
-      <a class="eco-link" href="https://the-masked-bear.github.io/Adsorb/" target="_blank" rel="noopener">ADSORB (ESP32-S3 DNS)</a>
-      <a class="eco-link" href="https://the-masked-bear.github.io/offset-terminal/" target="_blank" rel="noopener">OFFSET (Terminal Agent)</a>
-      <a class="eco-link" href="https://the-masked-bear.github.io/wifisense-pi/" target="_blank" rel="noopener">WIFI_SENSE (802.11 CSI)</a>
     </div>
 
     <p class="copyright">BUILT BY THE-MASKED-BEAR · DUAL-LICENSED MIT OR APACHE-2.0</p>
@@ -3290,7 +3267,7 @@ function runTermCmd(raw) {
       termPrint(`<span class="ok">v0.2.2 HARDENING CLOSED:</span> AUR-01..AUR-13 &amp; R-01..R-10 fixed · 16/16 unit + 29/29 integration tests · 276 KB WASM.`);
       break;
     case "projects":
-      termPrint(`Adsorb (ESP32-S3 DNS) · OFFSET (Terminal Agent) · WiFi_Sense (802.11 CSI) · AURA (Lossless 3D Audio)`);
+      termPrint(`AURA (Active · Lossless 3D Audio) · Adsorb / OFFSET / WiFi_Sense (Archived)`);
       break;
     case "bear":
       termPrint(`Still not a bear. Just very strict about bit-exactness.`);
