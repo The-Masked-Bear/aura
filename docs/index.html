@@ -1872,14 +1872,14 @@
     <div class="marquee-track">
       <span class="m-item" data-jump="#top">100% BIT-EXACT</span><span class="sep">★</span>
       <span class="m-item" data-jump="#benchmarks">BEATS FLAC -8 &amp; WAVPACK -HX</span><span class="sep">★</span>
-      <span class="m-item" data-jump="#wasm-lab">272 KB ZERO-DEP WASM</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#wasm-lab">276 KB ZERO-DEP WASM</span><span class="sep">★</span>
       <span class="m-item" data-jump="#wasm-lab">REED-SOLOMON SELF-HEALING</span><span class="sep">★</span>
       <span class="m-item" data-jump="#architecture">DSD64–512 LOSSLESS</span><span class="sep">★</span>
       <span class="m-item" data-jump="#studio">FFT HRIR + OSC HEAD-TRACKING</span><span class="sep">★</span>
       <span class="m-item" data-jump="#cli">BLAKE3-128 PER FRAME</span><span class="sep">★</span>
       <span class="m-item" data-jump="#top">100% BIT-EXACT</span><span class="sep">★</span>
       <span class="m-item" data-jump="#benchmarks">BEATS FLAC -8 &amp; WAVPACK -HX</span><span class="sep">★</span>
-      <span class="m-item" data-jump="#wasm-lab">272 KB ZERO-DEP WASM</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#wasm-lab">276 KB ZERO-DEP WASM</span><span class="sep">★</span>
       <span class="m-item" data-jump="#wasm-lab">REED-SOLOMON SELF-HEALING</span><span class="sep">★</span>
       <span class="m-item" data-jump="#architecture">DSD64–512 LOSSLESS</span><span class="sep">★</span>
       <span class="m-item" data-jump="#studio">FFT HRIR + OSC HEAD-TRACKING</span><span class="sep">★</span>
@@ -1891,7 +1891,7 @@
   <section id="top" class="hero-section section-block">
     <div class="container hero-grid">
       <div>
-        <div class="hero-sticker" id="hero-sticker" title="Click to cycle specs!">V0.2.1 · BITSTREAM V1.1 · ZERO-DEP WASM</div>
+        <div class="hero-sticker" id="hero-sticker" title="Click to cycle specs!">V0.2.2 · BITSTREAM V1.1 · ZERO-DEP WASM</div>
         <h1 class="hero-title">
           <span class="word-hit" data-note="220">PURE</span> <span class="word-hit" data-note="277.18">BITS.</span><br>
           <span class="accent-word word-hit" data-note="329.63">ZERO</span><br>
@@ -1901,7 +1901,7 @@
           <strong class="hero-chip" data-tip="Adaptive Uncompressed-fidelity Reference Audio — pure Rust, zero lossy tiers, zero forced resampling.">AURA</strong> is a zero-dependency pure-Rust lossless audio codec and discrete 3D spatial container.
           Smaller than <strong class="hero-chip" data-tip="FLAC 1.4.3 -8: -4.83% smaller on 16/44.1 music, -4.64% on spaced-mic Haas 24/48.">FLAC -8</strong> and <strong class="hero-chip" data-tip="WavPack 5.6.0 -hx: -5.19% on 16/44.1, -6.83% on Haas, -3.23% on 32-bit float / 96 kHz.">WavPack -hx</strong>, native
           <strong class="hero-chip" data-tip="IEEE-754 integer-grid lifting keeps -0.0, subnormals, +3.8 dBFS peaks, Inf &amp; NaN payloads bit-exact.">32/64-bit float</strong> &amp; <strong class="hero-chip" data-tip="DSD1 chunk: Order-10 adaptive binary AC + stereo L^R XOR (55.6% raw on DSD64).">DSD64–512</strong>, <strong class="hero-chip" data-tip="Systematic Cauchy RS over GF(2^8) (0x11D): heals up to P wiped AFRM frames per stripe.">Reed-Solomon FPAR</strong> self-healing,
-          multi-threaded encoding, <strong class="hero-chip" data-tip="252-direction analytical/parametric pinna HRIR + validated .ahri bank loader + live UDP OSC.">FFT HRIR</strong> + live OSC head-tracking, and a real <strong class="hero-chip" data-tip="277,862-byte zero-dependency wasm32-unknown-unknown binary running directly in #wasm-lab.">zero-dep Rust WASM decoder</strong> right on this page.
+          multi-threaded encoding, <strong class="hero-chip" data-tip="252-direction analytical/parametric pinna HRIR + validated .ahri bank loader + live UDP OSC.">FFT HRIR</strong> + live OSC head-tracking, and a real <strong class="hero-chip" data-tip="282,394-byte zero-dependency wasm32-unknown-unknown binary running directly in #wasm-lab.">zero-dep Rust WASM decoder</strong> right on this page.
         </p>
         <div class="hero-actions">
           <a href="#wasm-lab" class="brutal-btn color-pink">⚡ TRY LIVE WASM DECODER</a>
@@ -1942,7 +1942,7 @@
         <span class="stat-hint">CLICK DETAILS ▾</span>
       </div>
       <div class="stat-item reveal" data-stat="wasm" tabindex="0" role="button">
-        <span class="stat-val" data-target="272" data-suffix=" KB">272 KB</span>
+        <span class="stat-val" data-target="276" data-suffix=" KB">276 KB</span>
         <span class="stat-label">WASM Decoder</span>
         <span class="stat-sub">Zero external crates</span>
         <span class="stat-hint">CLICK DETAILS ▾</span>
@@ -2062,7 +2062,7 @@
       <div id="wasm-lab" class="wasm-panel reveal tilt-card">
         <div class="panel-head">
           <h3>⚡ REAL COMPILED RUST WASM ENGINE &amp; REED-SOLOMON SELF-HEALER</h3>
-          <span class="panel-tag">aura_decoder.wasm · 272 KB · 0 DEPS</span>
+          <span class="panel-tag">aura_decoder.wasm · 276 KB · 0 DEPS</span>
         </div>
 
         <div id="wasmDrop" class="wasm-dropzone">
@@ -2125,7 +2125,7 @@
         <div class="arch-card reveal tilt-card" data-spec="zerodeps" tabindex="0" role="button">
           <svg class="card-svg yl" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
           <h3>ZERO EXTERNAL CRATES</h3>
-          <p>BLAKE3, Cauchy RS, rANS, Levinson-Durbin, Burg, LMS, radix-2 FFT, OSC UDP, DSD, and WASM bindings—all pure Rust. 272 KB browser decoder.</p>
+          <p>BLAKE3, Cauchy RS, rANS, Levinson-Durbin, Burg, LMS, radix-2 FFT, OSC UDP, DSD, and WASM bindings—all pure Rust. 276 KB browser decoder.</p>
           <span class="card-open-hint">INSPECT src/wasm.rs →</span>
         </div>
 
@@ -2165,7 +2165,7 @@
     <div class="container">
       <div class="section-head reveal">
         <div class="section-kicker" style="background:#111111;color:var(--yellow);border-color:#111111;">REAL NUMBERS</div>
-        <h2>AURA v0.2.1 VS FLAC 1.4.3 &amp; WAVPACK 5.6</h2>
+        <h2>AURA v0.2.2 VS FLAC 1.4.3 &amp; WAVPACK 5.6</h2>
         <p>Toggle scale, sort results, click any codec legend pill to isolate it, or hover any bar for exact bytes &amp; kbps.</p>
       </div>
 
@@ -2181,7 +2181,7 @@
           <button class="bench-pill" data-codec="Raw PCM" style="background:#e5e7eb;">Raw PCM</button>
           <button class="bench-pill" data-codec="WV -hx" style="background:#FF90E8;">WV -hx</button>
           <button class="bench-pill" data-codec="FLAC -8" style="background:#FFDE59;">FLAC -8</button>
-          <button class="bench-pill" data-codec="AURA v0.2.1" style="background:#B2FF9E;">AURA v0.2.1</button>
+          <button class="bench-pill" data-codec="AURA v0.2.2" style="background:#B2FF9E;">AURA v0.2.2</button>
         </div>
       </div>
 
@@ -2331,7 +2331,7 @@
     <p class="footer-desc">Inspect the pure-Rust bitstream, self-heal the included 5-track 3D master in WASM, or explore The-Masked-Bear's bare-metal &amp; systems lineup.</p>
     <div class="footer-links">
       <a href="https://github.com/The-Masked-Bear/aura" target="_blank" rel="noopener" class="brutal-btn color-yellow">GITHUB REPO</a>
-      <a href="https://github.com/The-Masked-Bear/aura/releases/tag/v0.2.1" target="_blank" rel="noopener" class="brutal-btn color-pink">RELEASE V0.2.1</a>
+      <a href="https://github.com/The-Masked-Bear/aura/releases/tag/v0.2.2" target="_blank" rel="noopener" class="brutal-btn color-pink">RELEASE V0.2.2</a>
       <a href="https://github.com/The-Masked-Bear/aura/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener" class="brutal-btn color-cyan">ARCHITECTURE</a>
       <a href="https://github.com/The-Masked-Bear" target="_blank" rel="noopener" class="brutal-btn color-mint">ALL PROJECTS</a>
     </div>
@@ -2396,6 +2396,8 @@ let BENCHMARKS = [
 // GLOBAL UTILITIES: TOAST, SPARKS, MICRO-TONES
 // ============================================================
 const htmlEl = document.documentElement;
+const rmQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+let reducedMotion = rmQuery.matches;
 
 const toastWrap = document.getElementById("toast-wrap");
 function showToast(msg) {
@@ -2409,6 +2411,7 @@ function showToast(msg) {
 
 const SPARK_COLORS = ["#FFDE59", "#FF90E8", "#8CFFFB", "#B2FF9E", "#FF5A5F", "#FF7A00"];
 function spawnSparks(x, y, count = 10, spread = 110) {
+  if (reducedMotion) return;
   for (let i = 0; i < count; i++) {
     const pt = document.createElement("div");
     pt.className = "spark-pt";
@@ -2555,6 +2558,7 @@ function onDeviceMotion(e) {
 }
 
 function startTiltListeners() {
+  if (reducedMotion) return;
   if (hasOriApi && !tiltOriBound) {
     window.addEventListener("deviceorientation", onDeviceOrientation, { passive: true });
     tiltOriBound = true;
@@ -2565,8 +2569,29 @@ function startTiltListeners() {
   }
   if (tiltFallbackTimer) clearTimeout(tiltFallbackTimer);
   tiltFallbackTimer = setTimeout(() => {
-    if (tiltSource !== "ori") tiltAllowMotFallback = true;
+    if (!reducedMotion && tiltSource !== "ori") tiltAllowMotFallback = true;
   }, 700);
+}
+
+function stopTiltListeners() {
+  if (tiltOriBound) {
+    window.removeEventListener("deviceorientation", onDeviceOrientation);
+    tiltOriBound = false;
+  }
+  if (tiltMotBound) {
+    window.removeEventListener("devicemotion", onDeviceMotion);
+    tiltMotBound = false;
+  }
+  if (tiltFallbackTimer) {
+    clearTimeout(tiltFallbackTimer);
+    tiltFallbackTimer = null;
+  }
+  tiltActive = false;
+  tiltSource = "";
+  tiltAllowMotFallback = false;
+  resetTiltBaseline();
+  targetPxX = 0;
+  targetPxY = 0;
 }
 
 if (screen.orientation && screen.orientation.addEventListener) {
@@ -2575,38 +2600,44 @@ if (screen.orientation && screen.orientation.addEventListener) {
   window.addEventListener("orientationchange", resetTiltBaseline, { passive: true });
 }
 
-if (needsOriPerm || needsMotPerm) {
+let cleanupIosUnlock = () => {};
+let iosUnlockBound = false;
+function bindIosUnlock() {
+  if (reducedMotion || iosUnlockBound || tiltPermAttempted) return;
+  iosUnlockBound = true;
   // iOS 13+ requires requestPermission() inside a user gesture; unlock automatically on first tap anywhere
   let touchStartPos = null;
   let permRejects = 0;
-  const cleanupUnlock = () => {
+  cleanupIosUnlock = () => {
     window.removeEventListener("touchstart", onUnlockStart);
     window.removeEventListener("touchend", onUnlockEnd);
     window.removeEventListener("click", unlockIosTilt);
+    iosUnlockBound = false;
   };
   const onUnlockStart = (e) => {
+    if (reducedMotion) return;
     const t = e.touches && e.touches[0];
     touchStartPos = t ? { x: t.clientX, y: t.clientY } : null;
   };
   const onUnlockEnd = (e) => {
-    if (!touchStartPos) return;
+    if (reducedMotion || !touchStartPos) return;
     const t = e.changedTouches && e.changedTouches[0];
     const moved = t ? Math.hypot(t.clientX - touchStartPos.x, t.clientY - touchStartPos.y) : 99;
     touchStartPos = null;
     if (moved < 10) unlockIosTilt();
   };
   const unlockIosTilt = () => {
-    if (tiltPermAttempted) return;
+    if (reducedMotion || tiltPermAttempted) return;
     tiltPermAttempted = true;
     const req = needsOriPerm
       ? DeviceOrientationEvent.requestPermission()
       : DeviceMotionEvent.requestPermission();
     Promise.resolve(req).then((res) => {
-      cleanupUnlock();
-      if (res === "granted") startTiltListeners();
+      cleanupIosUnlock();
+      if (res === "granted" && !reducedMotion) startTiltListeners();
     }).catch(() => {
       if (++permRejects >= 3) {
-        cleanupUnlock();
+        cleanupIosUnlock();
       } else {
         tiltPermAttempted = false;
       }
@@ -2615,19 +2646,39 @@ if (needsOriPerm || needsMotPerm) {
   window.addEventListener("touchstart", onUnlockStart, { passive: true });
   window.addEventListener("touchend", onUnlockEnd, { passive: true });
   window.addEventListener("click", unlockIosTilt, { passive: true });
-} else if (hasOriApi || hasMotApi) {
-  startTiltListeners();
+}
+
+function syncMotionWithPreference() {
+  if (reducedMotion) {
+    cleanupIosUnlock();
+    stopTiltListeners();
+    if (pxRafId !== null) {
+      cancelAnimationFrame(pxRafId);
+      pxRafId = null;
+    }
+    for (const n of pxNodes) n.el.style.transform = "";
+    document.querySelectorAll(".tilt-card").forEach((c) => { c.style.transform = ""; });
+    return;
+  }
+  if (needsOriPerm || needsMotPerm) {
+    bindIosUnlock();
+  } else if (hasOriApi || hasMotApi) {
+    startTiltListeners();
+  }
+  if (pxRafId === null) {
+    pxRafId = requestAnimationFrame(parallaxLoop);
+  }
 }
 
 window.addEventListener("mousemove", (e) => {
-  if (tiltActive) return;
+  if (reducedMotion || tiltActive) return;
   targetPxX = (e.clientX / window.innerWidth - 0.5) * 2;
   targetPxY = (e.clientY / window.innerHeight - 0.5) * 2;
 }, { passive: true });
 
 // Subtle touch-drag parallax fallback before/without gyro sensors
 window.addEventListener("touchmove", (e) => {
-  if (tiltActive || !e.touches || !e.touches.length) return;
+  if (reducedMotion || tiltActive || !e.touches || !e.touches.length) return;
   const t = e.touches[0];
   targetPxX = (t.clientX / window.innerWidth - 0.5) * 1.4;
   targetPxY = (t.clientY / window.innerHeight - 0.5) * 1.0;
@@ -2657,7 +2708,12 @@ window.addEventListener("scroll", onScrollUi, { passive: true });
 onScrollUi();
 backTopBtn.addEventListener("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
 
+let pxRafId = null;
 function parallaxLoop() {
+  if (reducedMotion) {
+    pxRafId = null;
+    return;
+  }
   const smooth = tiltActive ? 0.16 : 0.08;
   const gridBoost = tiltActive ? 1.35 : 1;
   curScrollY += (targetScrollY - curScrollY) * 0.14;
@@ -2682,15 +2738,22 @@ function parallaxLoop() {
       n.el.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) rotate(${deg.toFixed(1)}deg)`;
     }
   }
-  requestAnimationFrame(parallaxLoop);
+  pxRafId = requestAnimationFrame(parallaxLoop);
 }
-requestAnimationFrame(parallaxLoop);
+syncMotionWithPreference();
+if (rmQuery.addEventListener) {
+  rmQuery.addEventListener("change", (ev) => {
+    reducedMotion = ev.matches;
+    syncMotionWithPreference();
+  });
+}
 
 // 3D pointer tilt on cards (fine pointer desktop only)
 const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 if (finePointer) {
   document.querySelectorAll(".tilt-card").forEach((card) => {
     card.addEventListener("mousemove", (e) => {
+      if (reducedMotion) return;
       const r = card.getBoundingClientRect();
       const nx = (e.clientX - r.left) / r.width - 0.5;
       const ny = (e.clientY - r.top) / r.height - 0.5;
@@ -2715,8 +2778,10 @@ if (finePointer) {
   window.addEventListener("mousemove", (e) => {
     mx = e.clientX; my = e.clientY;
     dot.style.left = `${mx}px`; dot.style.top = `${my}px`;
-    trail.push({ x: mx, y: my, life: 1.0 });
-    if (trail.length > 18) trail.shift();
+    if (!reducedMotion) {
+      trail.push({ x: mx, y: my, life: 1.0 });
+      if (trail.length > 18) trail.shift();
+    }
   }, { passive: true });
 
   document.addEventListener("mouseover", (e) => {
@@ -2792,8 +2857,8 @@ marquee.addEventListener("click", (e) => {
 // Hero Sticker cycler, clickable words & inline highlight chips
 const heroSticker = document.getElementById("hero-sticker");
 const stickerTexts = [
-  "V0.2.1 · BITSTREAM V1.1 · ZERO-DEP WASM",
-  "277,862 BYTES WASM · 0 EXTERNAL CRATES",
+  "V0.2.2 · BITSTREAM V1.1 · ZERO-DEP WASM",
+  "282,394 BYTES WASM · 0 EXTERNAL CRATES",
   "16/16 UNIT · 20/20 INT · CI GREEN",
   "NO LOSSY TIERS · NO FORCED RESAMPLING",
 ];
@@ -2913,7 +2978,7 @@ document.getElementById("stDotStep").addEventListener("click", () => { pushStrea
 // ============================================================
 const STAT_DETAILS = {
   flac: { title: "COMPRESSION WINS (6.0s synthetic masters)", body: "16/44.1: 407.0 KB vs FLAC -8 (427.6 KB, -4.83%) &amp; WV -hx (429.3 KB, -5.19%). Haas 24/48: 929.8 KB vs FLAC -8 (975.0 KB, -4.64%) &amp; WV -hx (998.0 KB, -6.83%). Hot 32f/96: 2,613.5 KB vs WV -hx (2,700.8 KB, -3.23%; FLAC N/A)." },
-  wasm: { title: "ZERO-DEP WASM DECODER (277,862 bytes)", body: "Compiled straight from Rust with wasm32-unknown-unknown + cdylib (no wasm-bindgen, no JS glue libs). Exports: aura_alloc, aura_free, aura_last_error, aura_inspect_json, aura_decode_binaural_f32, aura_repair." },
+  wasm: { title: "ZERO-DEP WASM DECODER (282,394 bytes)", body: "Compiled straight from Rust with wasm32-unknown-unknown + cdylib (no wasm-bindgen, no JS glue libs). Exports: aura_alloc, aura_free, aura_last_error, aura_inspect_json, aura_decode_binaural_f32, aura_repair." },
   fmt: { title: "6 NATIVE BIT-EXACT FORMATS", body: "Int16, Int24, Int32, IEEE-754 Float32 (preserves >0 dBFS, -0.0, subnormals, Inf, NaN), IEEE-754 Float64, and 1-bit DSD64–DSD512 (.dsf via Order-10 adaptive binary arithmetic coding + stereo XOR)." },
   crates: { title: "ZERO EXTERNAL CRATES (Cargo.toml [dependencies] = empty)", body: "Hand-rolled pure Rust: BLAKE3-256/128, Cauchy Reed-Solomon GF(2^8), 32-bit rANS, Golomb-Rice, Levinson-Durbin &amp; Burg LPC, Integer LMS, Order-10 DSD AC, radix-2 FFT, UDP OSC 1.0, WAV/RF64/DSF I/O." },
 };
@@ -2978,7 +3043,7 @@ function renderBenchmarks() {
       ${bar("Raw PCM", b.raw, "#d1d5db")}
       ${bar("WV -hx", b.wv, "#FF90E8")}
       ${bar("FLAC -8", b.flac8, "#FFDE59")}
-      ${bar("AURA v0.2.1", b.aura, "#B2FF9E")}
+      ${bar("AURA v0.2.2", b.aura, "#B2FF9E")}
     `;
     benchList.appendChild(wrap);
   });
@@ -3035,9 +3100,9 @@ const SPEC_DATA = {
     ],
   },
   zerodeps: {
-    title: "Zero External Crates & 272 KB WASM C-ABI",
+    title: "Zero External Crates & 276 KB WASM C-ABI",
     file: "src/wasm.rs",
-    tags: ["0 Dependencies", "277,862 Bytes", "Rust 1.78+", "wasm32-unknown-unknown"],
+    tags: ["0 Dependencies", "282,394 Bytes", "Rust 1.78+", "wasm32-unknown-unknown"],
     desc: "Every cryptographic primitive, entropy coder, FEC matrix inverter, FFT, DSD coder, OSC listener, and container parser is written from scratch in safe, audited pure Rust. No wasm-bindgen bloat or transitive crate supply-chain surface.",
     bullets: [
       "Exports: aura_alloc, aura_free, aura_last_error, aura_inspect_json, aura_decode_binaural_f32, aura_repair.",
@@ -3207,13 +3272,13 @@ function runTermCmd(raw) {
       termPrint(`<span class="ok">HEALED</span> corrupt.aura → healed.aura in 0.46s (2 AFRM frames reconstructed via Cauchy RS over GF(2^8), END! re-signed, BLAKE3-256 restored)`);
       break;
     case "wasm":
-      termPrint(`aura_decoder.wasm: <span class="cy">272 KB (277,862 B)</span> zero-dependency wasm32-unknown-unknown binary. Scroll up to <span class="cmd-hi">#wasm-lab</span> to test it live!`);
+      termPrint(`aura_decoder.wasm: <span class="cy">276 KB (282,394 B)</span> zero-dependency wasm32-unknown-unknown binary. Scroll up to <span class="cmd-hi">#wasm-lab</span> to test it live!`);
       break;
     case "dsd":
       termPrint(`DSD1 (DSD64–DSD512): Order-10 adaptive binary arithmetic coder + stereo L^R XOR. DSD64 demo: 172.3 KB → <span class="ok">95.7 KB (55.6% raw)</span> in 72ms.`);
       break;
     case "info":
-      termPrint(`AURA v0.2.1 (Bitstream v1.1) | 24-bit/48kHz | 5 discrete tracks | 30 FPAR RS(16:2) stripes | 2 moving 3D objects (34 keyframes) | 8.06 MB → 1.73 MB w/ FEC`);
+      termPrint(`AURA v0.2.2 (Bitstream v1.1) | 24-bit/48kHz | 5 discrete tracks | 30 FPAR RS(16:2) stripes | 2 moving 3D objects (34 keyframes) | 8.06 MB → 1.73 MB w/ FEC`);
       break;
     case "bench":
       termPrint(`16/44.1: <span class="ok">-4.83%</span> FLAC-8 / <span class="ok">-5.19%</span> WV-hx | 24/96: <span class="ok">-0.43%</span> / <span class="ok">-4.30%</span> | Haas: <span class="ok">-4.64%</span> / <span class="ok">-6.83%</span> | 32f/96: <span class="ok">-3.23%</span> WV (FLAC N/A) | DSD64: <span class="cy">55.6% raw</span>`);
@@ -3222,7 +3287,7 @@ function runTermCmd(raw) {
       termPrint(`MASTER BLAKE3-256: <span class="ok">${MASTER_HASH_HEX}</span>`);
       break;
     case "audit":
-      termPrint(`<span class="ok">v0.2.1 AUDIT CLOSED:</span> AUR-01..AUR-13 fixed · 16/16 unit + 20/20 integration tests · CI (Linux + macOS-15) &amp; Release Artifacts green.`);
+      termPrint(`<span class="ok">v0.2.2 HARDENING CLOSED:</span> AUR-01..AUR-13 &amp; R-01..R-10 fixed · 16/16 unit + 29/29 integration tests · 276 KB WASM.`);
       break;
     case "projects":
       termPrint(`Adsorb (ESP32-S3 DNS) · OFFSET (Terminal Agent) · WiFi_Sense (802.11 CSI) · AURA (Lossless 3D Audio)`);
@@ -3847,7 +3912,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ============================================================
-// REAL COMPILED 272 KB RUST WASM DECODER & RS SELF-HEALER
+// REAL COMPILED 276 KB RUST WASM DECODER & RS SELF-HEALER
 // ============================================================
 let wasmExports = null;
 let loadedAuraBytes = null;
@@ -3909,7 +3974,7 @@ function setWasmButtons({ loaded = false, valid = false, hasFec = false, playing
 
 async function ensureWasm() {
   if (wasmExports) return wasmExports;
-  setWasmStatus("Loading aura_decoder.wasm (272 KB, zero dependencies)...", "warn");
+  setWasmStatus("Loading aura_decoder.wasm (276 KB, zero dependencies)...", "warn");
   const resp = await fetch("./aura_decoder.wasm");
   if (!resp.ok) throw new Error(`Failed to fetch aura_decoder.wasm (HTTP ${resp.status})`);
   const bytes = await resp.arrayBuffer();

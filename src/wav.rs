@@ -26,6 +26,31 @@ pub fn read_wav(path: &Path) -> Result<AudioBuffer, String> {
     parse_wav(&bytes)
 }
 
+/// Validate and parse a standard RF64 `ds64` chunk payload (`riffSize`, `dataSize`, `sampleCount`).
+pub(crate) fn parse_ds64_chunk(chunk: &[u8]) -> Result<(u64, u64, u64), String> {
+    if chunk.len() < 28 {
+        return Err("RF64 ds64 chunk too short (must be >= 28 bytes)".into());
+    }
+    let riff_size = u64::from_le_bytes(chunk[0..8].try_into().unwrap());
+    let data_size = u64::from_le_bytes(chunk[8..16].try_into().unwrap());
+    let sample_count = u64::from_le_bytes(chunk[16..24].try_into().unwrap());
+    let table_len = u32::from_le_bytes(chunk[24..28].try_into().unwrap()) as u64;
+    let expected_len = 28u64
+        .checked_add(
+            table_len
+                .checked_mul(12)
+                .ok_or("RF64 ds64 table length overflow")?,
+        )
+        .ok_or("RF64 ds64 size overflow")?;
+    if chunk.len() as u64 != expected_len {
+        return Err("RF64 ds64 chunk size does not match tableLength".into());
+    }
+    if riff_size < data_size {
+        return Err("RF64 ds64 riffSize smaller than dataSize".into());
+    }
+    Ok((riff_size, data_size, sample_count))
+}
+
 pub fn parse_wav(bytes: &[u8]) -> Result<AudioBuffer, String> {
     if bytes.len() < 12 {
         return Err("WAV file too short".into());
@@ -44,7 +69,7 @@ pub fn parse_wav(bytes: &[u8]) -> Result<AudioBuffer, String> {
     let mut format_tag = 0u16;
     let mut valid_bits = 0u16;
     let mut subformat = [0u8; 16];
-    let mut rf64_data_size: Option<u64> = None;
+    let mut rf64_ds64: Option<(u64, u64, u64)> = None;
     let mut data_slice: Option<&[u8]> = None;
 
     while pos + 8 <= bytes.len() {
@@ -58,12 +83,15 @@ pub fn parse_wav(bytes: &[u8]) -> Result<AudioBuffer, String> {
         pos += 8;
 
         let chunk_size = if is_rf64 && id == b"data" && raw_size == 0xFFFF_FFFF {
-            rf64_data_size.unwrap_or((bytes.len() - pos) as u64)
+            rf64_ds64
+                .ok_or("RF64 data chunk missing required ds64 chunk")?
+                .1
         } else {
             raw_size
         };
+        let chunk_usize = usize::try_from(chunk_size).map_err(|_| "WAV chunk size overflow")?;
         let end = pos
-            .checked_add(chunk_size as usize)
+            .checked_add(chunk_usize)
             .ok_or("WAV chunk size overflow")?;
         if end > bytes.len() {
             return Err(format!("truncated WAV chunk {:?}", std::str::from_utf8(id)));
@@ -72,11 +100,10 @@ pub fn parse_wav(bytes: &[u8]) -> Result<AudioBuffer, String> {
 
         match id {
             b"ds64" => {
-                if chunk.len() >= 16 {
-                    let mut b = [0u8; 8];
-                    b.copy_from_slice(&chunk[8..16]);
-                    rf64_data_size = Some(u64::from_le_bytes(b));
+                if rf64_ds64.is_some() {
+                    return Err("duplicate RF64 ds64 chunk".into());
                 }
+                rf64_ds64 = Some(parse_ds64_chunk(chunk)?);
             }
             b"fmt " => {
                 if chunk.len() < 16 {
@@ -104,7 +131,7 @@ pub fn parse_wav(bytes: &[u8]) -> Result<AudioBuffer, String> {
         }
 
         // RIFF chunks are word-aligned (padded to even byte boundary).
-        pos = end + (chunk_size as usize & 1);
+        pos = end.saturating_add(chunk_usize & 1);
     }
 
     if !fmt_found {
@@ -113,6 +140,18 @@ pub fn parse_wav(bytes: &[u8]) -> Result<AudioBuffer, String> {
     let data = data_slice.ok_or("WAV missing data chunk")?;
     if channels == 0 || sample_rate == 0 {
         return Err("WAV has zero channels or sample rate".into());
+    }
+    if is_rf64 {
+        let (riff_size, ds64_data, _) = rf64_ds64.ok_or("RF64 file missing required ds64 chunk")?;
+        if riff_size
+            .checked_add(8)
+            .map_or(true, |v| v > bytes.len() as u64)
+        {
+            return Err("RF64 declared riffSize exceeds actual file length".into());
+        }
+        if ds64_data != data.len() as u64 {
+            return Err("RF64 ds64 dataSize does not match data chunk length".into());
+        }
     }
 
     let is_float = if format_tag == WAVE_FORMAT_IEEE_FLOAT {
@@ -163,6 +202,11 @@ pub fn parse_wav(bytes: &[u8]) -> Result<AudioBuffer, String> {
         return Err("WAV RIFF size exceeds actual file length".into());
     }
     let num_frames = data.len() / frame_bytes;
+    if let Some((_, _, sample_count)) = rf64_ds64 {
+        if sample_count != 0 && sample_count != num_frames as u64 {
+            return Err("RF64 ds64 sampleCount does not match data frame count".into());
+        }
+    }
     let mut planar = vec![Vec::with_capacity(num_frames); ch_count];
 
     let mut dpos = 0usize;

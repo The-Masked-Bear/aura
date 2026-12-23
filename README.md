@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="AURA v0.2.1 — Zero-Compromise Pure Lossless Audio Codec &amp; 3D Spatial Container" width="100%" />
+  <img src="assets/banner.svg" alt="AURA v0.2.2 — Zero-Compromise Pure Lossless Audio Codec &amp; 3D Spatial Container" width="100%" />
 </p>
 
 <p align="center">
   <a href="https://github.com/The-Masked-Bear/aura/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/The-Masked-Bear/aura/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <img src="https://img.shields.io/badge/Rust-1.78%2B%20%7C%200%20deps-8CFFFB?style=flat-square&labelColor=111111" alt="Zero-dependency Pure Rust" />
-  <img src="https://img.shields.io/badge/WASM-272%20KB-FFDE59?style=flat-square&labelColor=111111" alt="272 KB WASM Decoder" />
+  <img src="https://img.shields.io/badge/WASM-276%20KB-FFDE59?style=flat-square&labelColor=111111" alt="WASM Decoder" />
   <img src="https://img.shields.io/badge/Lossless-100%25%20Bit--Exact-B2FF9E?style=flat-square&labelColor=111111" alt="100% Bit-Exact Lossless" />
   <img src="https://img.shields.io/badge/License-MIT%20%7C%20Apache--2.0-FF90E8?style=flat-square&labelColor=111111" alt="MIT OR Apache-2.0 License" />
 </p>
@@ -27,20 +27,22 @@ Built around one non-negotiable rule: **no lossy layers, no psychoacoustic disca
 
 ---
 
-## What's New in v0.2.1 (Audit & Hardening Release)
+## What's New in v0.2.2 (Hard-Recheck Remediation Release)
 
-- **Hardened Container, WAV/RF64, DSF & `.ahri` Parsing:** Checked bounds/overflow caps on all untrusted inputs (`src/bits.rs`, `src/container.rs`, `src/hrtf.rs`, `src/dsd.rs`), strict RIFF/RF64 + `fmt_tag`/GUID validation, duplicate `AHDR`/`track_id` rejection, monotonic `AFRM` offset checks, and hardened `read_seek_slice`.
-- **Per-Track Streaming `BLAKE3-256` & Bounded RAM:** `verify_aura_stream` now verifies every track's `master_blake3` and aggregate `header.master_blake3` (even if `END!` is re-signed) while streaming unknown/metadata/`SEEK` chunks in a 64 KB buffer; `encode --stream` spools `SEEK` entries to disk with automatic `Drop` cleanup and preserves `--title`/`--artist` `META`.
-- **AmbiX HOA Decoding & Automatic `RF64` Output:** Replaced silent `Stereo` fallback with 14-direction AmbiX (ACN/SN3D) decoding for `HoaOrder1/2/3` (`4/9/16` ch) and explicit `Err` for unsupported `Custom` layouts; `encode_wav_header` emits valid 64-bit `RF64` + `ds64` headers above 4 GiB.
-- **True Live OSC Head-Tracking & Multi-Track Decode:** `render_document_live` streams 512-frame blocks with continuous DSP/DRC state and live `OscTracker` rotation in `aura play`; `aura decode` adds `--track ID` (with secondary-track notice) and `--all-tracks <out_dir>`.
-- **Official BLAKE3 Boundary Vectors & Regression Suite:** Added `BLAKE3-team/BLAKE3` chunk-boundary vectors (`1`–`8192` bytes) plus 10 integration regression tests (`AUR-01`–`AUR-12`).
+Closes all 10 findings (`R-01`–`R-10`) from the v0.2.1 hard recheck:
+
+- **Bounded DSD1 & Overflow-Safe FEC (`R-01`, `R-02`):** `decode_dsd_chunk` bounds `ch_count` (`1..=64`), ties `ch_len` to `ceil(total_bits / 8)`, caps expanded output (`MAX_DSD_OUTPUT_BYTES`), and rejects trailing payload bytes; `validate_parity_params` checks `k > 255 - p` with zero addition and caps stripe RAM (`MAX_STRIPE_BYTES`) across all parity parsers and encoders.
+- **Unified Container, EOF, Spool & RF64 Rules (`R-03`–`R-07`):** `decode_aura` verifies final track frame coverage and master/track-0 agreement; all parsers require exact 48-byte `END!` at EOF; streaming encode uses exclusive `create_new` unique spool files; `validate_block_size` (`16..=65536`) covers public API, streaming, CLI, and `bench`; both `parse_wav` and streaming encode share strict `ds64` validation for RF64.
+- **Live Headroom Limiter & Metadata Validation (`R-08`, `R-09`):** `render_document_live` applies a linked peak limiter capped at `opts.normalize_peak_db`; `STEM`/`OBJD`/`OBJM`/`DRCP` reject `NaN`/`Inf` and out-of-range control values and keyframes past the track timeline.
+- **Website Accessibility (`R-10`):** JS sparks, parallax `rAF`, card tilt, cursor trail, touch sway, and phone-motion listeners now honor OS `prefers-reduced-motion: reduce`.
+- **Integrity vs Authenticity & Memory Model:** Stored `BLAKE3` digests are unkeyed hashes for accidental **bit-rot / integrity checking**, not cryptographic authenticity against an adversary who can rewrite the file. For multi-GB or untrusted archives, run `aura verify --stream` (bounded RAM); `read_aura_file` reads the full archive into memory before decode.
 
 ## Core Capabilities (v0.2.x / Bitstream v1.1)
 
 - **Self-Healing Cauchy Reed-Solomon FEC (`FPAR`):** `--parity K:P` protects stripes of `K` frames with `P` parity shards over `GF(2^8)`. `aura repair` (and the live browser button) reconstructs wiped/corrupted frames byte-for-byte and re-signs `END!`.
 - **Lossless 1-Bit DSD64–DSD512 (`DSD1`):** Order-10 adaptive binary arithmetic coding + stereo `L ^ R` XOR with native Sony `.dsf` encode/decode (`dsd-encode` / `dsd-decode`).
 - **MST 7.1.4 Decorrelation Tree & Transient Sub-Block Splits:** `EXT_TREE` decorrelates arbitrary 3+ channel layouts; `EXT_SPLIT` isolates sharp attacks (100% backward-compatible with `v1.0` `.aura` files).
-- **Multi-Threaded Encoding & Bounded-RAM Streaming:** `std::thread::scope` parallel frame encoding (**~2.4× faster** on 4 cores), plus `encode --stream` (disk-spooled `SEEK`) and `verify --stream`.
+- **Multi-Threaded Encoding & Bounded-RAM Streaming:** `std::thread::scope` parallel frame encoding (**~2.4× faster** on 4 cores), plus `encode --stream` (exclusive disk-spooled `SEEK`) and `verify --stream`.
 - **Overlap-Add FFT HRIR + `.ahri` Bank Loader + Live OSC Head-Tracking:** 252-direction analytical/parametric pinna HRIR convolver (loads validated external measured `.ahri` banks) and zero-dep UDP OSC 1.0 head-tracking driving live 512-frame blocks in `aura play`.
 - **Zero-Dependency WASM Decoder:** Try drag-and-drop verification, live bit-rot injection, Reed-Solomon self-healing, and real FFT-HRIR Web Audio decoding at **[the-masked-bear.github.io/aura/#wasm-lab](https://the-masked-bear.github.io/aura/#wasm-lab)**. *(The page clearly separates the simulated hero stream, procedural Web Audio preview rack, and mock CLI from the real compiled `aura_decoder.wasm` engine.)*
 
@@ -48,7 +50,7 @@ Built around one non-negotiable rule: **no lossy layers, no psychoacoustic disca
 
 ## Why AURA Exists
 
-| Capability | WAV / RF64 | FLAC 1.4 | WavPack 5.6 | Streaming Atmos (`E-AC-3 JOC`) | **AURA v0.2.1** |
+| Capability | WAV / RF64 | FLAC 1.4 | WavPack 5.6 | Streaming Atmos (`E-AC-3 JOC`) | **AURA v0.2.2** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **100% Bit-Exact Lossless** | Yes | Yes | Yes | No | **Yes** |
 | **IEEE 32/64-bit Float (`>0 dBFS`)** | Yes | No | 32f | No | **Yes (`f32` & `f64` `to_bits()`)** |

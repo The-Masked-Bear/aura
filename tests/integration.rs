@@ -4,13 +4,15 @@ use aura::container::{
     decode_aura, decode_dsd_aura, encode_aura, encode_aura_with_options, encode_dsd_aura,
     encode_wav_to_aura_stream, encode_wav_to_aura_stream_with_meta, read_aura_file,
     read_seek_slice, repair_aura_bytes, verify_aura_stream, write_aura_file, AuraDocument,
-    EncodeOptions, Metadata, MAX_BLOCK_SIZE,
+    DrcProfile, EncodeOptions, InterpMode, Metadata, ObjectKeyframe, SpatialObject, StemDef,
+    StemRole, MAX_BLOCK_SIZE,
 };
 use aura::demo::{
     generate_float32_hot_master, generate_immersive_demo_scene, generate_music_stereo,
     generate_spaced_mic_stereo,
 };
-use aura::dsd::{generate_demo_dsd64, read_dsf, write_dsf};
+use aura::dsd::{decode_dsd_chunk, generate_demo_dsd64, read_dsf, write_dsf};
+use aura::fec::{parse_parity_spec, FecStripe};
 use aura::format::{AudioBuffer, ChannelLayout, SampleFormat};
 use aura::hrtf::HrirBank;
 use aura::osc::OscTracker;
@@ -886,4 +888,432 @@ fn aur12_rf64_header_emitted_above_4gib() {
         u32::from_le_bytes(hdr[data_marker + 4..data_marker + 8].try_into().unwrap()),
         0xFFFF_FFFF
     );
+}
+
+#[test]
+fn r01_dsd1_rejects_huge_ch_len_inconsistent_and_overflow() {
+    // Helper to build minimal raw DSD1 payload header
+    let build_dsd1 = |sr: u32, ch: u16, total_bits: u64, ch_len: u64, mode: u8, body: &[u8]| {
+        let mut p = Vec::new();
+        p.extend_from_slice(&sr.to_le_bytes());
+        p.extend_from_slice(&ch.to_le_bytes());
+        p.extend_from_slice(&total_bits.to_le_bytes());
+        p.extend_from_slice(&ch_len.to_le_bytes());
+        p.extend_from_slice(&[0u8; 32]); // digest
+        p.push(mode);
+        p.extend_from_slice(body);
+        p
+    };
+
+    // Huge ch_len matching huge total_bits (exceeds MAX_DSD_OUTPUT_BYTES)
+    let huge_bits = 8u64 * 1024 * 1024 * 1024;
+    let p_huge = build_dsd1(2_822_400, 2, huge_bits, 1024 * 1024 * 1024, 1, &[]);
+    assert!(decode_dsd_chunk(&p_huge).is_err());
+
+    // Mismatched ch_len vs ceil(total_bits / 8)
+    let p_mismatch = build_dsd1(2_822_400, 2, 16, 1024, 0, &[0u8; 4]);
+    assert!(decode_dsd_chunk(&p_mismatch).is_err());
+
+    // Overflowing ch_count * ch_len
+    let p_ovf = build_dsd1(2_822_400, 64, u64::MAX, u64::MAX.div_ceil(8), 0, &[]);
+    assert!(decode_dsd_chunk(&p_ovf).is_err());
+
+    // Invalid channel counts (0 and 65)
+    let p_ch0 = build_dsd1(2_822_400, 0, 8, 1, 0, &[]);
+    assert!(decode_dsd_chunk(&p_ch0).is_err());
+    let p_ch65 = build_dsd1(2_822_400, 65, 8, 1, 0, &[0u8; 65]);
+    assert!(decode_dsd_chunk(&p_ch65).is_err());
+
+    // Trailing payload bytes rejected
+    let dsd = generate_demo_dsd64(0.01);
+    let mut aura = encode_dsd_aura(&dsd, &Metadata::default());
+    let (dsd_pos, dsd_len) = find_chunk(&aura, b"DSD1").unwrap();
+    let mut bad_payload = aura[dsd_pos + 12..dsd_pos + 12 + dsd_len].to_vec();
+    bad_payload.push(0x99);
+    assert!(decode_dsd_chunk(&bad_payload).is_err());
+    let _ = &mut aura;
+}
+
+#[test]
+fn r02_fec_parity_usize_max_overflow_rejected() {
+    let spec = format!("{}:1", usize::MAX);
+    assert!(parse_parity_spec(&spec).is_err());
+    assert!(parse_parity_spec("1:17").is_err());
+    assert!(parse_parity_spec("255:1").is_err());
+    assert!(FecStripe::build(0, 0, &[vec![1u8; 4]], 17).is_err());
+
+    let buf = generate_music_stereo(48_000, 0.05, SampleFormat::Int16, 202);
+    let mut doc = AuraDocument::from_single_buffer(buf, 512);
+    let bad_opts = EncodeOptions {
+        level: CompressionLevel::Fast,
+        parity: Some((usize::MAX, 1)),
+        threads: 1,
+    };
+    assert!(encode_aura_with_options(&mut doc, &bad_opts).is_err());
+
+    // Streaming encoder must fail before even opening a missing WAV file
+    let res = encode_wav_to_aura_stream_with_meta(
+        &PathBuf::from("/tmp/does_not_exist_r02.wav"),
+        &PathBuf::from("/tmp/does_not_exist_r02.aura"),
+        &bad_opts,
+        512,
+        None,
+    );
+    assert!(res.is_err());
+    let bad_p_opts = EncodeOptions {
+        level: CompressionLevel::Fast,
+        parity: Some((1, 17)),
+        threads: 1,
+    };
+    assert!(encode_wav_to_aura_stream_with_meta(
+        &PathBuf::from("/tmp/does_not_exist_r02.wav"),
+        &PathBuf::from("/tmp/does_not_exist_r02.aura"),
+        &bad_p_opts,
+        512,
+        None,
+    )
+    .is_err());
+}
+
+#[test]
+fn r03_full_decode_and_stream_reject_incomplete_track_and_header_mismatch() {
+    let buf = generate_music_stereo(48_000, 0.1, SampleFormat::Int16, 303);
+    let mut doc = AuraDocument::from_single_buffer(buf, 1024);
+    let encoded = encode_aura(&mut doc, CompressionLevel::Default).unwrap();
+
+    // Drop the last AFRM chunk and re-sign END! so file hash passes while track coverage is short
+    let mut last_afrm = None;
+    let mut pos = 8usize;
+    while pos + 12 <= encoded.len() {
+        let fcc = &encoded[pos..pos + 4];
+        let len = u64::from_le_bytes(encoded[pos + 4..pos + 12].try_into().unwrap()) as usize;
+        if fcc == b"AFRM" {
+            last_afrm = Some((pos, 12 + len));
+        }
+        pos += 12 + len;
+    }
+    let (drop_pos, drop_len) = last_afrm.expect("need AFRM");
+    let mut shortened = Vec::with_capacity(encoded.len() - drop_len);
+    shortened.extend_from_slice(&encoded[..drop_pos]);
+    shortened.extend_from_slice(&encoded[drop_pos + drop_len..]);
+    resign_end_footer(&mut shortened);
+
+    assert!(
+        decode_aura(&shortened).is_err(),
+        "decode_aura must reject incomplete AFRM coverage"
+    );
+    let p_short = PathBuf::from("/tmp/aura_r03_short.aura");
+    fs::write(&p_short, &shortened).unwrap();
+    assert!(
+        verify_aura_stream(&p_short).is_err(),
+        "verify_aura_stream must reject incomplete AFRM coverage"
+    );
+    let _ = fs::remove_file(&p_short);
+
+    // Tamper AHDR track 0 sample_rate to disagree with master sample_rate, re-sign END!
+    let mut mismatch = encoded.clone();
+    let (ahdr_pos, ahdr_len) = find_chunk(&mismatch, b"AHDR").unwrap();
+    let sr_bytes = 48_000u32.to_le_bytes();
+    let mut sr_hits = Vec::new();
+    for i in (ahdr_pos + 12)..(ahdr_pos + 12 + ahdr_len - 3) {
+        if mismatch[i..i + 4] == sr_bytes {
+            sr_hits.push(i);
+        }
+    }
+    assert!(
+        sr_hits.len() >= 2,
+        "expected master and track 0 sample_rate"
+    );
+    let t0_sr_off = sr_hits[1];
+    mismatch[t0_sr_off..t0_sr_off + 4].copy_from_slice(&96_000u32.to_le_bytes());
+    resign_end_footer(&mut mismatch);
+    assert!(decode_aura(&mismatch).is_err());
+    let p_mis = PathBuf::from("/tmp/aura_r03_mis.aura");
+    fs::write(&p_mis, &mismatch).unwrap();
+    assert!(verify_aura_stream(&p_mis).is_err());
+    let _ = fs::remove_file(&p_mis);
+}
+
+#[test]
+fn r04_all_verifiers_reject_bytes_after_end() {
+    let buf = generate_music_stereo(48_000, 0.05, SampleFormat::Int16, 404);
+    let mut doc = AuraDocument::from_single_buffer(buf, 512);
+    let mut pcm_bytes = encode_aura_with_options(
+        &mut doc,
+        &EncodeOptions {
+            level: CompressionLevel::Default,
+            parity: Some((4, 1)),
+            threads: 1,
+        },
+    )
+    .unwrap();
+    pcm_bytes.extend_from_slice(b"JUNK");
+
+    assert!(decode_aura(&pcm_bytes).is_err());
+    assert!(repair_aura_bytes(&pcm_bytes).is_err());
+    let p_pcm = PathBuf::from("/tmp/aura_r04_trailing.aura");
+    fs::write(&p_pcm, &pcm_bytes).unwrap();
+    assert!(verify_aura_stream(&p_pcm).is_err());
+    assert!(read_seek_slice(&p_pcm, 0, 0, 512).is_err());
+    let _ = fs::remove_file(&p_pcm);
+
+    let dsd = generate_demo_dsd64(0.01);
+    let mut dsd_bytes = encode_dsd_aura(&dsd, &Metadata::default());
+    dsd_bytes.push(0x42);
+    assert!(decode_dsd_aura(&dsd_bytes).is_err());
+}
+
+#[test]
+fn r05_streaming_encode_preserves_preexisting_seek_tmp_file() {
+    let wav_tmp = PathBuf::from("/tmp/aura_r05_in.wav");
+    let aura_tmp = PathBuf::from("/tmp/aura_r05_out.aura");
+    let legacy_spool = aura_tmp.with_extension("aura.seek.tmp");
+    let sentinel = b"DO NOT OVERWRITE OR DELETE USER FILE";
+    fs::write(&legacy_spool, sentinel).unwrap();
+
+    let buf = generate_music_stereo(48_000, 0.1, SampleFormat::Int16, 505);
+    write_wav(&wav_tmp, &buf).unwrap();
+
+    // Success path must not touch legacy spool path
+    encode_wav_to_aura_stream(&wav_tmp, &aura_tmp, &EncodeOptions::default(), 1024).unwrap();
+    assert_eq!(fs::read(&legacy_spool).unwrap(), sentinel);
+
+    // Failure path must also leave legacy spool path untouched
+    let fail = encode_wav_to_aura_stream(
+        &PathBuf::from("/tmp/aura_r05_missing.wav"),
+        &aura_tmp,
+        &EncodeOptions::default(),
+        1024,
+    );
+    assert!(fail.is_err());
+    assert_eq!(fs::read(&legacy_spool).unwrap(), sentinel);
+
+    let _ = fs::remove_file(&wav_tmp);
+    let _ = fs::remove_file(&aura_tmp);
+    let _ = fs::remove_file(&legacy_spool);
+}
+
+#[test]
+fn r06_public_encoder_enforces_block_size_bounds() {
+    let buf = generate_music_stereo(48_000, 0.05, SampleFormat::Int16, 606);
+    for bad in [0usize, 1, 15, MAX_BLOCK_SIZE + 1] {
+        let mut doc = AuraDocument::from_single_buffer(buf.clone(), bad);
+        assert!(
+            encode_aura_with_options(&mut doc, &EncodeOptions::default()).is_err(),
+            "expected error for block_size={bad}"
+        );
+    }
+    for ok in [16usize, MAX_BLOCK_SIZE] {
+        let mut doc = AuraDocument::from_single_buffer(buf.clone(), ok);
+        let bytes = encode_aura_with_options(&mut doc, &EncodeOptions::default()).unwrap();
+        assert!(decode_aura(&bytes).is_ok());
+    }
+}
+
+#[test]
+fn r07_rf64_rejects_missing_undersized_and_inconsistent_ds64_in_both_parsers() {
+    let mk_fmt = || {
+        let mut c = Vec::new();
+        c.extend_from_slice(b"fmt ");
+        c.extend_from_slice(&16u32.to_le_bytes());
+        c.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        c.extend_from_slice(&2u16.to_le_bytes()); // stereo
+        c.extend_from_slice(&48_000u32.to_le_bytes());
+        c.extend_from_slice(&(48_000u32 * 4).to_le_bytes());
+        c.extend_from_slice(&4u16.to_le_bytes()); // block align
+        c.extend_from_slice(&16u16.to_le_bytes());
+        c
+    };
+    let check_both = |name: &str, bytes: Vec<u8>| {
+        assert!(parse_wav(&bytes).is_err(), "{name}: parse_wav must fail");
+        let wp = PathBuf::from(format!("/tmp/aura_r07_{name}.wav"));
+        let ap = PathBuf::from(format!("/tmp/aura_r07_{name}.aura"));
+        fs::write(&wp, &bytes).unwrap();
+        assert!(
+            encode_wav_to_aura_stream(&wp, &ap, &EncodeOptions::default(), 512).is_err(),
+            "{name}: streaming encoder must fail"
+        );
+        let _ = fs::remove_file(&wp);
+        let _ = fs::remove_file(&ap);
+    };
+
+    let data_bytes = vec![0u8; 64];
+
+    // 1. Missing ds64 entirely
+    let mut no_ds64 = Vec::new();
+    no_ds64.extend_from_slice(b"RF64");
+    no_ds64.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    no_ds64.extend_from_slice(b"WAVE");
+    no_ds64.extend_from_slice(&mk_fmt());
+    no_ds64.extend_from_slice(b"data");
+    no_ds64.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    no_ds64.extend_from_slice(&data_bytes);
+    check_both("no_ds64", no_ds64);
+
+    // 2. Undersized 16-byte ds64
+    let mut short_ds64 = Vec::new();
+    short_ds64.extend_from_slice(b"RF64");
+    short_ds64.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    short_ds64.extend_from_slice(b"WAVE");
+    short_ds64.extend_from_slice(b"ds64");
+    short_ds64.extend_from_slice(&16u32.to_le_bytes());
+    short_ds64.extend_from_slice(&120u64.to_le_bytes());
+    short_ds64.extend_from_slice(&(data_bytes.len() as u64).to_le_bytes());
+    short_ds64.extend_from_slice(&mk_fmt());
+    short_ds64.extend_from_slice(b"data");
+    short_ds64.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    short_ds64.extend_from_slice(&data_bytes);
+    check_both("short_ds64", short_ds64);
+
+    // 3. Mismatched sampleCount
+    let mut bad_sc = Vec::new();
+    bad_sc.extend_from_slice(b"RF64");
+    bad_sc.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    bad_sc.extend_from_slice(b"WAVE");
+    bad_sc.extend_from_slice(b"ds64");
+    bad_sc.extend_from_slice(&28u32.to_le_bytes());
+    bad_sc.extend_from_slice(&(4 + 36 + 24 + 8 + data_bytes.len() as u64).to_le_bytes());
+    bad_sc.extend_from_slice(&(data_bytes.len() as u64).to_le_bytes());
+    bad_sc.extend_from_slice(&999u64.to_le_bytes()); // wrong frame count (actual is 16)
+    bad_sc.extend_from_slice(&0u32.to_le_bytes());
+    bad_sc.extend_from_slice(&mk_fmt());
+    bad_sc.extend_from_slice(b"data");
+    bad_sc.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    bad_sc.extend_from_slice(&data_bytes);
+    check_both("bad_sample_count", bad_sc);
+}
+
+#[test]
+fn r08_live_render_enforces_normalize_peak_db_headroom() {
+    let n = 4096usize;
+    let ch: Vec<i64> = (0..n)
+        .map(|i| {
+            let s = (2.0f32 * (i as f32 * 0.05).sin()).to_bits();
+            s as u64 as i64
+        })
+        .collect();
+    let hot = AudioBuffer::new(
+        48_000,
+        SampleFormat::Float32,
+        ChannelLayout::Stereo,
+        vec![ch.clone(), ch],
+    );
+    let mut doc = AuraDocument::from_single_buffer(hot, 1024);
+    doc.stems.push(StemDef {
+        id: 1,
+        track_id: 0,
+        name: "Hot".into(),
+        role: StemRole::Custom,
+        default_gain: 2.0,
+        muted_by_default: false,
+    });
+    let opts = RenderOptions {
+        target: RenderTarget::Stereo,
+        output_format: SampleFormat::Int16,
+        normalize_peak_db: Some(-1.0),
+        ..RenderOptions::default()
+    };
+    let ceiling = 10.0f64.powf(-1.0 / 20.0);
+    let mut max_abs = 0.0f64;
+    render_document_live(
+        &doc,
+        &opts,
+        256,
+        |_| (0.0, 0.0, 0.0),
+        |blk| {
+            for ch_v in blk {
+                for &s in ch_v {
+                    max_abs = max_abs.max(s.abs());
+                }
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(
+        max_abs <= ceiling + 1e-6,
+        "live output exceeded -1 dBFS ceiling: max_abs={max_abs}, ceiling={ceiling}"
+    );
+}
+
+#[test]
+fn r09_metadata_rejects_nan_inf_and_out_of_range_values() {
+    let buf = generate_music_stereo(48_000, 0.05, SampleFormat::Int16, 909);
+
+    // 1. NaN stem gain
+    let mut d1 = AuraDocument::from_single_buffer(buf.clone(), 512);
+    d1.stems.push(StemDef {
+        id: 1,
+        track_id: 0,
+        name: "Bad".into(),
+        role: StemRole::Custom,
+        default_gain: f32::NAN,
+        muted_by_default: false,
+    });
+    let b1 = encode_aura(&mut d1, CompressionLevel::Fast).unwrap();
+    assert!(decode_aura(&b1).is_err());
+
+    // 2. Infinite object distance
+    let mut d2 = AuraDocument::from_single_buffer(buf.clone(), 512);
+    d2.objects.push(SpatialObject {
+        id: 1,
+        track_id: 0,
+        name: "Obj".into(),
+        category: "fx".into(),
+        default_azimuth_deg: 0.0,
+        default_elevation_deg: 0.0,
+        default_distance_m: f32::INFINITY,
+        default_spread: 0.1,
+        default_gain: 1.0,
+        default_room_send: 0.1,
+    });
+    let b2 = encode_aura(&mut d2, CompressionLevel::Fast).unwrap();
+    assert!(decode_aura(&b2).is_err());
+
+    // 3. NaN keyframe azimuth and out-of-range frame
+    let mut d3 = AuraDocument::from_single_buffer(buf.clone(), 512);
+    d3.keyframes.push(ObjectKeyframe {
+        object_id: 1,
+        frame: 0,
+        azimuth_deg: f32::NAN,
+        elevation_deg: 0.0,
+        distance_m: 1.0,
+        spread: 0.0,
+        gain: 1.0,
+        room_send: 0.0,
+        interp: InterpMode::Linear,
+    });
+    let b3 = encode_aura(&mut d3, CompressionLevel::Fast).unwrap();
+    assert!(decode_aura(&b3).is_err());
+
+    let mut d3b = AuraDocument::from_single_buffer(buf.clone(), 512);
+    d3b.keyframes.push(ObjectKeyframe {
+        object_id: 1,
+        frame: 999_999,
+        azimuth_deg: 0.0,
+        elevation_deg: 0.0,
+        distance_m: 1.0,
+        spread: 0.0,
+        gain: 1.0,
+        room_send: 0.0,
+        interp: InterpMode::Linear,
+    });
+    let b3b = encode_aura(&mut d3b, CompressionLevel::Fast).unwrap();
+    assert!(decode_aura(&b3b).is_err());
+
+    // 4. Out-of-range DRC ratio
+    let mut d4 = AuraDocument::from_single_buffer(buf, 512);
+    d4.drc_profiles.push(DrcProfile {
+        name: "bad".into(),
+        description: "bad".into(),
+        threshold_db: -12.0,
+        ratio: 0.0,
+        knee_db: 3.0,
+        attack_ms: 5.0,
+        release_ms: 50.0,
+        makeup_db: 0.0,
+        target_lufs: -14.0,
+    });
+    let b4 = encode_aura(&mut d4, CompressionLevel::Fast).unwrap();
+    assert!(decode_aura(&b4).is_err());
 }

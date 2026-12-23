@@ -22,12 +22,15 @@ use crate::bits::{
 use crate::blake3;
 use crate::codec::{decode_block, encode_block, CompressionLevel};
 use crate::dsd::{decode_dsd_chunk, encode_dsd_chunk, DsdBuffer};
-use crate::fec::FecStripe;
+use crate::fec::{validate_parity_params, FecStripe, MAX_STRIPE_BYTES};
 use crate::format::{AudioBuffer, ChannelLayout, SampleFormat};
+use crate::wav::parse_ds64_chunk;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAGIC: &[u8; 8] = b"AURA\x00\x01\x00\x00";
 pub const VERSION_MAJOR: u16 = 1;
@@ -36,6 +39,108 @@ pub const VERSION_MINOR: u16 = 1;
 /// Defensible codec/container safety bounds against malformed or adversarial inputs.
 pub const MIN_BLOCK_SIZE: usize = 16;
 pub const MAX_BLOCK_SIZE: usize = 65_536;
+
+static SPOOL_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Validate encoder block size against supported codec bounds (`16..=65536`).
+pub fn validate_block_size(block_size: usize) -> Result<(), String> {
+    if !(MIN_BLOCK_SIZE..=MAX_BLOCK_SIZE).contains(&block_size) {
+        return Err(format!(
+            "block_size must be in [{MIN_BLOCK_SIZE}, {MAX_BLOCK_SIZE}], got {block_size}"
+        ));
+    }
+    Ok(())
+}
+
+fn check_master_track_agreement(hdr: &StreamHeader) -> Result<(), String> {
+    if let Some(t0) = hdr.tracks.first() {
+        if t0.sample_rate != hdr.sample_rate
+            || t0.format != hdr.format
+            || t0.layout != hdr.bed_layout
+            || t0.channels != hdr.bed_channels
+            || t0.total_frames != hdr.total_frames
+        {
+            return Err("AHDR master fields disagree with track 0 descriptor".into());
+        }
+    }
+    Ok(())
+}
+
+fn validate_stem_def(s: &StemDef) -> Result<(), &'static str> {
+    if !s.default_gain.is_finite() || !(0.0..=16.0).contains(&s.default_gain) {
+        return Err("STEM default_gain must be finite and in 0.0..=16.0");
+    }
+    Ok(())
+}
+
+fn validate_spatial_object(o: &SpatialObject) -> Result<(), &'static str> {
+    if !o.default_azimuth_deg.is_finite() {
+        return Err("OBJD default_azimuth_deg must be finite");
+    }
+    if !o.default_elevation_deg.is_finite() || !(-90.0..=90.0).contains(&o.default_elevation_deg) {
+        return Err("OBJD default_elevation_deg must be finite and in -90.0..=90.0");
+    }
+    if !o.default_distance_m.is_finite() || !(0.01..=1000.0).contains(&o.default_distance_m) {
+        return Err("OBJD default_distance_m must be finite and in 0.01..=1000.0");
+    }
+    if !o.default_spread.is_finite() || !(0.0..=1.0).contains(&o.default_spread) {
+        return Err("OBJD default_spread must be finite and in 0.0..=1.0");
+    }
+    if !o.default_gain.is_finite() || !(0.0..=16.0).contains(&o.default_gain) {
+        return Err("OBJD default_gain must be finite and in 0.0..=16.0");
+    }
+    if !o.default_room_send.is_finite() || !(0.0..=1.0).contains(&o.default_room_send) {
+        return Err("OBJD default_room_send must be finite and in 0.0..=1.0");
+    }
+    Ok(())
+}
+
+fn validate_keyframe(k: &ObjectKeyframe) -> Result<(), &'static str> {
+    if !k.azimuth_deg.is_finite() {
+        return Err("OBJM azimuth_deg must be finite");
+    }
+    if !k.elevation_deg.is_finite() || !(-90.0..=90.0).contains(&k.elevation_deg) {
+        return Err("OBJM elevation_deg must be finite and in -90.0..=90.0");
+    }
+    if !k.distance_m.is_finite() || !(0.01..=1000.0).contains(&k.distance_m) {
+        return Err("OBJM distance_m must be finite and in 0.01..=1000.0");
+    }
+    if !k.spread.is_finite() || !(0.0..=1.0).contains(&k.spread) {
+        return Err("OBJM spread must be finite and in 0.0..=1.0");
+    }
+    if !k.gain.is_finite() || !(0.0..=16.0).contains(&k.gain) {
+        return Err("OBJM gain must be finite and in 0.0..=16.0");
+    }
+    if !k.room_send.is_finite() || !(0.0..=1.0).contains(&k.room_send) {
+        return Err("OBJM room_send must be finite and in 0.0..=1.0");
+    }
+    Ok(())
+}
+
+fn validate_drc_profile(p: &DrcProfile) -> Result<(), &'static str> {
+    if !p.threshold_db.is_finite() || !(-120.0..=24.0).contains(&p.threshold_db) {
+        return Err("DRCP threshold_db must be finite and in -120.0..=24.0");
+    }
+    if !p.ratio.is_finite() || !(1.0..=100.0).contains(&p.ratio) {
+        return Err("DRCP ratio must be finite and in 1.0..=100.0");
+    }
+    if !p.knee_db.is_finite() || !(0.0..=48.0).contains(&p.knee_db) {
+        return Err("DRCP knee_db must be finite and in 0.0..=48.0");
+    }
+    if !p.attack_ms.is_finite() || !(0.01..=10_000.0).contains(&p.attack_ms) {
+        return Err("DRCP attack_ms must be finite and in 0.01..=10000.0");
+    }
+    if !p.release_ms.is_finite() || !(0.01..=20_000.0).contains(&p.release_ms) {
+        return Err("DRCP release_ms must be finite and in 0.01..=20000.0");
+    }
+    if !p.makeup_db.is_finite() || !(-48.0..=48.0).contains(&p.makeup_db) {
+        return Err("DRCP makeup_db must be finite and in -48.0..=48.0");
+    }
+    if !p.target_lufs.is_finite() || !(-70.0..=0.0).contains(&p.target_lufs) {
+        return Err("DRCP target_lufs must be finite and in -70.0..=0.0");
+    }
+    Ok(())
+}
 pub const MAX_CHANNELS: usize = 64;
 pub const MAX_TRACKS: usize = 256;
 pub const MAX_ITEMS: usize = 1_000_000;
@@ -702,14 +807,16 @@ fn decode_stems(data: &[u8]) -> Result<Vec<StemDef>, &'static str> {
         let role = StemRole::from_u8(read_bytes(data, &mut pos, 1)?[0]);
         let default_gain = read_f32_le(data, &mut pos)?;
         let muted_by_default = read_bytes(data, &mut pos, 1)?[0] != 0;
-        out.push(StemDef {
+        let s = StemDef {
             id,
             track_id,
             name,
             role,
             default_gain,
             muted_by_default,
-        });
+        };
+        validate_stem_def(&s)?;
+        out.push(s);
     }
     Ok(out)
 }
@@ -752,7 +859,7 @@ fn decode_objects(data: &[u8]) -> Result<Vec<SpatialObject>, &'static str> {
         let default_spread = read_f32_le(data, &mut pos)?;
         let default_gain = read_f32_le(data, &mut pos)?;
         let default_room_send = read_f32_le(data, &mut pos)?;
-        out.push(SpatialObject {
+        let o = SpatialObject {
             id,
             track_id,
             name,
@@ -763,7 +870,9 @@ fn decode_objects(data: &[u8]) -> Result<Vec<SpatialObject>, &'static str> {
             default_spread,
             default_gain,
             default_room_send,
-        });
+        };
+        validate_spatial_object(&o)?;
+        out.push(o);
     }
     Ok(out)
 }
@@ -804,7 +913,7 @@ fn decode_keyframes(data: &[u8]) -> Result<Vec<ObjectKeyframe>, &'static str> {
         let gain = read_f32_le(data, &mut pos)?;
         let room_send = read_f32_le(data, &mut pos)?;
         let interp = InterpMode::from_u8(read_bytes(data, &mut pos, 1)?[0]);
-        out.push(ObjectKeyframe {
+        let k = ObjectKeyframe {
             object_id,
             frame,
             azimuth_deg,
@@ -814,7 +923,9 @@ fn decode_keyframes(data: &[u8]) -> Result<Vec<ObjectKeyframe>, &'static str> {
             gain,
             room_send,
             interp,
-        });
+        };
+        validate_keyframe(&k)?;
+        out.push(k);
     }
     Ok(out)
 }
@@ -846,7 +957,7 @@ fn decode_drc(data: &[u8]) -> Result<Vec<DrcProfile>, &'static str> {
     )?;
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
-        out.push(DrcProfile {
+        let p = DrcProfile {
             name: read_string(data, &mut pos)?,
             description: read_string(data, &mut pos)?,
             threshold_db: read_f32_le(data, &mut pos)?,
@@ -856,7 +967,9 @@ fn decode_drc(data: &[u8]) -> Result<Vec<DrcProfile>, &'static str> {
             release_ms: read_f32_le(data, &mut pos)?,
             makeup_db: read_f32_le(data, &mut pos)?,
             target_lufs: read_f32_le(data, &mut pos)?,
-        });
+        };
+        validate_drc_profile(&p)?;
+        out.push(p);
     }
     Ok(out)
 }
@@ -980,8 +1093,12 @@ pub fn encode_aura_with_options(
     doc: &mut AuraDocument,
     opts: &EncodeOptions,
 ) -> Result<Vec<u8>, String> {
+    let block_size = doc.header.block_size as usize;
+    validate_block_size(block_size)?;
+    if let Some((k, p)) = opts.parity {
+        validate_parity_params(k, p)?;
+    }
     doc.refresh_integrity_hashes();
-    let block_size = (doc.header.block_size as usize).max(64);
     let mut out = Vec::new();
     let mut chunk_count = 0u64;
 
@@ -1392,8 +1509,11 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
                 chunk_count += 1;
             }
             b"END!" => {
-                if payload.len() < 48 {
-                    return Err("truncated END! chunk".into());
+                if payload.len() != 48 {
+                    return Err("invalid END! chunk length (expected 48 bytes)".into());
+                }
+                if pos != bytes.len() {
+                    return Err("trailing bytes after END! footer".into());
                 }
                 let mut stored_digest = [0u8; 32];
                 stored_digest.copy_from_slice(&payload[16..48]);
@@ -1420,14 +1540,44 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
     if !end_seen {
         return Err("missing END! footer chunk (file truncated or corrupted)".into());
     }
+    check_master_track_agreement(&hdr)?;
+    for k in &keyframes {
+        let max_frames = objects
+            .iter()
+            .find(|o| o.id == k.object_id)
+            .and_then(|o| hdr.tracks.iter().find(|t| t.track_id == o.track_id))
+            .map(|t| t.total_frames)
+            .unwrap_or(hdr.total_frames);
+        if k.frame > max_frames {
+            return Err(format!(
+                "OBJM keyframe frame {} exceeds track timeline ({max_frames})",
+                k.frame
+            ));
+        }
+    }
 
-    // Reconstruct AudioBuffers & verify per-track and whole-master BLAKE3-256 hashes!
+    // Reconstruct AudioBuffers & verify exact track coverage + per-track and master BLAKE3-256 hashes!
     let mut final_tracks = BTreeMap::new();
     let mut master_hasher = blake3::Hasher::new();
     for t in &hdr.tracks {
         let planar = tracks_audio
             .remove(&t.track_id)
             .ok_or("missing track audio data")?;
+        if planar.len() != t.channels as usize {
+            return Err(format!(
+                "channel count mismatch on track {}: got {}, expected {}",
+                t.track_id,
+                planar.len(),
+                t.channels
+            ));
+        }
+        let covered = planar.first().map_or(0, Vec::len) as u64;
+        if covered != t.total_frames {
+            return Err(format!(
+                "incomplete AFRM coverage on track {}: covered {covered} of {} frames",
+                t.track_id, t.total_frames
+            ));
+        }
         let buf = AudioBuffer::new(t.sample_rate, t.format, t.layout, planar);
         let got = blake3::hash(&buf.to_canonical_le_bytes());
         if got != t.master_blake3 {
@@ -1725,10 +1875,17 @@ pub fn repair_aura_bytes(bytes: &[u8]) -> Result<(Vec<u8>, RepairReport), String
                 fpar_positions.push((ci, stripe));
             }
         }
-        chunks.push((fourcc, payload));
         if &fourcc == b"END!" {
+            if payload.len() != 48 {
+                return Err("invalid END! chunk length (expected 48 bytes)".into());
+            }
+            if pos != bytes.len() {
+                return Err("trailing bytes after END! footer".into());
+            }
+            chunks.push((fourcc, payload));
             break;
         }
+        chunks.push((fourcc, payload));
     }
 
     if fpar_positions.is_empty() {
@@ -1883,7 +2040,13 @@ pub fn decode_dsd_aura(bytes: &[u8]) -> Result<(DsdBuffer, Metadata), String> {
             b"META" => meta = Metadata::decode(payload).map_err(|e| e.to_string())?,
             b"DSD1" => dsd_out = Some(decode_dsd_chunk(payload).map_err(|e| e.to_string())?),
             b"END!" => {
-                if payload.len() >= 48 && blake3::hash(&bytes[..start]) == payload[16..48] {
+                if payload.len() != 48 {
+                    return Err("invalid DSD AURA END! chunk length".into());
+                }
+                if pos != bytes.len() {
+                    return Err("trailing bytes after DSD AURA END! footer".into());
+                }
+                if blake3::hash(&bytes[..start]) == payload[16..48] {
                     end_valid = true;
                 }
                 break;
@@ -1934,13 +2097,16 @@ pub fn verify_aura_stream(path: &Path) -> Result<(u64, u64, usize, [u8; 32]), St
         let len_u64 = u64::from_le_bytes(chdr[4..12].try_into().unwrap());
 
         if &fourcc == b"END!" {
-            if !(48..=1024).contains(&len_u64) {
-                return Err("invalid END! chunk length".into());
+            if len_u64 != 48 {
+                return Err("invalid END! chunk length (expected 48 bytes)".into());
             }
-            let len = len_u64 as usize;
-            let mut payload = vec![0u8; len];
+            let mut payload = [0u8; 48];
             r.read_exact(&mut payload)
                 .map_err(|_| "truncated END! chunk".to_string())?;
+            let mut trailing = [0u8; 1];
+            if r.read(&mut trailing).map_err(|e| e.to_string())? != 0 {
+                return Err("trailing bytes after END! footer".into());
+            }
             let expected_file = &payload[16..48];
             let got_file = file_hasher.finalize();
             if got_file.as_slice() != expected_file {
@@ -2041,6 +2207,7 @@ pub fn verify_aura_stream(path: &Path) -> Result<(u64, u64, usize, [u8; 32]), St
         return Err("missing END! footer".into());
     }
     let h = hdr.ok_or("missing AHDR")?;
+    check_master_track_agreement(&h)?;
 
     // Verify per-track coverage + per-track BLAKE3-256 + canonical aggregate master BLAKE3-256!
     let mut master_hasher = blake3::Hasher::new();
@@ -2113,15 +2280,9 @@ pub fn encode_wav_to_aura_stream_with_meta(
     block_size: usize,
     metadata: Option<&Metadata>,
 ) -> Result<(u64, u64, [u8; 32]), String> {
-    if !(MIN_BLOCK_SIZE..=MAX_BLOCK_SIZE).contains(&block_size) {
-        return Err(format!(
-            "block_size must be in [{MIN_BLOCK_SIZE}, {MAX_BLOCK_SIZE}], got {block_size}"
-        ));
-    }
+    validate_block_size(block_size)?;
     if let Some((k, p)) = opts.parity {
-        if k == 0 || p == 0 || k + p > 255 {
-            return Err("invalid FEC parity spec: require k>=1, p>=1, k+p<=255".into());
-        }
+        validate_parity_params(k, p)?;
     }
 
     let wf = File::open(wav_path).map_err(|e| format!("open WAV: {e}"))?;
@@ -2145,8 +2306,7 @@ pub fn encode_wav_to_aura_stream_with_meta(
     let mut bps_bits = 0u16;
     let mut fmt_tag = 0u16;
     let mut subfmt = [0u8; 16];
-    let mut rf64_riff: Option<u64> = None;
-    let mut rf64_data: Option<u64> = None;
+    let mut rf64_ds64: Option<(u64, u64, u64)> = None;
     let data_len: u64;
     let mut found_fmt = false;
     let mut cur_wav_pos = 12u64;
@@ -2161,7 +2321,9 @@ pub fn encode_wav_to_aura_stream_with_meta(
         let sz = u32::from_le_bytes(ch[4..8].try_into().unwrap()) as u64;
         if id == b"data" {
             let dsz = if is_rf64 && sz == 0xFFFF_FFFF {
-                rf64_data.ok_or("RF64 data chunk missing ds64 size")?
+                rf64_ds64
+                    .ok_or("RF64 data chunk missing required ds64 chunk")?
+                    .1
             } else {
                 sz
             };
@@ -2171,9 +2333,13 @@ pub fn encode_wav_to_aura_stream_with_meta(
             {
                 return Err("WAV data chunk truncated before declared length".into());
             }
-            if let Some(rr) = rf64_riff {
-                if rr.saturating_add(8) > wav_file_len {
+            if is_rf64 {
+                let (rr, ds, _) = rf64_ds64.ok_or("RF64 file missing required ds64 chunk")?;
+                if rr.checked_add(8).map_or(true, |v| v > wav_file_len) {
                     return Err("RF64 declared riffSize exceeds actual file length".into());
+                }
+                if ds != dsz {
+                    return Err("RF64 ds64 dataSize does not match data chunk length".into());
                 }
             }
             data_len = dsz;
@@ -2198,9 +2364,11 @@ pub fn encode_wav_to_aura_stream_with_meta(
                 .map_err(|_| "truncated WAV chunk pad byte")?;
             cur_wav_pos += 1;
         }
-        if id == b"ds64" && body.len() >= 16 {
-            rf64_riff = Some(u64::from_le_bytes(body[0..8].try_into().unwrap()));
-            rf64_data = Some(u64::from_le_bytes(body[8..16].try_into().unwrap()));
+        if id == b"ds64" {
+            if rf64_ds64.is_some() {
+                return Err("duplicate RF64 ds64 chunk".into());
+            }
+            rf64_ds64 = Some(parse_ds64_chunk(&body)?);
         } else if id == b"fmt " {
             if body.len() < 16 {
                 return Err("invalid WAV fmt chunk".into());
@@ -2264,22 +2432,52 @@ pub fn encode_wav_to_aura_stream_with_meta(
         .checked_mul(frame_bytes)
         .ok_or("block_size * frame_bytes overflow")?;
     let total_frames = data_len / frame_bytes as u64;
+    if let Some((_, _, sample_count)) = rf64_ds64 {
+        if sample_count != 0 && sample_count != total_frames {
+            return Err("RF64 ds64 sampleCount does not match data frame count".into());
+        }
+    }
     let layout = ChannelLayout::infer(chs);
     let pairs = layout.stereo_pairs(chs as usize);
 
-    // Temp spool file for SEEK entries so RAM stays bounded regardless of duration.
-    let spool_path = aura_path.with_extension("aura.seek.tmp");
+    // Exclusive unique temp spool file in destination directory so user files are never clobbered.
+    let spool_dir = aura_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let stem = aura_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("aura");
+    let pid = std::process::id();
+    let (spool_file, spool_path) = {
+        let mut created = None;
+        for attempt in 0u64..64 {
+            let seq = SPOOL_SEQ.fetch_add(1, Ordering::Relaxed);
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let candidate =
+                spool_dir.join(format!(".{stem}.seek.{pid}.{seq}.{nanos}.{attempt}.tmp"));
+            match std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+            {
+                Ok(f) => {
+                    created = Some((f, candidate));
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("create seek spool: {e}")),
+            }
+        }
+        created.ok_or("failed to allocate unique seek spool file")?
+    };
     let spool_guard = SpoolGuard(spool_path.clone());
-    let mut seek_spool = BufWriter::with_capacity(
-        64 * 1024,
-        std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&spool_path)
-            .map_err(|e| format!("create seek spool: {e}"))?,
-    );
+    let mut seek_spool = BufWriter::with_capacity(64 * 1024, spool_file);
     let mut seek_entry_count = 0u64;
 
     let af = std::fs::OpenOptions::new()
@@ -2415,6 +2613,16 @@ pub fn encode_wav_to_aura_stream_with_meta(
         if let Some((k, p)) = opts.parity {
             if stripe_buf.is_empty() {
                 stripe_first = frame_idx;
+            }
+            let cur_stripe_bytes = stripe_buf.iter().try_fold(0u64, |acc, s| {
+                acc.checked_add(s.len() as u64)
+                    .ok_or("FEC stripe byte count overflow")
+            })?;
+            let next_stripe_bytes = cur_stripe_bytes
+                .checked_add(fpayload.len() as u64)
+                .ok_or("FEC stripe byte count overflow")?;
+            if next_stripe_bytes > MAX_STRIPE_BYTES {
+                return Err("FEC stripe exceeds bounded memory limit".into());
             }
             stripe_buf.push(fpayload);
             if stripe_buf.len() == k {

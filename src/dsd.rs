@@ -324,19 +324,46 @@ pub fn encode_dsd_chunk(buf: &DsdBuffer) -> Vec<u8> {
     out
 }
 
+/// Maximum channels accepted by the DSD1 chunk decoder.
+pub const MAX_DSD_CHANNELS: usize = 64;
+/// Maximum total decoded DSD byte output per `DSD1` chunk (`128 MiB` on WASM, `512 MiB` native).
+pub const MAX_DSD_OUTPUT_BYTES: usize = if cfg!(target_arch = "wasm32") {
+    128 * 1024 * 1024
+} else {
+    512 * 1024 * 1024
+};
+
 /// Decode and BLAKE3-verify a `DSD1` chunk payload back to exact 1-bit DSD bytes.
 pub fn decode_dsd_chunk(data: &[u8]) -> Result<DsdBuffer, &'static str> {
     let mut pos = 0usize;
     let sample_rate = read_u32_le(data, &mut pos)?;
+    if sample_rate == 0 {
+        return Err("invalid DSD1 sample rate");
+    }
     let ch_count = crate::bits::read_u16_le(data, &mut pos)? as usize;
+    if !(1..=MAX_DSD_CHANNELS).contains(&ch_count) {
+        return Err("DSD1 channel count out of range (must be 1..=64)");
+    }
     let total_bits = read_u64_le(data, &mut pos)?;
-    let ch_len = read_u64_le(data, &mut pos)? as usize;
-    if pos + 32 > data.len() {
+    let ch_len_u64 = read_u64_le(data, &mut pos)?;
+    let expected_ch_len_u64 = total_bits.div_ceil(8);
+    if ch_len_u64 != expected_ch_len_u64 {
+        return Err("DSD1 ch_len does not match ceil(total_bits / 8)");
+    }
+    let ch_len = usize::try_from(ch_len_u64).map_err(|_| "DSD1 channel length overflow")?;
+    let total_out = ch_count
+        .checked_mul(ch_len)
+        .ok_or("DSD1 decoded byte length overflow")?;
+    if total_out > MAX_DSD_OUTPUT_BYTES {
+        return Err("DSD1 decoded output exceeds resource limit");
+    }
+    let digest_end = pos.checked_add(32).ok_or("DSD1 header offset overflow")?;
+    if digest_end > data.len() {
         return Err("truncated DSD1 digest");
     }
     let mut expected = [0u8; 32];
-    expected.copy_from_slice(&data[pos..pos + 32]);
-    pos += 32;
+    expected.copy_from_slice(&data[pos..digest_end]);
+    pos = digest_end;
     if pos >= data.len() {
         return Err("truncated DSD1 mode");
     }
@@ -346,24 +373,38 @@ pub fn decode_dsd_chunk(data: &[u8]) -> Result<DsdBuffer, &'static str> {
     let mut channels = Vec::with_capacity(ch_count);
     match mode {
         MODE_RAW => {
-            if pos + ch_count * ch_len > data.len() {
+            let payload_end = pos
+                .checked_add(total_out)
+                .ok_or("DSD1 raw payload offset overflow")?;
+            if payload_end > data.len() {
                 return Err("truncated raw DSD1 payload");
             }
             for _ in 0..ch_count {
-                channels.push(data[pos..pos + ch_len].to_vec());
-                pos += ch_len;
+                let end = pos
+                    .checked_add(ch_len)
+                    .ok_or("DSD1 raw channel offset overflow")?;
+                channels.push(data[pos..end].to_vec());
+                pos = end;
             }
         }
         MODE_ARITH_O10 | MODE_ARITH_O10_XOR => {
+            if mode == MODE_ARITH_O10_XOR && ch_count != 2 {
+                return Err("DSD1 XOR mode requires exactly 2 channels");
+            }
             for _ in 0..ch_count {
-                let len = read_varint(data, &mut pos)? as usize;
-                if pos + len > data.len() {
+                let len_u64 = read_varint(data, &mut pos)?;
+                let len =
+                    usize::try_from(len_u64).map_err(|_| "DSD1 arithmetic length overflow")?;
+                let end = pos
+                    .checked_add(len)
+                    .ok_or("DSD1 arithmetic offset overflow")?;
+                if end > data.len() {
                     return Err("truncated DSD1 arithmetic payload");
                 }
-                channels.push(decode_o10(&data[pos..pos + len], ch_len));
-                pos += len;
+                channels.push(decode_o10(&data[pos..end], ch_len));
+                pos = end;
             }
-            if mode == MODE_ARITH_O10_XOR && ch_count == 2 {
+            if mode == MODE_ARITH_O10_XOR {
                 let ch0 = channels[0].clone();
                 for (dst, &a) in channels[1].iter_mut().zip(ch0.iter()) {
                     *dst ^= a;
@@ -371,6 +412,9 @@ pub fn decode_dsd_chunk(data: &[u8]) -> Result<DsdBuffer, &'static str> {
             }
         }
         _ => return Err("unknown DSD1 compression mode"),
+    }
+    if pos != data.len() {
+        return Err("trailing bytes in DSD1 payload");
     }
 
     let buf = DsdBuffer {

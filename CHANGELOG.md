@@ -3,6 +3,25 @@
 All notable changes to AURA are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.2.2] — 2026-12-23
+
+Hard-recheck remediation release closing all 10 findings (`R-01`–`R-10`) from the v0.2.1 full hard recheck:
+
+### Fixed
+- **`R-01` DSD1 allocation & arithmetic bounds (`src/dsd.rs`):** Validated `sample_rate > 0`, `1 <= ch_count <= 64` (before allocating `Vec::with_capacity`), `ch_len == total_bits.div_ceil(8)`, `checked_mul` total output against `MAX_DSD_OUTPUT_BYTES` (`128 MiB` WASM / `512 MiB` native), `usize::try_from` / `checked_add` for raw and arithmetic ranges, `MODE_ARITH_O10_XOR` channel count, and trailing payload rejection.
+- **`R-02` Overflow-safe FEC `K:P` validation & stripe byte cap (`src/fec.rs`, `src/container.rs`):** Added `validate_parity_params` (no addition: rejects `k == 0`, `p == 0`, `p > 16`, `k > 255 - p`) and `MAX_STRIPE_BYTES` (`64 MiB` WASM / `256 MiB` native), reused across `parse_parity_spec`, `FecStripe::build`, `encode_aura_with_options`, and `encode_wav_to_aura_stream_with_meta` (preventing `usize::MAX:1` release wrap-around and `p > 16` pre-stripe accumulation).
+- **`R-03` Full-decode track coverage & master agreement (`src/container.rs`):** `decode_aura` now enforces final `AFRM` frame count equals `TrackDesc.total_frames` and channel count matches `t.channels`; both `decode_aura` and `verify_aura_stream` enforce track-0 agreement with master `AHDR` fields.
+- **`R-04` Strict `END!` footer & EOF enforcement (`src/container.rs`):** `decode_aura`, `decode_dsd_aura`, `verify_aura_stream`, and `repair_aura_bytes` now require exact `48`-byte `END!` payload length and reject trailing bytes after `END!`.
+- **`R-05` Non-destructive exclusive `SEEK` spool file (`src/container.rs`):** Streaming encode now allocates a unique collision-resistant spool filename with `OpenOptions::create_new(true)` in the destination directory and only attaches `SpoolGuard` after creation succeeds.
+- **`R-06` Unified block-size validation (`src/container.rs`, `src/main.rs`):** Added `validate_block_size` (`16..=65536`) and enforced it at `encode_aura_with_options` (before mutating `doc`), `encode_wav_to_aura_stream_with_meta`, `cmd_encode`, and `cmd_bench`.
+- **`R-07` Strict RF64 `ds64` validation in both WAV parsers (`src/wav.rs`, `src/container.rs`):** Added shared `parse_ds64_chunk` (`>= 28` bytes, exact `tableLength * 12`, `riffSize >= dataSize`, duplicate rejection); removed the `parse_wav` fallback to remaining bytes and enforced `riffSize`, `dataSize`, and `sampleCount` consistency in both `parse_wav` and streaming encode.
+- **`R-08` Live playback peak-limiter policy (`src/spatial.rs`):** `render_document_live` now applies a stateful linked peak limiter capped at `opts.normalize_peak_db` (instant attack, ~80 ms release, strict post-release clamp so rising slopes cannot overshoot ceiling, non-finite samples zeroed).
+- **`R-09` Spatial, stem, keyframe & DRC metadata validation (`src/container.rs`):** Validated every decoded control float for finiteness and semantic intervals inside `decode_stems`, `decode_objects`, `decode_keyframes`, and `decode_drc`, plus `OBJM` keyframe `frame <= max_track_frames` in `decode_aura`.
+- **`R-10` Website `prefers-reduced-motion` accessibility (`docs/index.html`):** Gated JS click sparks, parallax `requestAnimationFrame`, `.tilt-card` 3D tilt, cursor ink trail, touch sway, and phone-motion listeners / iOS permission unlock on `matchMedia("(prefers-reduced-motion: reduce)")` (with live `change` listener, still zero toggle buttons).
+
+### Added
+- 9 regression tests (`r01`–`r09`) in `tests/integration.rs` covering every sign-off gate from the v0.2.1 hard recheck.
+
 ## [0.2.1] — 2026-12-23
 
 Security, integrity, spatial rendering, and honesty audit release resolving all 13 findings (`AUR-01`–`AUR-13`) and 3 hardening notes from the v0.2.0 technical audit:

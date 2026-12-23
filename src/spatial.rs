@@ -265,7 +265,7 @@ pub struct RenderOptions {
     pub solo_stems: Vec<String>,
     /// Selected DRC profile name (`reference`, `cinema`, `night`, or custom chunk name).
     pub profile_name: String,
-    /// Master headroom normalization (prevents clipping in integer output formats).
+    /// Master headroom ceiling in dBFS (static render normalizes whole-file peak; live render applies a linked peak limiter so samples never exceed the ceiling).
     pub normalize_peak_db: Option<f64>,
     /// Use overlap-add FFT HRIR convolution for binaural rendering (otherwise analytical ITD/ILD).
     pub use_fft_hrtf: bool,
@@ -1056,6 +1056,12 @@ where
         .iter()
         .find(|p| p.name.eq_ignore_ascii_case(&opts.profile_name));
     let mut drc_env = 0.0f64;
+    let lim_ceiling = opts
+        .normalize_peak_db
+        .filter(|db| db.is_finite())
+        .map(|db| 10.0f64.powf(db / 20.0));
+    let lim_rel_coeff = (-1.0f64 / (0.080 * sr as f64)).exp();
+    let mut lim_gain = 1.0f64;
 
     let (mut prev_yaw, mut prev_pitch, mut prev_roll) = pose_fn(0);
     if !prev_yaw.is_finite() {
@@ -1326,6 +1332,31 @@ where
 
         if let Some(profile) = drc_profile {
             apply_drc_profile_stateful(&mut block, sr, profile, &mut drc_env);
+        }
+
+        if let Some(ceiling) = lim_ceiling {
+            let n = block.first().map_or(0, Vec::len);
+            for i in 0..n {
+                let mut frame_peak = 0.0f64;
+                for ch in block.iter_mut().take(out_ch) {
+                    if !ch[i].is_finite() {
+                        ch[i] = 0.0;
+                    }
+                    let a = ch[i].abs();
+                    if a > frame_peak {
+                        frame_peak = a;
+                    }
+                }
+                let next_gain = 1.0 - (1.0 - lim_gain) * lim_rel_coeff;
+                lim_gain = if frame_peak > 1e-12 {
+                    next_gain.min(ceiling / frame_peak)
+                } else {
+                    next_gain
+                };
+                for ch in block.iter_mut().take(out_ch) {
+                    ch[i] *= lim_gain;
+                }
+            }
         }
 
         on_block(&block)?;

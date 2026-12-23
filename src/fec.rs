@@ -124,14 +124,15 @@ impl FecStripe {
         parity_count: usize,
     ) -> Result<Self, String> {
         let k = shards.len();
-        if k == 0 {
-            return Err("cannot build FEC stripe from zero shards".into());
-        }
-        if parity_count == 0 || parity_count > 16 {
-            return Err("parity_count must be in 1..=16".into());
-        }
-        if k + parity_count > 255 {
-            return Err("data_shards + parity_shards must be <= 255 in GF(2^8)".into());
+        validate_parity_params(k, parity_count)?;
+        let mut total_bytes = 0u64;
+        for s in shards {
+            total_bytes = total_bytes
+                .checked_add(s.len() as u64)
+                .ok_or("FEC stripe byte count overflow")?;
+            if total_bytes > MAX_STRIPE_BYTES {
+                return Err("FEC stripe exceeds bounded memory limit".into());
+            }
         }
 
         let shard_len = shards.iter().map(Vec::len).max().unwrap_or(0);
@@ -339,6 +340,23 @@ impl FecStripe {
     }
 }
 
+/// Maximum parity shards supported in a single RS stripe.
+pub const MAX_PARITY_SHARDS: usize = 16;
+/// Maximum total raw payload bytes held across one RS stripe (`64 MiB` WASM, `256 MiB` native).
+pub const MAX_STRIPE_BYTES: u64 = if cfg!(target_arch = "wasm32") {
+    64 * 1024 * 1024
+} else {
+    256 * 1024 * 1024
+};
+
+/// Overflow-safe validation for Reed-Solomon `(K, P)` parameters in `GF(2^8)`.
+pub fn validate_parity_params(k: usize, p: usize) -> Result<(), String> {
+    if k == 0 || p == 0 || p > MAX_PARITY_SHARDS || k > 255 - p {
+        return Err("parity requires 1 <= K, 1 <= P <= 16, K + P <= 255".into());
+    }
+    Ok(())
+}
+
 /// Parse `--parity K:P` (e.g. `16:2` = 2 parity frames per 16 audio frames).
 pub fn parse_parity_spec(s: &str) -> Result<(usize, usize), String> {
     let (ks, ps) = s
@@ -346,9 +364,7 @@ pub fn parse_parity_spec(s: &str) -> Result<(usize, usize), String> {
         .ok_or("invalid --parity spec (expected K:P, e.g. 16:2)")?;
     let k: usize = ks.parse().map_err(|_| "invalid K in --parity")?;
     let p: usize = ps.parse().map_err(|_| "invalid P in --parity")?;
-    if k == 0 || p == 0 || p > 16 || k + p > 255 {
-        return Err("parity requires 1 <= K, 1 <= P <= 16, K + P <= 255".into());
-    }
+    validate_parity_params(k, p)?;
     Ok((k, p))
 }
 

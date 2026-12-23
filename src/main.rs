@@ -5,8 +5,8 @@ use aura::blake3;
 use aura::codec::CompressionLevel;
 use aura::container::{
     decode_aura, decode_dsd_aura, encode_dsd_aura, encode_wav_to_aura_stream_with_meta,
-    read_aura_file, read_seek_slice, repair_aura_bytes, verify_aura_stream, write_aura_file_opts,
-    AuraDocument, EncodeOptions, Metadata, MAX_BLOCK_SIZE, MIN_BLOCK_SIZE,
+    read_aura_file, read_seek_slice, repair_aura_bytes, validate_block_size, verify_aura_stream,
+    write_aura_file_opts, AuraDocument, EncodeOptions, Metadata,
 };
 use aura::demo::{
     generate_float32_hot_master, generate_immersive_demo_scene, generate_music_stereo,
@@ -30,7 +30,7 @@ use std::time::Instant;
 
 fn print_usage() {
     eprintln!(
-        r#"AURA v0.2.1 (Bitstream v1.1) — Zero-Compromise Pure Lossless Audio Codec & 3D Container
+        r#"AURA v0.2.2 (Bitstream v1.1) — Zero-Compromise Pure Lossless Audio Codec & 3D Container
 
 USAGE:
   aura encode <in.wav> <out.aura> [--level fast|default|max] [--block-size N] [--threads N]
@@ -103,11 +103,7 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
         .map(|s| s.parse::<usize>().map_err(|_| "invalid --block-size"))
         .transpose()?
         .unwrap_or_else(|| level.default_block_size());
-    if !(MIN_BLOCK_SIZE..=MAX_BLOCK_SIZE).contains(&block_size) {
-        return Err(format!(
-            "invalid --block-size {block_size} (must be in {MIN_BLOCK_SIZE}..={MAX_BLOCK_SIZE})"
-        ));
-    }
+    validate_block_size(block_size)?;
     let parity = parse_flag(args, "--parity")
         .map(|s| parse_parity_spec(&s))
         .transpose()?;
@@ -853,6 +849,7 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
         .map(|s| s.parse::<usize>().map_err(|_| "invalid --block-size"))
         .transpose()?
         .unwrap_or_else(|| level.default_block_size());
+    validate_block_size(block_size)?;
 
     let tmp_dir = PathBuf::from("/tmp/aura_bench");
     fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
@@ -877,7 +874,7 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
     ];
 
     println!("==========================================================================================================");
-    println!("AURA v0.2.1 Multi-Threaded Lossless Benchmark (preset={:?}, block={}, dur={:.1}s, auto-threads)", level, block_size, dur);
+    println!("AURA v0.2.2 Multi-Threaded Lossless Benchmark (preset={:?}, block={}, dur={:.1}s, auto-threads)", level, block_size, dur);
     println!("Every .aura includes SEEK + PEAK + DRCP + per-frame BLAKE3-128 + master BLAKE3-256.");
     println!("==========================================================================================================");
     println!(
