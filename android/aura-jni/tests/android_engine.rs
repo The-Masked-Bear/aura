@@ -322,6 +322,148 @@ fn verify_encoder_doc_with_dsd1_in_meta_direct() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn streaming_flac_and_wav_real_world_edge_cases() {
+    let dir = tmp_dir("stream_edges");
+    let c_empty = CString::new("").unwrap();
+
+    // 1. Real 24-bit/96kHz stereo FLAC wrapped in ID3v2 header + Vorbis tags + RS(4:2) FEC
+    if PathBuf::from("/usr/bin/flac").exists() {
+        let orig = make_rich_pcm(96_000, SampleFormat::Int24, 2, 65_536);
+        let wav_p = dir.join("hires.wav");
+        let flac_p = dir.join("hires.flac");
+        let flac_id3_p = dir.join("hires_id3.flac");
+        let flac_zero_p = dir.join("hires_zero_total.flac");
+        let aura_out = dir.join("hires.aura");
+        write_wav(&wav_p, &orig).unwrap();
+        let st = Command::new("/usr/bin/flac")
+            .args([
+                "-f", "-s", "-8",
+                "-T", "TITLE=HiRes Streamed",
+                "-T", "ARTIST=Studio Master",
+                "-o",
+            ])
+            .arg(&flac_p)
+            .arg(&wav_p)
+            .status()
+            .unwrap();
+        assert!(st.success());
+
+        let flac_bytes = fs::read(&flac_p).unwrap();
+        // Wrap with ID3v2.3 header (10 + 16 = 26 bytes)
+        let mut id3_wrapped = Vec::with_capacity(26 + flac_bytes.len());
+        id3_wrapped.extend_from_slice(b"ID3\x03\x00\x00\x00\x00\x00\x10");
+        id3_wrapped.extend_from_slice(&[0u8; 16]);
+        id3_wrapped.extend_from_slice(&flac_bytes);
+        fs::write(&flac_id3_p, &id3_wrapped).unwrap();
+
+        assert_eq!(detect_source_format(&id3_wrapped).unwrap(), SourceKind::Flac);
+        let c_in = CString::new(flac_id3_p.to_str().unwrap()).unwrap();
+        let c_out = CString::new(aura_out.to_str().unwrap()).unwrap();
+        let conv = call_c(unsafe {
+            aura_jni_convert_file(c_in.as_ptr(), c_out.as_ptr(), 1, 4, 2, c_empty.as_ptr(), c_empty.as_ptr())
+        });
+        assert!(conv.contains(r#""ok":true"#) && conv.contains(r#""verified":true"#), "id3 flac failed: {conv}");
+        assert!(conv.contains(r#""title":"HiRes Streamed""#), "missing embedded title: {conv}");
+        assert!(conv.contains(r#""artist":"Studio Master""#), "missing embedded artist: {conv}");
+        let (doc, idx) = decode_aura(&fs::read(&aura_out).unwrap()).unwrap();
+        assert_eq!(doc.tracks_audio[&0].channels, orig.channels);
+        assert!(idx.peaks.is_some() && !idx.peaks.unwrap().bins.is_empty(), "missing PEAK waveform");
+        assert!(idx.fec_stripes > 0, "missing FEC stripes");
+
+        // Zero out total_samples in STREAMINFO (bytes 21..26) + append trailing zero/APE junk!
+        let mut zero_ts = flac_bytes.clone();
+        zero_ts[21] &= 0xF0;
+        zero_ts[22] = 0;
+        zero_ts[23] = 0;
+        zero_ts[24] = 0;
+        zero_ts[25] = 0;
+        zero_ts.extend_from_slice(b"\x00\x00\x00\x00TAGtrailing");
+        fs::write(&flac_zero_p, &zero_ts).unwrap();
+        let c_in0 = CString::new(flac_zero_p.to_str().unwrap()).unwrap();
+        let conv0 = call_c(unsafe {
+            aura_jni_convert_file(c_in0.as_ptr(), c_out.as_ptr(), 0, 0, 0, c_empty.as_ptr(), c_empty.as_ptr())
+        });
+        assert!(conv0.contains(r#""ok":true"#), "zero-total flac failed: {conv0}");
+        let (doc0, _) = decode_aura(&fs::read(&aura_out).unwrap()).unwrap();
+        assert_eq!(doc0.tracks_audio[&0].channels, orig.channels);
+    }
+
+    // 2. 8-bit unsigned PCM WAV (widened losslessly to Int16)
+    let u8_wav = dir.join("u8.wav");
+    let u8_aura = dir.join("u8.aura");
+    let raw8: Vec<u8> = (0..4096).map(|i| ((i * 7) & 0xFF) as u8).collect();
+    let mut w8 = Vec::new();
+    w8.extend_from_slice(b"RIFF");
+    w8.extend_from_slice(&(36u32 + raw8.len() as u32).to_le_bytes());
+    w8.extend_from_slice(b"WAVEfmt ");
+    w8.extend_from_slice(&16u32.to_le_bytes());
+    w8.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    w8.extend_from_slice(&1u16.to_le_bytes()); // mono
+    w8.extend_from_slice(&44_100u32.to_le_bytes());
+    w8.extend_from_slice(&44_100u32.to_le_bytes());
+    w8.extend_from_slice(&1u16.to_le_bytes());
+    w8.extend_from_slice(&8u16.to_le_bytes());
+    w8.extend_from_slice(b"data");
+    w8.extend_from_slice(&(raw8.len() as u32).to_le_bytes());
+    w8.extend_from_slice(&raw8);
+    fs::write(&u8_wav, &w8).unwrap();
+    let conv8 = call_c(unsafe {
+        aura_jni_convert_file(
+            CString::new(u8_wav.to_str().unwrap()).unwrap().as_ptr(),
+            CString::new(u8_aura.to_str().unwrap()).unwrap().as_ptr(),
+            0, 0, 0, c_empty.as_ptr(), c_empty.as_ptr(),
+        )
+    });
+    assert!(conv8.contains(r#""ok":true"#), "8-bit wav failed: {conv8}");
+    let (d8, _) = decode_aura(&fs::read(&u8_aura).unwrap()).unwrap();
+    for (i, &b) in raw8.iter().enumerate() {
+        assert_eq!(d8.tracks_audio[&0].channels[0][i], ((b as i16 - 128) << 8) as i64);
+    }
+
+    // 3. Odd-sized LIST/INFO + 18-byte fmt + data size = 0xFFFFFFFF recorder quirk
+    let quirk_wav = dir.join("quirk.wav");
+    let quirk_aura = dir.join("quirk.aura");
+    let mut wq_body = Vec::new();
+    wq_body.extend_from_slice(b"WAVEfmt ");
+    wq_body.extend_from_slice(&18u32.to_le_bytes());
+    wq_body.extend_from_slice(&1u16.to_le_bytes());
+    wq_body.extend_from_slice(&2u16.to_le_bytes());
+    wq_body.extend_from_slice(&48_000u32.to_le_bytes());
+    wq_body.extend_from_slice(&(48_000u32 * 4).to_le_bytes());
+    wq_body.extend_from_slice(&4u16.to_le_bytes());
+    wq_body.extend_from_slice(&16u16.to_le_bytes());
+    wq_body.extend_from_slice(&0u16.to_le_bytes()); // cbSize
+    let list = b"INFOINAM\x05\x00\x00\x00Song\x00";
+    wq_body.extend_from_slice(b"LIST");
+    wq_body.extend_from_slice(&(list.len() as u32).to_le_bytes());
+    wq_body.extend_from_slice(list);
+    if list.len() & 1 == 1 {
+        wq_body.push(0);
+    }
+    wq_body.extend_from_slice(b"data");
+    wq_body.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes()); // pipe/recorder unknown size
+    for i in 0..1024i16 {
+        wq_body.extend_from_slice(&i.to_le_bytes());
+        wq_body.extend_from_slice(&(-i).to_le_bytes());
+    }
+    let mut wq = Vec::new();
+    wq.extend_from_slice(b"RIFF");
+    wq.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    wq.extend_from_slice(&wq_body);
+    fs::write(&quirk_wav, &wq).unwrap();
+    let convq = call_c(unsafe {
+        aura_jni_convert_file(
+            CString::new(quirk_wav.to_str().unwrap()).unwrap().as_ptr(),
+            CString::new(quirk_aura.to_str().unwrap()).unwrap().as_ptr(),
+            1, 0, 0, c_empty.as_ptr(), c_empty.as_ptr(),
+        )
+    });
+    assert!(convq.contains(r#""ok":true"#), "quirk wav failed: {convq}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // --- minimal test container builders ---
 
 fn encode_f80_be(val: f64) -> [u8; 10] {

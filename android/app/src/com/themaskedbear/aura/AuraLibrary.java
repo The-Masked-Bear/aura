@@ -7,6 +7,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 
@@ -18,8 +19,11 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Manages the app-local .aura library, SAF content:// URI staging, and Downloads export.
@@ -203,7 +207,7 @@ public final class AuraLibrary {
         ContentResolver cr = ctx.getContentResolver();
         try (InputStream in = cr.openInputStream(uri);
              OutputStream out = new FileOutputStream(dst)) {
-            if (in == null) throw new Exception("Unable to open selected file stream.");
+            if (in == null) throw new Exception("Unable to open selected file stream (null InputStream).");
             byte[] buf = new byte[64 * 1024];
             int r;
             while ((r = in.read(buf)) >= 0) {
@@ -211,7 +215,93 @@ public final class AuraLibrary {
             }
             out.flush();
         }
+        if (dst.length() == 0) {
+            throw new Exception("Selected file is empty (0 bytes) — make sure it is downloaded locally.");
+        }
         return dst;
+    }
+
+    public String getMimeType(Uri uri) {
+        try {
+            String m = ctx.getContentResolver().getType(uri);
+            return m != null ? m : "unknown";
+        } catch (Exception e) {
+            return "unknown";
+        }
+    }
+
+    /** Fast 8-byte magic probe (`AURA\0\x01\0\0`) to recognize extensionless content:// URIs. */
+    public boolean isAuraUri(Uri uri) {
+        byte[] magic = new byte[]{ 'A', 'U', 'R', 'A', 0x00, 0x01, 0x00, 0x00 };
+        try (InputStream in = ctx.getContentResolver().openInputStream(uri)) {
+            if (in == null) return false;
+            byte[] head = new byte[8];
+            int got = 0;
+            while (got < 8) {
+                int r = in.read(head, got, 8 - got);
+                if (r < 0) return false;
+                got += r;
+            }
+            for (int i = 0; i < 8; i++) {
+                if (head[i] != magic[i]) return false;
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Recursively scan a SAF document tree for files matching the given lowercase extensions. */
+    public List<Uri> scanFolder(Uri treeUri, String[] exts, int maxFiles) {
+        List<Uri> found = new ArrayList<>();
+        ContentResolver cr = ctx.getContentResolver();
+        String rootDocId = DocumentsContract.getTreeDocumentId(treeUri);
+        Deque<String> queue = new ArrayDeque<>();
+        queue.add(rootDocId);
+        String[] cols = new String[]{
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+        };
+        int visitedDirs = 0;
+        while (!queue.isEmpty() && found.size() < maxFiles && visitedDirs < 120) {
+            String dirId = queue.poll();
+            visitedDirs++;
+            Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirId);
+            try (Cursor c = cr.query(childrenUri, cols, null, null, null)) {
+                if (c == null) continue;
+                while (c.moveToNext() && found.size() < maxFiles) {
+                    String docId = c.getString(0);
+                    String name = c.getString(1);
+                    String mime = c.getString(2);
+                    if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                        queue.add(docId);
+                    } else if (name != null) {
+                        String low = name.toLowerCase(Locale.US);
+                        for (String ext : exts) {
+                            if (low.endsWith(ext)) {
+                                found.add(DocumentsContract.buildDocumentUriUsingTree(treeUri, docId));
+                                break;
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        return found;
+    }
+
+    public void copyFileToUri(File src, Uri dstUri) throws Exception {
+        try (InputStream in = new FileInputStream(src);
+             OutputStream out = ctx.getContentResolver().openOutputStream(dstUri)) {
+            if (out == null) throw new Exception("Unable to open destination URI for writing.");
+            byte[] buf = new byte[64 * 1024];
+            int r;
+            while ((r = in.read(buf)) >= 0) {
+                out.write(buf, 0, r);
+            }
+            out.flush();
+        }
     }
 
     /** Export an .aura file into public Downloads/AURA (API 29+ MediaStore, else app external dir). */

@@ -2,6 +2,7 @@ package com.themaskedbear.aura;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
@@ -43,14 +44,22 @@ import java.util.UUID;
 /**
  * Single-activity neobrutalist Android app for AURA lossless conversion,
  * local 32-bit float playback (with 3D spatial head-tracking & DSD1 preview),
- * and BLAKE3 / Reed-Solomon verification & self-healing.
+ * BLAKE3 / Reed-Solomon verification & self-healing, and built-in GitHub Releases auto-update.
  */
 public class MainActivity extends Activity implements MediaPlaybackService.Listener, SensorEventListener {
     private static final int REQ_PICK_CONVERT = 101;
     private static final int REQ_PICK_PLAY = 102;
     private static final int REQ_PICK_VERIFY = 103;
     private static final int REQ_PICK_REPAIR = 104;
+    private static final int REQ_SCAN_CONVERT_DIR = 105;
+    private static final int REQ_SCAN_AURA_DIR = 106;
+    private static final int REQ_SAVE_AS = 107;
     private static final int REQ_NOTIF = 201;
+
+    private static final String[] LOSSLESS_EXTS = {
+            ".flac", ".wav", ".wave", ".rf64", ".aiff", ".aif", ".aifc", ".au", ".snd", ".dsf", ".dff"
+    };
+    private static final String[] AURA_EXTS = { ".aura" };
 
     private SharedPreferences prefs;
     private AuraLibrary library;
@@ -61,9 +70,20 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
     private int presetCode = 1; // 0=Fast, 1=Default, 2=Max
     private int parityK = 0;
     private int parityP = 0;
+    private boolean autoSaveDownloads = true;
     private final List<JSONObject> convertResults = new ArrayList<>();
     private String convertStatus = "";
     private boolean converting = false;
+
+    // Save-As pending source
+    private String pendingSaveAsPath = "";
+
+    // Auto-updater state
+    private AuraUpdater.UpdateInfo availableUpdate;
+    private File pendingInstallApk;
+    private String updateBannerText = "";
+    private boolean checkingUpdate = false;
+    private boolean downloadingUpdate = false;
 
     // Verify/Heal state
     private JSONObject verifyResult;
@@ -75,6 +95,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
     // Player & service state
     private MediaPlaybackService service;
     private boolean bound = false;
+    private String pendingPlayPath = "";
     private JSONObject nowInfo;
     private String nowPath = "";
     private String nowOutputMode = "32-bit Float AudioTrack";
@@ -101,6 +122,8 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
     private LinearLayout contentHost;
     private LinearLayout tabBar;
     private TextView themeBtn;
+    private TextView updateBtn;
+    private TextView updateBannerView;
     private BrutalViews.WaveformView waveformView;
     private BrutalViews.RadarView radarView;
     private TextView timeLabel;
@@ -118,6 +141,14 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
             service.setListener(MainActivity.this);
             binaural = service.isBinaural();
             drcProfile = service.getProfile();
+            if (!pendingPlayPath.isEmpty()) {
+                String p = pendingPlayPath;
+                pendingPlayPath = "";
+                try {
+                    startService(new Intent(MainActivity.this, MediaPlaybackService.class));
+                } catch (Exception ignored) {}
+                service.openAndPlay(p);
+            }
         }
 
         @Override
@@ -132,6 +163,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("aura_prefs", MODE_PRIVATE);
         darkMode = prefs.getBoolean("dark_mode", false);
+        autoSaveDownloads = prefs.getBoolean("auto_save_downloads", true);
         library = new AuraLibrary(this);
 
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
@@ -149,6 +181,12 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         bindService(svcIntent, conn, Context.BIND_AUTO_CREATE);
 
         handleIncomingIntent(getIntent());
+
+        // Silent background update check at most once every 6 hours
+        long lastCheck = prefs.getLong("last_update_check", 0L);
+        if (System.currentTimeMillis() - lastCheck > 6L * 60L * 60L * 1000L) {
+            checkUpdates(false);
+        }
     }
 
     @Override
@@ -166,6 +204,13 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         }
         if (bound && service != null) {
             service.setListener(this);
+        }
+        if (pendingInstallApk != null && pendingInstallApk.exists()
+                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && getPackageManager().canRequestPackageInstalls()) {
+            File apk = pendingInstallApk;
+            pendingInstallApk = null;
+            AuraUpdater.launchInstaller(this, apk);
         }
     }
 
@@ -217,22 +262,35 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(14), dp(12), dp(14), dp(8));
+        header.setPadding(dp(14), dp(12), dp(14), dp(6));
 
-        TextView brand = pill("AURA", BrutalViews.YELLOW, BrutalViews.BLACK, 18, true);
-        brand.setPadding(dp(12), dp(5), dp(12), dp(5));
+        TextView brand = pill("AURA", BrutalViews.YELLOW, BrutalViews.BLACK, 17, true);
+        brand.setPadding(dp(10), dp(5), dp(10), dp(5));
         header.addView(brand);
 
-        TextView ver = pill("v0.2.2", BrutalViews.CYAN, BrutalViews.BLACK, 11, true);
+        TextView ver = pill("v" + AuraUpdater.getCurrentVersion(this), BrutalViews.CYAN, BrutalViews.BLACK, 10.5f, true);
         LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        vlp.leftMargin = dp(8);
+        vlp.leftMargin = dp(6);
         header.addView(ver, vlp);
 
         View spacer = new View(this);
         header.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
 
-        themeBtn = pill(darkMode ? "LIGHT" : "DARK", cardBg(), fg(), 11, true);
+        updateBtn = pill("UPDATE", cardBg(), fg(), 10, true);
+        updateBtn.setOnClickListener(v -> {
+            if (availableUpdate != null && availableUpdate.isNewer) {
+                showUpdateDialog(availableUpdate);
+            } else {
+                checkUpdates(true);
+            }
+        });
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        ulp.rightMargin = dp(6);
+        header.addView(updateBtn, ulp);
+
+        themeBtn = pill(darkMode ? "LIGHT" : "DARK", cardBg(), fg(), 10, true);
         themeBtn.setOnClickListener(v -> {
             darkMode = !darkMode;
             prefs.edit().putBoolean("dark_mode", darkMode).apply();
@@ -240,11 +298,26 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
             themeBtn.setText(darkMode ? "LIGHT" : "DARK");
             styleBox(themeBtn, cardBg(), dp(2), dp(2));
             themeBtn.setTextColor(fg());
+            refreshUpdateButton();
             updateTabBar();
             renderTab();
         });
         header.addView(themeBtn);
         rootLayout.addView(header);
+
+        updateBannerView = new TextView(this);
+        updateBannerView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        updateBannerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        updateBannerView.setTextColor(BrutalViews.BLACK);
+        updateBannerView.setPadding(dp(12), dp(7), dp(12), dp(7));
+        updateBannerView.setGravity(Gravity.CENTER);
+        updateBannerView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        blp.leftMargin = dp(14);
+        blp.rightMargin = dp(14);
+        blp.bottomMargin = dp(6);
+        rootLayout.addView(updateBannerView, blp);
 
         // 3-tab brutalist navigation bar
         tabBar = new LinearLayout(this);
@@ -378,12 +451,32 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         artistInput = makeInput("Artist (optional)");
         cfg.addView(artistInput, topLp(6));
 
+        TextView autoSaveChip = chipButton(
+                autoSaveDownloads ? "AUTO-SAVE TO DOWNLOADS/AURA: ON" : "AUTO-SAVE TO DOWNLOADS/AURA: OFF",
+                autoSaveDownloads, BrutalViews.LIME);
+        autoSaveChip.setOnClickListener(v -> {
+            autoSaveDownloads = !autoSaveDownloads;
+            prefs.edit().putBoolean("auto_save_downloads", autoSaveDownloads).apply();
+            renderTab();
+        });
+        cfg.addView(autoSaveChip, topLp(10));
+
+        LinearLayout pickRow = new LinearLayout(this);
+        pickRow.setOrientation(LinearLayout.HORIZONTAL);
         Button pickBtn = makeButton(
-                converting ? "CONVERTING..." : "+ PICK LOSSLESS FILES",
-                BrutalViews.YELLOW, BrutalViews.BLACK, 14);
+                converting ? "CONVERTING..." : "+ PICK FILES",
+                BrutalViews.YELLOW, BrutalViews.BLACK, 12.5f);
         pickBtn.setEnabled(!converting);
         pickBtn.setOnClickListener(v -> openFilePicker(REQ_PICK_CONVERT, true));
-        cfg.addView(pickBtn, topLp(14));
+        pickRow.addView(pickBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f));
+
+        Button scanBtn = makeButton("SCAN FOLDER", BrutalViews.CYAN, BrutalViews.BLACK, 11.5f);
+        scanBtn.setEnabled(!converting);
+        scanBtn.setOnClickListener(v -> openFolderPicker(REQ_SCAN_CONVERT_DIR));
+        LinearLayout.LayoutParams sclp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        sclp.leftMargin = dp(8);
+        pickRow.addView(scanBtn, sclp);
+        cfg.addView(pickRow, topLp(12));
 
         if (!convertStatus.isEmpty()) {
             convertStatusView = bodyText(convertStatus, fg(), 12);
@@ -419,7 +512,9 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         card.addView(top);
 
         if (!ok) {
-            card.addView(bodyText(r.optString("error", "Conversion failed."), BrutalViews.CORAL, 12), topLp(8));
+            String diag = r.optString("diag", "");
+            String msg = r.optString("error", "Conversion failed.") + (diag.isEmpty() ? "" : "\n[" + diag + "]");
+            card.addView(bodyText(msg, BrutalViews.CORAL, 12), topLp(8));
             return card;
         }
 
@@ -430,11 +525,13 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         int fec = r.optInt("fecStripes", 0);
         String hash = r.optString("blake3", "");
         String outPath = r.optString("outputPath", "");
+        String savedDest = r.optString("savedTo", "");
 
         String stats = srcFmt
                 + "\nSize: " + AuraLibrary.fmtBytes(inB) + " → " + AuraLibrary.fmtBytes(outB)
                 + String.format(" (%.1f%% of raw PCM)", ratio)
-                + (fec > 0 ? "  ·  FEC: " + fec + " stripes" : "");
+                + (fec > 0 ? "  ·  FEC: " + fec + " stripes" : "")
+                + (savedDest.isEmpty() ? "" : "\nSaved: " + savedDest);
         TextView stv = bodyText(stats, fg(), 11.5f);
         stv.setTypeface(Typeface.MONOSPACE);
         card.addView(stv, topLp(8));
@@ -448,15 +545,21 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
 
         LinearLayout acts = new LinearLayout(this);
         acts.setOrientation(LinearLayout.HORIZONTAL);
-        Button playB = makeButton("PLAY", BrutalViews.CYAN, BrutalViews.BLACK, 12);
+        Button playB = makeButton("PLAY", BrutalViews.CYAN, BrutalViews.BLACK, 11.5f);
         playB.setOnClickListener(v -> playLocalFile(outPath));
-        acts.addView(playB, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        acts.addView(playB, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f));
 
-        Button saveB = makeButton("SAVE TO DOWNLOADS", BrutalViews.YELLOW, BrutalViews.BLACK, 11);
+        Button saveB = makeButton("DOWNLOADS", BrutalViews.YELLOW, BrutalViews.BLACK, 10.5f);
         saveB.setOnClickListener(v -> exportFile(outPath, new File(outPath).getName()));
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f);
-        slp.leftMargin = dp(8);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f);
+        slp.leftMargin = dp(6);
         acts.addView(saveB, slp);
+
+        Button saveAsB = makeButton("SAVE AS", cardBg(), fg(), 10.5f);
+        saveAsB.setOnClickListener(v -> launchSaveAs(outPath, new File(outPath).getName()));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.95f);
+        alp.leftMargin = dp(6);
+        acts.addView(saveAsB, alp);
         card.addView(acts, topLp(10));
         return card;
     }
@@ -473,9 +576,18 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
             np.addView(bodyText(
                     "Open any .aura file from your phone or pick a converted track below. Plays PCM & 3D spatial/HOA/stems via 32-bit float AudioTrack, and 1-bit DSD1 via PCM preview.",
                     mutedFg(), 12), topLp(4));
-            Button openBtn = makeButton("OPEN .AURA FILE", BrutalViews.CYAN, BrutalViews.BLACK, 13);
+            LinearLayout openRow = new LinearLayout(this);
+            openRow.setOrientation(LinearLayout.HORIZONTAL);
+            Button openBtn = makeButton("OPEN .AURA FILE", BrutalViews.CYAN, BrutalViews.BLACK, 12);
             openBtn.setOnClickListener(v -> openFilePicker(REQ_PICK_PLAY, false));
-            np.addView(openBtn, topLp(12));
+            openRow.addView(openBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f));
+
+            Button scanAuraBtn = makeButton("SCAN FOLDER", BrutalViews.YELLOW, BrutalViews.BLACK, 11.5f);
+            scanAuraBtn.setOnClickListener(v -> openFolderPicker(REQ_SCAN_AURA_DIR));
+            LinearLayout.LayoutParams salp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            salp.leftMargin = dp(8);
+            openRow.addView(scanAuraBtn, salp);
+            np.addView(openRow, topLp(12));
         } else {
             boolean isDsd = nowInfo.optBoolean("isDsd", false);
             String title = nowInfo.optString("title", "");
@@ -679,7 +791,15 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         // Local library card
         List<AuraLibrary.TrackEntry> items = library.load();
         LinearLayout libCard = makeCard(cardBg(), true);
-        libCard.addView(sectionTitle("LOCAL LIBRARY (" + items.size() + ")"));
+        LinearLayout libHead = new LinearLayout(this);
+        libHead.setOrientation(LinearLayout.HORIZONTAL);
+        libHead.setGravity(Gravity.CENTER_VERTICAL);
+        libHead.addView(sectionTitle("LOCAL LIBRARY (" + items.size() + ")"),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView scanLib = pill("+ SCAN", BrutalViews.YELLOW, BrutalViews.BLACK, 10, true);
+        scanLib.setOnClickListener(v -> openFolderPicker(REQ_SCAN_AURA_DIR));
+        libHead.addView(scanLib);
+        libCard.addView(libHead);
         if (items.isEmpty()) {
             libCard.addView(bodyText("No tracks yet. Convert a lossless file or open an .aura file to build your library.", mutedFg(), 12), topLp(6));
         } else {
@@ -845,29 +965,77 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
         if (multi) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        startActivityForResult(i, reqCode);
+        try {
+            startActivityForResult(i, reqCode);
+        } catch (Throwable t) {
+            toast("No file picker available: " + t.getMessage());
+        }
+    }
+
+    private void openFolderPicker(int reqCode) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivityForResult(i, reqCode);
+        } catch (Throwable t) {
+            toast("No folder picker available: " + t.getMessage());
+        }
+    }
+
+    private void launchSaveAs(String srcPath, String defaultName) {
+        pendingSaveAsPath = srcPath;
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/octet-stream");
+        i.putExtra(Intent.EXTRA_TITLE, defaultName.endsWith(".aura") ? defaultName : defaultName + ".aura");
+        try {
+            startActivityForResult(i, REQ_SAVE_AS);
+        } catch (Throwable t) {
+            toast("Save dialog error: " + t.getMessage());
+        }
     }
 
     private void handleIncomingIntent(Intent intent) {
         if (intent == null || intent.getAction() == null) return;
         String act = intent.getAction();
         if (Intent.ACTION_VIEW.equals(act) && intent.getData() != null) {
-            Uri uri = intent.getData();
-            String name = library.getDisplayName(uri);
-            if (name.toLowerCase().endsWith(".aura")) {
-                importAndPlayUri(uri);
-            } else {
-                List<Uri> list = new ArrayList<>();
-                list.add(uri);
+            routeIncomingUri(intent.getData());
+        } else if (Intent.ACTION_SEND.equals(act)) {
+            Uri uri = getStreamUriCompat(intent);
+            if (uri != null) routeIncomingUri(uri);
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(act)) {
+            ArrayList<Uri> uris = getStreamUriListCompat(intent);
+            if (uris != null && !uris.isEmpty()) {
                 activeTab = 0;
                 updateTabBar();
-                startBatchConvert(list);
+                startBatchConvert(uris);
             }
-        } else if (Intent.ACTION_SEND.equals(act)) {
-            Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-            if (uri != null) {
-                String name = library.getDisplayName(uri);
-                if (name.toLowerCase().endsWith(".aura")) {
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private Uri getStreamUriCompat(Intent intent) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+        }
+        return intent.getParcelableExtra(Intent.EXTRA_STREAM);
+    }
+
+    @SuppressWarnings("deprecation")
+    private ArrayList<Uri> getStreamUriListCompat(Intent intent) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class);
+        }
+        return intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+    }
+
+    /** Probe magic bytes first so extensionless content:// URIs open directly in the Player. */
+    private void routeIncomingUri(Uri uri) {
+        String name = library.getDisplayName(uri);
+        new Thread(() -> {
+            boolean isAura = name.toLowerCase().endsWith(".aura") || library.isAuraUri(uri);
+            runOnUiThread(() -> {
+                if (isAura) {
                     importAndPlayUri(uri);
                 } else {
                     List<Uri> list = new ArrayList<>();
@@ -876,15 +1044,8 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
                     updateTabBar();
                     startBatchConvert(list);
                 }
-            }
-        } else if (Intent.ACTION_SEND_MULTIPLE.equals(act)) {
-            ArrayList<Uri> uris = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
-            if (uris != null && !uris.isEmpty()) {
-                activeTab = 0;
-                updateTabBar();
-                startBatchConvert(uris);
-            }
-        }
+            });
+        }, "aura-route-uri").start();
     }
 
     @Override
@@ -901,6 +1062,66 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
                 uris.add(data.getData());
             }
             if (!uris.isEmpty()) startBatchConvert(uris);
+        } else if (reqCode == REQ_SCAN_CONVERT_DIR && data.getData() != null) {
+            final Uri tree = data.getData();
+            toast("Scanning folder for lossless audio...");
+            new Thread(() -> {
+                List<Uri> found = library.scanFolder(tree, LOSSLESS_EXTS, 200);
+                runOnUiThread(() -> {
+                    if (found.isEmpty()) {
+                        toast("No WAV/FLAC/AIFF/AU/DSF/DFF files found in that folder.");
+                    } else {
+                        toast("Found " + found.size() + " lossless file(s). Converting...");
+                        startBatchConvert(found);
+                    }
+                });
+            }, "aura-scan-lossless").start();
+        } else if (reqCode == REQ_SCAN_AURA_DIR && data.getData() != null) {
+            final Uri tree = data.getData();
+            toast("Scanning folder for .aura tracks...");
+            new Thread(() -> {
+                List<Uri> found = library.scanFolder(tree, AURA_EXTS, 200);
+                int added = 0;
+                String firstPath = "";
+                for (Uri u : found) {
+                    try {
+                        String nm = library.getDisplayName(u);
+                        File dst = library.uniqueAuraFile(nm);
+                        library.copyUriToFile(u, dst);
+                        JSONObject info = new JSONObject(AuraNative.inspectFile(dst.getAbsolutePath()));
+                        if (info.optBoolean("ok", false)) {
+                            addTrackToLibrary(dst, nm, info);
+                            if (firstPath.isEmpty()) firstPath = dst.getAbsolutePath();
+                            added++;
+                        } else {
+                            dst.delete();
+                        }
+                    } catch (Throwable ignored) {}
+                }
+                final int count = added;
+                final String playFirst = firstPath;
+                runOnUiThread(() -> {
+                    renderTab();
+                    if (count == 0) {
+                        toast("No valid .aura files found in that folder.");
+                    } else {
+                        toast("Imported " + count + " .aura track(s).");
+                        if (nowInfo == null && !playFirst.isEmpty()) playLocalFile(playFirst);
+                    }
+                });
+            }, "aura-scan-aura").start();
+        } else if (reqCode == REQ_SAVE_AS && data.getData() != null && !pendingSaveAsPath.isEmpty()) {
+            final String src = pendingSaveAsPath;
+            pendingSaveAsPath = "";
+            final Uri dst = data.getData();
+            new Thread(() -> {
+                try {
+                    library.copyFileToUri(new File(src), dst);
+                    runOnUiThread(() -> toast("Saved .aura copy cleanly!"));
+                } catch (Throwable t) {
+                    runOnUiThread(() -> toast("Save failed: " + t.getMessage()));
+                }
+            }).start();
         } else if (reqCode == REQ_PICK_PLAY && data.getData() != null) {
             importAndPlayUri(data.getData());
         } else if (reqCode == REQ_PICK_VERIFY && data.getData() != null) {
@@ -908,6 +1129,27 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         } else if (reqCode == REQ_PICK_REPAIR && data.getData() != null) {
             runVerifyUri(data.getData(), true);
         }
+    }
+
+    private void addTrackToLibrary(File file, String displayName, JSONObject info) {
+        AuraLibrary.TrackEntry te = new AuraLibrary.TrackEntry();
+        te.id = UUID.randomUUID().toString();
+        String t = info.optString("title", "");
+        te.title = t.isEmpty() ? AuraLibrary.sanitizeBaseName(displayName) : t;
+        te.artist = info.optString("artist", "");
+        te.filePath = file.getAbsolutePath();
+        te.sourceFormat = info.optString("sourceFormat", info.optString("format", "AURA"));
+        te.sampleRate = info.optInt("sampleRate", 0);
+        te.bitsPerSample = info.optInt("bitsPerSample", 0);
+        te.channels = info.optInt("channels", 2);
+        te.duration = info.optDouble("duration", 0.0);
+        te.fileSize = info.optLong("outputBytes", file.length());
+        te.rawBytes = info.optLong("rawBytes", 0);
+        te.isDsd = info.optBoolean("isDsd", false);
+        te.fecStripes = info.optInt("fecStripes", 0);
+        te.blake3 = info.optString("blake3", "");
+        te.addedAt = System.currentTimeMillis();
+        library.upsert(te);
     }
 
     private void startBatchConvert(List<Uri> uris) {
@@ -920,6 +1162,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         final int lvl = presetCode;
         final int pk = parityK;
         final int pp = parityP;
+        final boolean doAutoSave = autoSaveDownloads;
         converting = true;
         convertStatus = "Queued " + uris.size() + " file(s)...";
         renderTab();
@@ -929,6 +1172,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
             for (int i = 0; i < uris.size(); i++) {
                 Uri uri = uris.get(i);
                 String displayName = library.getDisplayName(uri);
+                String mime = library.getMimeType(uri);
                 final int idx = i + 1;
                 final int total = uris.size();
                 runOnUiThread(() -> {
@@ -939,8 +1183,10 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
                 File staged = new File(library.getStagingDir(), "in_" + UUID.randomUUID().toString());
                 File outAura = library.uniqueAuraFile(displayName);
                 JSONObject res;
+                long copiedBytes = 0;
                 try {
                     library.copyUriToFile(uri, staged);
+                    copiedBytes = staged.length();
                     String raw = AuraNative.convertFile(
                             staged.getAbsolutePath(),
                             outAura.getAbsolutePath(),
@@ -949,35 +1195,32 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
                     res = new JSONObject(raw);
                     res.put("fileName", displayName);
                     res.put("outputPath", outAura.getAbsolutePath());
+                    res.put("diag", AuraLibrary.fmtBytes(copiedBytes) + " · " + mime);
                     if (res.optBoolean("ok", false)) {
                         okCount++;
-                        AuraLibrary.TrackEntry te = new AuraLibrary.TrackEntry();
-                        te.id = UUID.randomUUID().toString();
-                        te.title = overrideTitle.isEmpty() ? AuraLibrary.sanitizeBaseName(displayName) : overrideTitle;
-                        te.artist = overrideArtist;
-                        te.filePath = outAura.getAbsolutePath();
-                        te.sourceFormat = res.optString("sourceFormat", "AURA");
-                        te.sampleRate = res.optInt("sampleRate", 0);
-                        te.bitsPerSample = res.optInt("bitsPerSample", 0);
-                        te.channels = res.optInt("channels", 2);
-                        te.duration = res.optDouble("duration", 0.0);
-                        te.fileSize = res.optLong("outputBytes", outAura.length());
-                        te.rawBytes = res.optLong("rawBytes", 0);
-                        te.isDsd = res.optBoolean("isDsd", false);
-                        te.fecStripes = res.optInt("fecStripes", 0);
-                        te.blake3 = res.optString("blake3", "");
-                        te.addedAt = System.currentTimeMillis();
-                        library.upsert(te);
+                        if (!overrideTitle.isEmpty()) res.put("title", overrideTitle);
+                        if (!overrideArtist.isEmpty()) res.put("artist", overrideArtist);
+                        addTrackToLibrary(outAura, displayName, res);
+                        if (doAutoSave) {
+                            try {
+                                String saved = library.exportToDownloads(outAura, outAura.getName());
+                                res.put("savedTo", saved);
+                            } catch (Throwable se) {
+                                res.put("savedTo", "App library (Downloads export failed: " + se.getMessage() + ")");
+                            }
+                        }
                     } else {
                         if (outAura.exists()) outAura.delete();
                     }
-                } catch (Exception e) {
+                } catch (Throwable t) {
                     if (outAura.exists()) outAura.delete();
                     res = new JSONObject();
                     try {
                         res.put("ok", false);
                         res.put("fileName", displayName);
-                        res.put("error", e.getMessage());
+                        res.put("diag", AuraLibrary.fmtBytes(copiedBytes) + " · " + mime);
+                        res.put("error", t.getClass().getSimpleName() + ": "
+                                + (t.getMessage() != null ? t.getMessage() : "unknown error"));
                     } catch (Exception ignored) {}
                 } finally {
                     if (staged.exists()) staged.delete();
@@ -1012,26 +1255,9 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
                     runOnUiThread(() -> toast("Invalid .aura file: " + info.optString("error", "bad file")));
                     return;
                 }
-                AuraLibrary.TrackEntry te = new AuraLibrary.TrackEntry();
-                te.id = UUID.randomUUID().toString();
-                String t = info.optString("title", "");
-                te.title = t.isEmpty() ? AuraLibrary.sanitizeBaseName(name) : t;
-                te.artist = info.optString("artist", "");
-                te.filePath = dst.getAbsolutePath();
-                te.sourceFormat = info.optString("format", "AURA");
-                te.sampleRate = info.optInt("sampleRate", 0);
-                te.bitsPerSample = info.optInt("bitsPerSample", 0);
-                te.channels = info.optInt("channels", 2);
-                te.duration = info.optDouble("duration", 0.0);
-                te.fileSize = dst.length();
-                te.rawBytes = info.optLong("rawBytes", 0);
-                te.isDsd = info.optBoolean("isDsd", false);
-                te.fecStripes = info.optInt("fecStripes", 0);
-                te.blake3 = info.optString("blake3", "");
-                te.addedAt = System.currentTimeMillis();
-                library.upsert(te);
+                addTrackToLibrary(dst, name, info);
                 runOnUiThread(() -> playLocalFile(dst.getAbsolutePath()));
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 runOnUiThread(() -> toast("Error opening file: " + e.getMessage()));
             }
         }, "aura-import-play").start();
@@ -1047,8 +1273,128 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         if (bound && service != null) {
             service.openAndPlay(path);
         } else {
-            toast("Audio service starting — tap Play again.");
+            // Cold-start from "Open with": queue path and auto-play the instant onServiceConnected fires!
+            pendingPlayPath = path;
+            toast("Starting AURA audio engine...");
         }
+    }
+
+    // =========================================================================
+    // AUTO-UPDATER (GitHub Releases + SHA-256 verification)
+    // =========================================================================
+
+    private void refreshUpdateButton() {
+        if (updateBtn == null) return;
+        if (availableUpdate != null && availableUpdate.isNewer) {
+            updateBtn.setText("UPDATE v" + availableUpdate.version);
+            updateBtn.setTextColor(BrutalViews.BLACK);
+            styleBox(updateBtn, BrutalViews.LIME, dp(2), dp(2));
+        } else if (checkingUpdate) {
+            updateBtn.setText("CHECKING...");
+            updateBtn.setTextColor(fg());
+            styleBox(updateBtn, cardBg(), dp(2), dp(2));
+        } else {
+            updateBtn.setText("UPDATE");
+            updateBtn.setTextColor(fg());
+            styleBox(updateBtn, cardBg(), dp(2), dp(2));
+        }
+    }
+
+    private void setUpdateBanner(String msg, int bg) {
+        updateBannerText = msg;
+        if (updateBannerView == null) return;
+        if (msg == null || msg.isEmpty()) {
+            updateBannerView.setVisibility(View.GONE);
+        } else {
+            updateBannerView.setText(msg);
+            updateBannerView.setTextColor(BrutalViews.BLACK);
+            styleBox(updateBannerView, bg, dp(2), dp(2));
+            updateBannerView.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void checkUpdates(boolean userInitiated) {
+        if (checkingUpdate || downloadingUpdate) return;
+        checkingUpdate = true;
+        refreshUpdateButton();
+        prefs.edit().putLong("last_update_check", System.currentTimeMillis()).apply();
+        AuraUpdater.checkForUpdate(this, (info, err) -> runOnUiThread(() -> {
+            checkingUpdate = false;
+            if (err != null) {
+                refreshUpdateButton();
+                if (userInitiated) toast("Update check failed: " + err);
+                return;
+            }
+            availableUpdate = info;
+            refreshUpdateButton();
+            if (info.isNewer) {
+                setUpdateBanner("NEW UPDATE v" + info.version + " AVAILABLE — TAP UPDATE", BrutalViews.LIME);
+                updateBannerView.setOnClickListener(v -> showUpdateDialog(info));
+                if (userInitiated) showUpdateDialog(info);
+            } else if (userInitiated) {
+                toast("You're on the latest version (v" + AuraUpdater.getCurrentVersion(this) + ").");
+            }
+        }));
+    }
+
+    private void showUpdateDialog(AuraUpdater.UpdateInfo info) {
+        String msg = "Installed: v" + AuraUpdater.getCurrentVersion(this)
+                + "\nLatest: v" + info.version + " (" + AuraLibrary.fmtBytes(info.sizeBytes) + ")"
+                + (info.notes == null || info.notes.isEmpty() ? "" : "\n\n" + info.notes)
+                + "\n\nVerified via SHA-256 before launching Android's installer.";
+        new AlertDialog.Builder(this)
+                .setTitle("AURA Update Available")
+                .setMessage(msg)
+                .setPositiveButton("Download & Install", (d, w) -> startUpdateDownload(info))
+                .setNeutralButton("Open Release", (d, w) -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(info.releaseUrl)));
+                    } catch (Exception ignored) {}
+                })
+                .setNegativeButton("Later", null)
+                .show();
+    }
+
+    private void startUpdateDownload(AuraUpdater.UpdateInfo info) {
+        if (downloadingUpdate) return;
+        downloadingUpdate = true;
+        setUpdateBanner("Preparing update v" + info.version + "...", BrutalViews.YELLOW);
+        AuraUpdater.downloadAndVerify(this, info, new AuraUpdater.DownloadCallback() {
+            @Override
+            public void onProgress(long downloaded, long total, String stage) {
+                runOnUiThread(() -> {
+                    String pct = total > 0 ? (" " + Math.min(100, (int) (downloaded * 100 / total)) + "%") : "";
+                    setUpdateBanner(stage + pct + " (" + AuraLibrary.fmtBytes(downloaded) + ")", BrutalViews.YELLOW);
+                });
+            }
+
+            @Override
+            public void onReady(File apkFile, String sha256Hex) {
+                runOnUiThread(() -> {
+                    downloadingUpdate = false;
+                    setUpdateBanner("SHA-256 OK — Opening installer...", BrutalViews.LIME);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                            && !getPackageManager().canRequestPackageInstalls()) {
+                        pendingInstallApk = apkFile;
+                        toast("Enable 'Allow from this source' for AURA to finish updating.");
+                    }
+                    try {
+                        AuraUpdater.launchInstaller(MainActivity.this, apkFile);
+                    } catch (Throwable t) {
+                        setUpdateBanner("Installer error: " + t.getMessage(), BrutalViews.CORAL);
+                    }
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                runOnUiThread(() -> {
+                    downloadingUpdate = false;
+                    setUpdateBanner(message, BrutalViews.CORAL);
+                    toast(message);
+                });
+            }
+        });
     }
 
     private void runVerifyUri(Uri uri, boolean doRepair) {

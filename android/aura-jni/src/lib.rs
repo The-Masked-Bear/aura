@@ -3,21 +3,23 @@
 
 pub mod import;
 pub mod player;
+pub mod stream_import;
 
 use aura::blake3;
 use aura::codec::CompressionLevel;
 use aura::container::{
-    decode_aura, decode_dsd_aura, encode_aura_with_options, encode_dsd_aura,
-    encode_wav_to_aura_stream_with_meta, repair_aura_bytes, verify_aura_stream, AuraDocument,
-    EncodeOptions, Metadata,
+    decode_aura, decode_dsd_aura, encode_dsd_aura, repair_aura_bytes, verify_aura_stream,
+    EncodeOptions,
 };
 use import::{import_audio_bytes, ImportedAudio};
 use player::{build_pcm_json, json_escape, PlayerSession};
 use std::ffi::{CStr, CString};
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::os::raw::c_char;
 use std::path::Path;
 use std::sync::Mutex;
+use stream_import::{stream_convert_flac_file, stream_convert_wav_file, stream_write_buffer};
 
 static ACTIVE_PLAYER: Mutex<Option<PlayerSession>> = Mutex::new(None);
 
@@ -45,8 +47,32 @@ pub unsafe extern "C" fn aura_jni_free_str(ptr: *mut c_char) {
     }
 }
 
+fn format_stream_stats(input_size: u64, st: &stream_import::StreamConvertStats) -> String {
+    let ratio = if st.raw_bytes > 0 {
+        (st.output_bytes as f64 / st.raw_bytes as f64) * 100.0
+    } else {
+        100.0
+    };
+    format!(
+        r#"{{"ok":true,"isDsd":false,"sourceFormat":"{}","sampleRate":{},"bitsPerSample":{},"channels":{},"duration":{:.3},"inputBytes":{},"outputBytes":{},"rawBytes":{},"ratioPct":{:.2},"fecStripes":{},"verified":true,"title":"{}","artist":"{}","blake3":"{}"}}"#,
+        json_escape(&st.source_label),
+        st.sample_rate,
+        st.bits_per_sample,
+        st.channels,
+        st.duration,
+        input_size,
+        st.output_bytes,
+        st.raw_bytes,
+        ratio,
+        st.fec_stripes,
+        json_escape(&st.title),
+        json_escape(&st.artist),
+        blake3::to_hex(&st.master_hash)
+    )
+}
+
 /// Convert any supported lossless/uncompressed audio file to `.aura` and verify it bit-exact.
-/// Rejects lossy files cleanly by magic bytes.
+/// Uses bounded-RAM (< 4 MiB) streaming for ALL WAV/RF64 and FLAC files.
 #[no_mangle]
 pub unsafe extern "C" fn aura_jni_convert_file(
     in_path: *const c_char,
@@ -75,62 +101,64 @@ pub unsafe extern "C" fn aura_jni_convert_file(
     let opts = EncodeOptions {
         level,
         parity,
-        threads: 0,
+        threads: 1,
     };
 
     let res = (|| -> Result<String, String> {
         let in_meta = fs::metadata(inp).map_err(|e| format!("Cannot stat input file: {e}"))?;
         let input_size = in_meta.len();
 
-        // Peek header to detect format & use bounded-RAM streaming for large WAV/RF64 files!
-        let mut head = [0u8; 64];
-        let n_head = {
-            use std::io::Read;
+        // Stream-peek header (including skipping optional ID3v2 headers before fLaC!)
+        let (is_wav, is_flac) = {
             let mut f = fs::File::open(inp).map_err(|e| format!("Cannot open input: {e}"))?;
-            f.read(&mut head).map_err(|e| format!("Cannot read input: {e}"))?
-        };
-        let is_wav_stream = n_head >= 12
-            && (&head[0..4] == b"RIFF" || &head[0..4] == b"RF64")
-            && &head[8..12] == b"WAVE"
-            && input_size > 128 * 1024 * 1024;
-
-        let mut meta = Metadata::default();
-        if !title_s.is_empty() {
-            meta.set("title", title_s);
-        }
-        if !artist_s.is_empty() {
-            meta.set("artist", artist_s);
-        }
-
-        if is_wav_stream {
-            let meta_opt = if meta.tags.is_empty() { None } else { Some(&meta) };
-            let (raw_bytes, out_size, master_hash) = encode_wav_to_aura_stream_with_meta(
-                inp,
-                outp,
-                &opts,
-                level.default_block_size(),
-                meta_opt,
-            )?;
-            let (_chunks, _frames, fec_stripes, verified_hash) = verify_aura_stream(outp)?;
-            if verified_hash != master_hash {
-                return Err("Post-encode streaming hash mismatch!".into());
+            let mut head = [0u8; 64];
+            let n = f.read(&mut head).map_err(|e| format!("Cannot read input: {e}"))?;
+            let wav = n >= 12
+                && (&head[0..4] == b"RIFF" || &head[0..4] == b"RF64")
+                && &head[8..12] == b"WAVE";
+            let mut flac = n >= 4 && &head[0..4] == b"fLaC";
+            if !flac && n >= 10 && &head[0..3] == b"ID3" {
+                let mut off = 0u64;
+                let mut cur = [0u8; 10];
+                cur.copy_from_slice(&head[0..10]);
+                for _ in 0..8 {
+                    if &cur[0..3] != b"ID3" {
+                        break;
+                    }
+                    let step = stream_import::skip_id3v2_offset(&cur) as u64;
+                    if step == 0 {
+                        break;
+                    }
+                    off = off.saturating_add(step);
+                    if f.seek(SeekFrom::Start(off)).is_err() {
+                        break;
+                    }
+                    let mut m4 = [0u8; 4];
+                    if f.read_exact(&mut m4).is_ok() && &m4 == b"fLaC" {
+                        flac = true;
+                        break;
+                    }
+                    if f.seek(SeekFrom::Start(off)).is_err() || f.read_exact(&mut cur).is_err() {
+                        break;
+                    }
+                }
             }
-            let ratio = if raw_bytes > 0 {
-                (out_size as f64 / raw_bytes as f64) * 100.0
-            } else {
-                100.0
-            };
-            return Ok(format!(
-                r#"{{"ok":true,"isDsd":false,"sourceFormat":"WAV/RF64 (streamed)","inputBytes":{},"outputBytes":{},"rawBytes":{},"ratioPct":{:.2},"fecStripes":{},"verified":true,"blake3":"{}"}}"#,
-                input_size,
-                out_size,
-                raw_bytes,
-                ratio,
-                fec_stripes,
-                blake3::to_hex(&master_hash)
-            ));
+            (wav, flac)
+        };
+
+        // 1. Bounded-RAM streaming for ALL WAV / RF64 files (any size, 8/16/24/32/f32/f64)
+        if is_wav {
+            let st = stream_convert_wav_file(inp, outp, &opts, title_s, artist_s)?;
+            return Ok(format_stream_stats(input_size, &st));
         }
 
+        // 2. Bounded-RAM streaming for ALL FLAC files (any size, 8..32-bit, ID3v2-safe)
+        if is_flac {
+            let st = stream_convert_flac_file(inp, outp, &opts, title_s, artist_s)?;
+            return Ok(format_stream_stats(input_size, &st));
+        }
+
+        // 3. AIFF/AIFC, AU/SND, DSF, DSDIFF (.dff), and strict lossy rejection
         let in_bytes = fs::read(inp).map_err(|e| format!("Failed reading input file: {e}"))?;
         let imported = import_audio_bytes(&in_bytes)?;
         match imported {
@@ -146,38 +174,15 @@ pub unsafe extern "C" fn aura_jni_convert_file(
                 if !artist_s.is_empty() {
                     metadata.set("artist", artist_s);
                 }
-                let raw_bytes = buffer.raw_pcm_bytes_len();
-                let sr = buffer.sample_rate;
-                let bps = buffer.format.bits_per_sample();
-                let ch = buffer.num_channels();
-                let dur = buffer.duration_secs();
-                let mut doc = AuraDocument::from_single_buffer(buffer, level.default_block_size());
-                doc.metadata = metadata;
-                doc.artwork = artwork;
-                let aura_bytes = encode_aura_with_options(&mut doc, &opts)?;
-                fs::write(outp, &aura_bytes)
-                    .map_err(|e| format!("Failed writing output .aura: {e}"))?;
-                let (_chunks, _frames, fec_stripes, verified_hash) = verify_aura_stream(outp)?;
-                let out_size = aura_bytes.len() as u64;
-                let ratio = if raw_bytes > 0 {
-                    (out_size as f64 / raw_bytes as f64) * 100.0
-                } else {
-                    100.0
-                };
-                Ok(format!(
-                    r#"{{"ok":true,"isDsd":false,"sourceFormat":"{}","sampleRate":{},"bitsPerSample":{},"channels":{},"duration":{:.3},"inputBytes":{},"outputBytes":{},"rawBytes":{},"ratioPct":{:.2},"fecStripes":{},"verified":true,"blake3":"{}"}}"#,
-                    json_escape(&source_label),
-                    sr,
-                    bps,
-                    ch,
-                    dur,
-                    input_size,
-                    out_size,
-                    raw_bytes,
-                    ratio,
-                    fec_stripes,
-                    blake3::to_hex(&verified_hash)
-                ))
+                let st = stream_write_buffer(
+                    &buffer,
+                    outp,
+                    &opts,
+                    &metadata,
+                    artwork.as_ref(),
+                    source_label,
+                )?;
+                Ok(format_stream_stats(input_size, &st))
             }
             ImportedAudio::Dsd {
                 buffer,
@@ -210,7 +215,7 @@ pub unsafe extern "C" fn aura_jni_convert_file(
                 };
                 let hash = blake3::to_hex(&blake3::hash(&aura_bytes));
                 Ok(format!(
-                    r#"{{"ok":true,"isDsd":true,"sourceFormat":"{}","sampleRate":{},"bitsPerSample":1,"channels":{},"duration":{:.3},"inputBytes":{},"outputBytes":{},"rawBytes":{},"ratioPct":{:.2},"fecStripes":0,"verified":true,"blake3":"{}"}}"#,
+                    r#"{{"ok":true,"isDsd":true,"sourceFormat":"{}","sampleRate":{},"bitsPerSample":1,"channels":{},"duration":{:.3},"inputBytes":{},"outputBytes":{},"rawBytes":{},"ratioPct":{:.2},"fecStripes":0,"verified":true,"title":"{}","artist":"{}","blake3":"{}"}}"#,
                     json_escape(&source_label),
                     sr,
                     ch,
@@ -219,6 +224,8 @@ pub unsafe extern "C" fn aura_jni_convert_file(
                     out_size,
                     raw_bytes,
                     ratio,
+                    json_escape(metadata.get("title").unwrap_or("")),
+                    json_escape(metadata.get("artist").unwrap_or("")),
                     hash
                 ))
             }

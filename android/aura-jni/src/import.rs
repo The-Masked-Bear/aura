@@ -81,9 +81,14 @@ pub fn detect_source_format(bytes: &[u8]) -> Result<SourceKind, String> {
     }
 
     // Explicit lossy rejections (magic bytes!)
-    if &bytes[0..3] == b"ID3"
-        || (bytes[0] == 0xFF && (bytes[1] & 0xE6) == 0xE2)
-    {
+    if bytes.len() >= 10 && &bytes[0..3] == b"ID3" {
+        let off = crate::stream_import::skip_id3v2_offset(bytes);
+        if bytes.len() >= off.saturating_add(4) && &bytes[off..off + 4] == b"fLaC" {
+            return Ok(SourceKind::Flac);
+        }
+        return Err("Lossy MP3 rejected — AURA only converts bit-exact lossless or uncompressed audio.".into());
+    }
+    if bytes[0] == 0xFF && (bytes[1] & 0xE6) == 0xE2 {
         return Err("Lossy MP3 rejected — AURA only converts bit-exact lossless or uncompressed audio.".into());
     }
     if bytes[0] == 0xFF && (bytes[1] & 0xF6) == 0xF0 {
@@ -301,6 +306,8 @@ impl<'a> BitReader<'a> {
 }
 
 fn decode_flac(bytes: &[u8]) -> Result<(AudioBuffer, Metadata, Option<Artwork>, u16), String> {
+    let base = crate::stream_import::skip_id3v2_offset(bytes);
+    let bytes = bytes.get(base..).ok_or("Invalid FLAC offset after ID3v2")?;
     if bytes.len() < 42 || &bytes[0..4] != b"fLaC" {
         return Err("Invalid FLAC header".into());
     }
@@ -650,6 +657,14 @@ fn decode_flac_residual(br: &mut BitReader<'_>, block_size: usize, order: usize)
         }
     }
     Ok(out)
+}
+
+pub(crate) fn parse_vorbis_comment_pub(blk: &[u8], meta: &mut Metadata) {
+    parse_vorbis_comment(blk, meta);
+}
+
+pub(crate) fn parse_flac_picture_pub(blk: &[u8]) -> Option<Artwork> {
+    parse_flac_picture(blk)
 }
 
 fn parse_vorbis_comment(blk: &[u8], meta: &mut Metadata) {

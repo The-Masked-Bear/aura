@@ -57,15 +57,35 @@ jobs:
       - name: Run host Rust unit & integration tests (incl. /usr/bin/flac bit-exact)
         run: cargo test --manifest-path android/aura-jni/Cargo.toml
 
+      - name: Optional persistent signing keystore from repo secrets
+        env:
+          AURA_KEYSTORE_B64: ${{ secrets.AURA_KEYSTORE_B64 }}
+          AURA_KEY_ALIAS: ${{ secrets.AURA_KEY_ALIAS }}
+          AURA_KEY_PASS: ${{ secrets.AURA_KEY_PASS }}
+        run: |
+          if [[ -n "${AURA_KEYSTORE_B64:-}" ]]; then
+            echo "$AURA_KEYSTORE_B64" | base64 -d > "$HOME/.android/aura-ci.jks"
+            echo "AURA_KEYSTORE=$HOME/.android/aura-ci.jks" >> "$GITHUB_ENV"
+            echo "AURA_KEY_ALIAS=${AURA_KEY_ALIAS:-aura}" >> "$GITHUB_ENV"
+            echo "AURA_KEY_PASS=${AURA_KEY_PASS}" >> "$GITHUB_ENV"
+            echo "Using persistent signing keystore from secrets."
+          else
+            echo "No AURA_KEYSTORE_B64 secret set; using fresh dev keystore."
+          fi
+
       - name: Build & sign 16 KB page-aligned universal APK
         run: |
           ./android/build.sh
-          sha256sum dist/aura-android-v0.2.2.apk | sed 's|dist/||' > dist/aura-android-v0.2.2.apk.sha256
-          cat dist/aura-android-v0.2.2.apk.sha256
+          VER="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' android/app/AndroidManifest.xml | head -n 1)"
+          APK="aura-android-v${VER}.apk"
+          sha256sum "dist/${APK}" | sed 's|dist/||' > "dist/${APK}.sha256"
+          cat "dist/${APK}.sha256"
+          echo "APP_VER=${VER}" >> "$GITHUB_ENV"
+          echo "APK_NAME=${APK}" >> "$GITHUB_ENV"
 
       - name: Verify 16 KB zipalign & JNI exports
         run: |
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 dist/aura-android-v0.2.2.apk
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "dist/${APK_NAME}"
           NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           for abi in arm64-v8a armeabi-v7a x86_64; do
             SO="android/build/apk/lib/$abi/libaura_jni.so"
@@ -77,20 +97,23 @@ jobs:
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: aura-android-v0.2.2.apk
+          name: ${{ env.APK_NAME }}
           path: |
-            dist/aura-android-v0.2.2.apk
-            dist/aura-android-v0.2.2.apk.sha256
+            dist/${{ env.APK_NAME }}
+            dist/${{ env.APK_NAME }}.sha256
 
-      - name: Attach APK to GitHub Release v0.2.2
+      - name: Publish Android APK to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v0.2.2"
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF_NAME}"
+          TAG="android-v${APP_VER}"
+          NOTES="AURA Android v${APP_VER}: bounded-RAM streaming FLAC/WAV conversion (<4 MiB RAM), ID3v2-FLAC & 8-bit WAV support, fixed .aura open-with intents & cold-start playback, SAF folder scanner, auto-save to Downloads/AURA, and built-in SHA-256 verified GitHub Releases auto-updater."
+          if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "$TAG" "dist/${APK_NAME}" "dist/${APK_NAME}.sha256" --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "$TAG" "dist/${APK_NAME}" "dist/${APK_NAME}.sha256" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --target "${GITHUB_SHA}" \
+              --title "AURA Android v${APP_VER}" \
+              --notes "$NOTES"
           fi
-          gh release upload "$TAG" \
-            dist/aura-android-v0.2.2.apk \
-            dist/aura-android-v0.2.2.apk.sha256 \
-            --repo "${GITHUB_REPOSITORY}" --clobber
