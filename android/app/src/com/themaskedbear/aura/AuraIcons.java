@@ -22,7 +22,8 @@ public final class AuraIcons {
         LYRICS, SPATIAL, SLIDERS, METER, UPDATE, SUN, MOON,
         CLOSE, CHECK, LOSSLESS, WAVE, SHIELD, HEAL, COPY,
         SEARCH, SORT, FILTER, GRID, LIST, QUEUE,
-        VOLUME_LOW, VOLUME_HIGH, DEVICE, INFO, ARROW_BACK
+        VOLUME_LOW, VOLUME_HIGH, DEVICE, INFO, ARROW_BACK,
+        SHUFFLE, REPEAT, REPEAT_ONE, SHARE, TIMER, PLAY_NEXT
     }
 
     private AuraIcons() {}
@@ -337,6 +338,55 @@ public final class AuraIcons {
                     c.drawRoundRect(rf, 2f, 2f, stroke);
                     p.moveTo(6f, 15.5f); p.lineTo(5f, 15.5f); p.lineTo(5f, 5f); p.lineTo(15.5f, 5f); p.lineTo(15.5f, 6f);
                     c.drawPath(p, stroke);
+                    break;
+                case SHUFFLE:
+                    p.moveTo(4f, 7f); p.lineTo(8.5f, 7f); p.lineTo(15.5f, 17f); p.lineTo(20f, 17f);
+                    p.moveTo(17.2f, 14.4f); p.lineTo(20f, 17f); p.lineTo(17.2f, 19.6f);
+                    p.moveTo(4f, 17f); p.lineTo(8.5f, 17f); p.lineTo(10.8f, 13.7f);
+                    p.moveTo(13.2f, 10.3f); p.lineTo(15.5f, 7f); p.lineTo(20f, 7f);
+                    p.moveTo(17.2f, 4.4f); p.lineTo(20f, 7f); p.lineTo(17.2f, 9.6f);
+                    c.drawPath(p, stroke);
+                    break;
+                case REPEAT:
+                    p.moveTo(17f, 4.5f); p.lineTo(19.8f, 7.2f); p.lineTo(17f, 10f);
+                    p.moveTo(4.5f, 12f); p.lineTo(4.5f, 9.2f);
+                    p.quadTo(4.5f, 7.2f, 6.8f, 7.2f); p.lineTo(19.5f, 7.2f);
+                    p.moveTo(7f, 19.5f); p.lineTo(4.2f, 16.8f); p.lineTo(7f, 14f);
+                    p.moveTo(19.5f, 12f); p.lineTo(19.5f, 14.8f);
+                    p.quadTo(19.5f, 16.8f, 17.2f, 16.8f); p.lineTo(4.5f, 16.8f);
+                    c.drawPath(p, stroke);
+                    break;
+                case REPEAT_ONE:
+                    p.moveTo(17f, 4.5f); p.lineTo(19.8f, 7.2f); p.lineTo(17f, 10f);
+                    p.moveTo(4.5f, 12f); p.lineTo(4.5f, 9.2f);
+                    p.quadTo(4.5f, 7.2f, 6.8f, 7.2f); p.lineTo(19.5f, 7.2f);
+                    p.moveTo(7f, 19.5f); p.lineTo(4.2f, 16.8f); p.lineTo(7f, 14f);
+                    p.moveTo(19.5f, 12f); p.lineTo(19.5f, 14.8f);
+                    p.quadTo(19.5f, 16.8f, 17.2f, 16.8f); p.lineTo(4.5f, 16.8f);
+                    c.drawPath(p, stroke);
+                    stroke.setStrokeWidth(1.8f);
+                    c.drawLine(12.2f, 9.8f, 12.2f, 14.6f, stroke);
+                    c.drawLine(10.8f, 10.6f, 12.2f, 9.8f, stroke);
+                    break;
+                case SHARE:
+                    c.drawCircle(17.5f, 5.8f, 2.3f, stroke);
+                    c.drawCircle(6.5f, 12f, 2.3f, stroke);
+                    c.drawCircle(17.5f, 18.2f, 2.3f, stroke);
+                    c.drawLine(8.6f, 10.9f, 15.4f, 6.9f, stroke);
+                    c.drawLine(8.6f, 13.1f, 15.4f, 17.1f, stroke);
+                    break;
+                case TIMER:
+                    c.drawLine(9.5f, 3.5f, 14.5f, 3.5f, stroke);
+                    c.drawCircle(12f, 13f, 7.4f, stroke);
+                    c.drawLine(12f, 13f, 12f, 8.8f, stroke);
+                    c.drawLine(12f, 13f, 15.2f, 14.6f, stroke);
+                    break;
+                case PLAY_NEXT:
+                    c.drawLine(4f, 7f, 16f, 7f, stroke);
+                    c.drawLine(4f, 12f, 13f, 12f, stroke);
+                    c.drawLine(4f, 17f, 13f, 17f, stroke);
+                    p.moveTo(15.6f, 12.2f); p.lineTo(20.6f, 15.2f); p.lineTo(15.6f, 18.2f); p.close();
+                    c.drawPath(p, fill);
                     break;
             }
             c.restore();

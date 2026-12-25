@@ -179,7 +179,10 @@ public final class AuraTheme {
 
         float[] hsv = new float[3];
         Color.colorToHSV(seedA, hsv);
-        // Luminous pastel accent derived from primary artwork hue
+        if (hsv[1] < 0.09f) {
+            // Neutral monochrome/B&W cover: calm warm pearl & sage-charcoal rather than a false hue tint
+            return new TonalScheme(0xFFE6ECE2, 0xFF141A13, 0xFF2B312A, 0xFFF2F5F0, 0xFF121511, 0xFF6B7369, 0xFF424A40);
+        }
         float h = hsv[0];
         int pastel = Color.HSVToColor(new float[]{h, Math.max(0.24f, Math.min(0.42f, hsv[1] * 0.55f + 0.14f)), 0.99f});
         int onPastel = Color.HSVToColor(new float[]{h, Math.min(0.55f, hsv[1] * 0.7f + 0.1f), 0.18f});
@@ -343,9 +346,12 @@ public final class AuraTheme {
         Bitmap hit = THUMB_CACHE.get(auraPath);
         if (hit != null && !hit.isRecycled()) return hit;
         try {
+            File src = new File(auraPath);
+            if (!src.exists()) return null;
             File dir = new File(ctx.getCacheDir(), "art");
             if (!dir.exists()) dir.mkdirs();
-            File dst = new File(dir, "th_" + Integer.toHexString(auraPath.hashCode()) + ".img");
+            String sig = auraPath + "|" + src.length() + "|" + src.lastModified();
+            File dst = new File(dir, "th_" + Integer.toHexString(sig.hashCode()) + "_" + src.length() + ".img");
             if (!dst.exists() || dst.length() == 0) {
                 String mime = AuraNative.extractArtwork(auraPath, dst.getAbsolutePath());
                 if (mime == null || mime.isEmpty() || !dst.exists() || dst.length() == 0) return null;
@@ -365,5 +371,9 @@ public final class AuraTheme {
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    public static void evictThumb(String auraPath) {
+        if (auraPath != null) THUMB_CACHE.remove(auraPath);
     }
 }

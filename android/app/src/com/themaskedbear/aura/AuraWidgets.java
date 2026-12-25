@@ -240,18 +240,20 @@ public final class AuraWidgets {
 
         public void setProgress(float frac) {
             if (dragging) return;
-            this.progress = Math.max(0f, Math.min(1f, frac));
-            invalidate();
+            float clamped = Math.max(0f, Math.min(1f, frac));
+            if (Math.abs(clamped - this.progress) < 0.0005f) return;
+            this.progress = clamped;
+            if (!playing && waveAmpFactor <= 0.01f) {
+                invalidate();
+            }
         }
 
         public void setPlaying(boolean playing) {
             if (this.playing == playing) return;
             this.playing = playing;
-            if (playing && isShown()) {
+            if (isShown()) {
                 removeCallbacks(ticker);
                 lastFrameNs = 0L;
-                postOnAnimation(ticker);
-            } else {
                 postOnAnimation(ticker);
             }
         }
@@ -267,12 +269,22 @@ public final class AuraWidgets {
         }
 
         @Override
+        protected void onDetachedFromWindow() {
+            removeCallbacks(ticker);
+            lastFrameNs = 0L;
+            super.onDetachedFromWindow();
+        }
+
+        @Override
         protected void onVisibilityChanged(View changedView, int visibility) {
             super.onVisibilityChanged(changedView, visibility);
             if (visibility == View.VISIBLE && playing) {
                 removeCallbacks(ticker);
                 lastFrameNs = 0L;
                 postOnAnimation(ticker);
+            } else if (visibility != View.VISIBLE) {
+                removeCallbacks(ticker);
+                lastFrameNs = 0L;
             }
         }
 

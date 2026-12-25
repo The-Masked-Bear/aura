@@ -29,7 +29,7 @@ import java.util.regex.Pattern;
  */
 public final class AuraUpdater {
     private static final String RELEASES_API =
-            "https://api.github.com/repos/The-Masked-Bear/aura/releases?per_page=10";
+            "https://api.github.com/repos/The-Masked-Bear/aura/releases?per_page=20";
     private static final Pattern APK_VER_PAT = Pattern.compile("aura-android-v([0-9]+\\.[0-9]+\\.[0-9]+)\\.apk");
 
     public static final class UpdateInfo {
@@ -111,10 +111,10 @@ public final class AuraUpdater {
                     if (assets == null) continue;
                     String apkName = "";
                     String apkUrl = "";
-                    String shaUrl = "";
                     String apkVer = "";
                     long apkSize = 0;
                     String updAt = "";
+                    java.util.HashMap<String, String> shaByName = new java.util.HashMap<>();
                     for (int j = 0; j < assets.length(); j++) {
                         JSONObject a = assets.optJSONObject(j);
                         if (a == null) continue;
@@ -127,11 +127,10 @@ public final class AuraUpdater {
                             apkSize = a.optLong("size", 0);
                             updAt = a.optString("updated_at", "");
                         } else if (n.endsWith(".apk.sha256") && n.startsWith("aura-android-v")) {
-                            if (apkName.isEmpty() || n.equals(apkName + ".sha256")) {
-                                shaUrl = a.optString("browser_download_url", "");
-                            }
+                            shaByName.put(n, a.optString("browser_download_url", ""));
                         }
                     }
+                    String shaUrl = apkName.isEmpty() ? "" : shaByName.getOrDefault(apkName + ".sha256", "");
                     if (!apkUrl.isEmpty()) {
                         String tag = rel.optString("tag_name", "v" + apkVer);
                         String notes = rel.optString("body", "");
@@ -174,6 +173,13 @@ public final class AuraUpdater {
                 if (info.sha256Url != null && !info.sha256Url.isEmpty()) {
                     cb.onProgress(0, info.sizeBytes, "Fetching SHA-256 checksum...");
                     expectedHash = fetchChecksum(info.sha256Url);
+                    if (expectedHash.isEmpty()) {
+                        expectedHash = fetchChecksum(info.sha256Url);
+                    }
+                    if (expectedHash.isEmpty()) {
+                        cb.onError("Could not fetch SHA-256 checksum for this release. Update aborted for safety.");
+                        return;
+                    }
                 }
 
                 File outApk = new File(updatesDir, "aura-update.apk");

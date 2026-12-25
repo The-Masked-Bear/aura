@@ -2,7 +2,24 @@
 
 Native, zero-external-dependency Android converter, player, verifier, and auto-updater for **`.aura`** lossless audio — powered directly by the pure-Rust `aura-audio` codec engine (`libaura_jni.so`, compiled for `arm64-v8a`, `armeabi-v7a`, and `x86_64` with 16 KB ELF page alignment for Android 15/16).
 
-## What's New in `v0.2.6`
+## What's New in `v0.2.7`
+
+- **Major stability & bug-fix audit:**
+  - **Serialized audio engine:** Eliminated concurrent `openAndPlay` race conditions and UI-thread ANRs on `seek` / `setOptions` / `setOutputMode` via a dedicated single-thread command executor and generation counters.
+  - **Zero-skip pause/resume:** Preserves unwritten `AudioTrack` buffer tails across pause/resume cycles instead of discarding samples.
+  - **Faster track switching:** Rust decode worker starts lazily after hardware sample rate and audio options are finalized (no redundant thread restarts on open).
+  - **Lifecycle & crash hardening:** Proper `onStopped()` sync from notification `Stop` and sleep timer, `onTaskRemoved()` cleanup when paused, animation-cancel guards against blank sheets on rapid dismiss/reopen, keyboard IME handling so search/tag inputs never collide with the bottom dock, and atomic `library.json` saves with in-memory caching.
+  - **Converter & updater hardening:** Automatic RAII cleanup of partial `.aura` outputs on failed WAV/FLAC encodes, `frame_bps > target_bps` guard, FLAC residual quotient overflow guard, orphan MediaStore `IS_PENDING` cleanup on failed export, exact `.apk.sha256` asset matching with retry & fail-closed rejection, `Locale.US` formatting, and `H:MM:SS` duration display.
+  - **Visual & contrast polish:** Explicit multi-stop scrim keeps white titles readable even on bright covers, neutral pearl/sage palette for monochrome album art, thumbnail cache keyed by file size & `mtime`, wider single-line timestamps, zero underrun drawable churn, and draft/scroll preservation on Convert.
+- **New player & library features:**
+  - **Shuffle & Repeat** (`Off` / `All` / `One`) in Now Playing & Queue + **Shuffle All** in Library.
+  - **Sleep Timer** (`Off`, `15m`, `30m`, `60m`, `Track End`) with live remaining countdown.
+  - **Live Queue controls:** Play Next insertion, active queue order reflecting Shuffle, and per-row removal.
+  - **Share `.aura` files** directly via `AuraFileProvider` (`/aura/` route).
+  - **Smart file routing & BLAKE3 deduplication:** Picking FLAC/WAV in Library `Open` converts it; picking `.aura` in Convert plays it; re-opening/scanning existing `.aura` files reuses the library copy instead of duplicating storage.
+  - **Batch conversion polish:** `Cancel` button while encoding, `Clear` button on results, delete confirmation dialog, album metadata persistence & search, and horizontal swipe left/right on the Mini-Player to skip tracks.
+
+## Previously in `v0.2.6`
 
 - **Material 3 Expressive UI redesign:**
   - **Warm sage-charcoal dark palette** (`#10130F` background, `#1A1E18` cards, `#A4DCA2` sage-mint primary, optional `#F6FAF1` sage-cream light mode) plus dynamic pastel tinting extracted from each track's album artwork.
@@ -54,7 +71,7 @@ rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-and
 ./android/build.sh
 ```
 
-Output: `dist/aura-android-v0.2.6.apk`.
+Output: `dist/aura-android-v0.2.7.apk`.
 
 For seamless in-place Android auto-updates across future GitHub Actions releases, set these repository secrets once:
 - `AURA_KEYSTORE_B64` (base64 of your `.jks` signing keystore)

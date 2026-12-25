@@ -35,6 +35,26 @@ impl Drop for SpoolGuard {
     }
 }
 
+struct OutFileGuard {
+    path: PathBuf,
+    armed: bool,
+}
+impl OutFileGuard {
+    fn new(path: &Path) -> Self {
+        Self { path: path.to_path_buf(), armed: true }
+    }
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+impl Drop for OutFileGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
 pub struct StreamConvertStats {
     pub source_label: String,
     pub sample_rate: u32,
@@ -735,6 +755,7 @@ pub fn stream_convert_wav_file(
         return Err("WAV file contains zero audio frames.".into());
     }
 
+    let mut out_guard = OutFileGuard::new(out_path);
     let mut writer = StreamAuraWriter::create(
         out_path,
         sr,
@@ -790,17 +811,12 @@ pub fn stream_convert_wav_file(
     }
 
     let (written_frames, raw_bytes, output_bytes, master_hash) = writer.finish()?;
-    let (_chunks, _frames, fec_stripes, verified_hash) = match verify_aura_stream(out_path) {
-        Ok(v) => v,
-        Err(e) => {
-            let _ = fs::remove_file(out_path);
-            return Err(format!("Post-encode verification failed: {e}"));
-        }
-    };
+    let (_chunks, _frames, fec_stripes, verified_hash) = verify_aura_stream(out_path)
+        .map_err(|e| format!("Post-encode verification failed: {e}"))?;
     if verified_hash != master_hash {
-        let _ = fs::remove_file(out_path);
         return Err("Post-encode master BLAKE3 hash mismatch".into());
     }
+    out_guard.disarm();
 
     let label = if orig_bits == 8 {
         format!("WAV 8-bit → 16-bit lossless / {sr} Hz ({chs} ch)")
@@ -1102,6 +1118,7 @@ pub fn stream_convert_flac_file(
         (SampleFormat::Int32, 32u16)
     };
 
+    let mut out_guard = OutFileGuard::new(out_path);
     let mut writer = StreamAuraWriter::create(
         out_path,
         sample_rate,
@@ -1127,7 +1144,6 @@ pub fn stream_convert_flac_file(
             if decoded_frames > 0 && total_samples == 0 {
                 break;
             }
-            let _ = fs::remove_file(out_path);
             return Err(format!("FLAC frame sync lost at frame {decoded_frames}"));
         }
         let _reserved = br.read_u64(1)?;
@@ -1166,7 +1182,6 @@ pub fn stream_convert_flac_file(
             _ => return Err("FLAC invalid sample rate code (15)".into()),
         };
         if frame_sr != 0 && frame_sr != sample_rate {
-            let _ = fs::remove_file(out_path);
             return Err(format!(
                 "FLAC sample rate changed mid-stream ({sample_rate} Hz -> {frame_sr} Hz)"
             ));
@@ -1181,6 +1196,11 @@ pub fn stream_convert_flac_file(
             7 => 32,
             _ => return Err("FLAC reserved sample size code".into()),
         };
+        if frame_bps > target_bps {
+            return Err(format!(
+                "FLAC bit depth increased mid-stream ({target_bps}-bit -> {frame_bps}-bit)"
+            ));
+        }
         let _crc8 = br.read_u64(8)?;
 
         let frame_ch = if ch_assign <= 7 {
@@ -1248,28 +1268,21 @@ pub fn stream_convert_flac_file(
     }
 
     if decoded_frames == 0 {
-        let _ = fs::remove_file(out_path);
         return Err("FLAC contains no decodable audio frames.".into());
     }
     if total_samples > 0 && decoded_frames != total_samples {
-        let _ = fs::remove_file(out_path);
         return Err(format!(
             "FLAC frame count mismatch: expected {total_samples}, decoded {decoded_frames}"
         ));
     }
 
     let (written_frames, raw_bytes, output_bytes, master_hash) = writer.finish()?;
-    let (_chunks, _frames, fec_stripes, verified_hash) = match verify_aura_stream(out_path) {
-        Ok(v) => v,
-        Err(e) => {
-            let _ = fs::remove_file(out_path);
-            return Err(format!("Post-encode verification failed: {e}"));
-        }
-    };
+    let (_chunks, _frames, fec_stripes, verified_hash) = verify_aura_stream(out_path)
+        .map_err(|e| format!("Post-encode verification failed: {e}"))?;
     if verified_hash != master_hash {
-        let _ = fs::remove_file(out_path);
         return Err("Post-encode master BLAKE3 hash mismatch".into());
     }
+    out_guard.disarm();
 
     let label = if bps == target_bps {
         format!("FLAC {bps}-bit / {sample_rate} Hz ({channels} ch)")
@@ -1430,7 +1443,8 @@ fn decode_residual<R: Read>(
             for _ in 0..count {
                 let q = br.read_unary_zeros()?;
                 let r = br.read_u64(k32)?;
-                let u = (q << k32) | r;
+                let shifted = q.checked_shl(k32).ok_or("FLAC residual quotient overflow")?;
+                let u = shifted | r;
                 out.push(((u >> 1) as i64) ^ -((u & 1) as i64));
             }
         }

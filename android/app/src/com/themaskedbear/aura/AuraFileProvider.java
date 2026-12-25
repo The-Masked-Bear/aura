@@ -27,18 +27,39 @@ public class AuraFileProvider extends ContentProvider {
                 .build();
     }
 
+    public static Uri uriForAuraFile(File file) {
+        return new Uri.Builder()
+                .scheme("content")
+                .authority(AUTHORITY)
+                .appendPath("aura")
+                .appendPath(file.getName())
+                .build();
+    }
+
     private File resolveSafeFile(Uri uri) throws FileNotFoundException {
         if (getContext() == null) throw new FileNotFoundException("No context");
-        File updatesDir = new File(getContext().getCacheDir(), "updates");
-        String name = uri.getLastPathSegment();
+        java.util.List<String> segs = uri.getPathSegments();
+        if (segs == null || segs.size() != 2) {
+            throw new FileNotFoundException("Invalid content path");
+        }
+        String bucket = segs.get(0);
+        String name = segs.get(1);
         if (name == null || name.isEmpty() || name.contains("/") || name.contains("\\") || name.contains("..")) {
-            throw new FileNotFoundException("Invalid update file name");
+            throw new FileNotFoundException("Invalid file name");
+        }
+        File rootDir;
+        if ("updates".equals(bucket)) {
+            rootDir = new File(getContext().getCacheDir(), "updates");
+        } else if ("aura".equals(bucket)) {
+            rootDir = new File(getContext().getFilesDir(), "aura");
+        } else {
+            throw new FileNotFoundException("Unknown bucket");
         }
         try {
-            File target = new File(updatesDir, name).getCanonicalFile();
-            String base = updatesDir.getCanonicalPath() + File.separator;
+            File target = new File(rootDir, name).getCanonicalFile();
+            String base = rootDir.getCanonicalPath() + File.separator;
             if (!target.getPath().startsWith(base) || !target.isFile()) {
-                throw new FileNotFoundException("File outside updates cache");
+                throw new FileNotFoundException("File outside allowed directory");
             }
             return target;
         } catch (FileNotFoundException e) {
@@ -58,6 +79,10 @@ public class AuraFileProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
+        if (uri != null && uri.getPathSegments() != null && !uri.getPathSegments().isEmpty()
+                && "aura".equals(uri.getPathSegments().get(0))) {
+            return "application/octet-stream";
+        }
         return "application/vnd.android.package-archive";
     }
 

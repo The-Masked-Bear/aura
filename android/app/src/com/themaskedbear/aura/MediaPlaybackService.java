@@ -33,18 +33,22 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Foreground media playback service for AURA Android.
+ * Hardened foreground media playback service for AURA Android.
  *
- * Guarantees glitch-free, exact-speed playback via:
- * - Strict AudioTrack.write() loop (zero silently dropped partial writes / speed skips).
- * - Hardware sample-rate verification (`track.getSampleRate()` fed straight to Rust SincResampler).
- * - >= 250 ms ring buffer + 2048-frame JNI blocks for mobile CPU headroom.
- * - Explicit Output Mode selector: AUTO (32f native), 16-BIT PCM, or 48 kHz Safe.
- * - AudioManager focus handling, becoming-noisy headphone disconnect pause,
- *   playlist queue (Prev / Next / auto-advance), embedded album art, and live underrun/peak telemetry.
+ * - Serializes native open / seek / option / stop commands on a single background executor
+ *   with generation counters (eliminates concurrent open races & main-thread ANRs).
+ * - Strict AudioTrack.write() loop preserving unwritten tail across pause/resume (zero sample skips).
+ * - Hardware sample-rate lock (`track.getSampleRate()` -> 16-tap windowed-sinc resampler).
+ * - >= 250 ms ring buffer, 2048-frame JNI blocks, AudioFocus & becoming-noisy protection.
+ * - Real Shuffle, Repeat (Off / All / One), Play Next, Queue editing, and Sleep Timer.
  */
 public class MediaPlaybackService extends Service {
     public static final String CHANNEL_ID = "aura_playback";
@@ -58,9 +62,14 @@ public class MediaPlaybackService extends Service {
     public static final int OUT_MODE_PCM_16 = 1;
     public static final int OUT_MODE_SAFE_48K = 2;
 
+    public static final int REPEAT_OFF = 0;
+    public static final int REPEAT_ALL = 1;
+    public static final int REPEAT_ONE = 2;
+
     public interface Listener {
         void onTrackChanged(JSONObject info, String filePath, Bitmap art, String outputMode, boolean isSpatialMaster);
         void onPlaybackState(boolean playing, long posFrame, long totalFrames, int srcSr, int outSr, int underruns, float peakL, float peakR);
+        void onStopped();
         void onError(String message);
     }
 
@@ -71,6 +80,15 @@ public class MediaPlaybackService extends Service {
     private final IBinder binder = new LocalBinder();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Object lock = new Object();
+    private final ExecutorService cmdExec = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "aura-cmd");
+        t.setPriority(Thread.NORM_PRIORITY + 1);
+        return t;
+    });
+    private final AtomicInteger openGen = new AtomicInteger(0);
+    private final AtomicInteger seekGen = new AtomicInteger(0);
+    private final AtomicInteger lastSeekReqId = new AtomicInteger(0);
+    private final Random rng = new Random();
 
     private Listener listener;
     private MediaSession mediaSession;
@@ -99,16 +117,30 @@ public class MediaPlaybackService extends Service {
     private int lastUnderruns = 0;
     private int outputModePref = OUT_MODE_AUTO_32F;
 
-    private boolean spatialFx = false; // Default DIRECT bit-transparent for stereo/mono!
+    private boolean spatialFx = false;
     private String profile = "reference";
     private float userGain = 1.0f;
     private float yawDeg = 0f;
     private float pitchDeg = 0f;
     private float rollDeg = 0f;
 
-    private final List<String> queue = new ArrayList<>();
+    // Queue + Shuffle + Repeat
+    private final List<String> baseQueue = new ArrayList<>();
+    private final List<String> playQueue = new ArrayList<>();
     private int queueIndex = -1;
+    private boolean shuffleEnabled = false;
+    private int repeatMode = REPEAT_OFF;
     private boolean noisyRegistered = false;
+
+    // Sleep timer
+    private long sleepDeadlineMs = 0L; // > 0 when timed sleep active
+    private boolean sleepEndOfTrack = false;
+    private final Runnable sleepRunnable = () -> {
+        sleepDeadlineMs = 0L;
+        sleepEndOfTrack = false;
+        stopPlayback();
+        notifyError("Sleep timer ended — playback stopped.");
+    };
 
     private final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
         @Override
@@ -126,17 +158,17 @@ public class MediaPlaybackService extends Service {
         if (change == AudioManager.AUDIOFOCUS_LOSS) {
             resumeOnFocusGain = false;
             duckFactor = 1.0f;
-            applyEffectiveGain();
+            applyEffectiveGainAsync();
             pause();
         } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
             resumeOnFocusGain = isPlaying();
             pause();
         } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
             duckFactor = 0.25f;
-            applyEffectiveGain();
+            applyEffectiveGainAsync();
         } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
             duckFactor = 1.0f;
-            applyEffectiveGain();
+            applyEffectiveGainAsync();
             if (resumeOnFocusGain) {
                 resumeOnFocusGain = false;
                 resume();
@@ -149,6 +181,8 @@ public class MediaPlaybackService extends Service {
         super.onCreate();
         prefs = getSharedPreferences("aura_prefs", MODE_PRIVATE);
         outputModePref = prefs.getInt("output_mode", OUT_MODE_AUTO_32F);
+        shuffleEnabled = prefs.getBoolean("shuffle_enabled", false);
+        repeatMode = prefs.getInt("repeat_mode", REPEAT_OFF);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         createChannel();
 
@@ -181,6 +215,15 @@ public class MediaPlaybackService extends Service {
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        if (!isPlaying()) {
+            stopPlayback();
+            stopSelf();
+        }
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
     public IBinder onBind(Intent intent) {
         return binder;
     }
@@ -208,35 +251,122 @@ public class MediaPlaybackService extends Service {
     public boolean isSpatialFx() { return spatialFx; }
     public boolean isCurrentSpatialMaster() { return currentIsSpatialMaster; }
     public String getProfile() { return profile; }
+    public boolean isShuffleEnabled() { return shuffleEnabled; }
+    public int getRepeatMode() { return repeatMode; }
+    public boolean isSleepEndOfTrack() { return sleepEndOfTrack; }
+    public long getSleepRemainingMs() {
+        if (sleepDeadlineMs <= 0L) return 0L;
+        return Math.max(0L, sleepDeadlineMs - System.currentTimeMillis());
+    }
 
-    public void setQueue(List<String> paths) {
+    public List<String> getQueuePaths() {
         synchronized (lock) {
-            queue.clear();
-            if (paths != null) {
-                for (String p : paths) {
-                    if (p != null && !p.isEmpty()) queue.add(p);
-                }
-            }
-            queueIndex = currentPath.isEmpty() ? -1 : queue.indexOf(currentPath);
+            return new ArrayList<>(playQueue);
         }
     }
 
+    public void setQueue(List<String> paths) {
+        synchronized (lock) {
+            baseQueue.clear();
+            if (paths != null) {
+                for (String p : paths) {
+                    if (p != null && !p.isEmpty()) baseQueue.add(p);
+                }
+            }
+            rebuildPlayQueueLocked();
+        }
+    }
+
+    private void rebuildPlayQueueLocked() {
+        playQueue.clear();
+        playQueue.addAll(baseQueue);
+        if (shuffleEnabled && playQueue.size() > 1) {
+            Collections.shuffle(playQueue, rng);
+            if (!currentPath.isEmpty()) {
+                int ci = playQueue.indexOf(currentPath);
+                if (ci > 0) {
+                    Collections.swap(playQueue, 0, ci);
+                }
+            }
+        }
+        queueIndex = currentPath.isEmpty() ? -1 : playQueue.indexOf(currentPath);
+    }
+
+    public void setShuffle(boolean enabled) {
+        synchronized (lock) {
+            this.shuffleEnabled = enabled;
+            if (prefs != null) prefs.edit().putBoolean("shuffle_enabled", enabled).apply();
+            rebuildPlayQueueLocked();
+        }
+    }
+
+    public void setRepeatMode(int mode) {
+        int clamped = (mode < 0 || mode > 2) ? REPEAT_OFF : mode;
+        this.repeatMode = clamped;
+        if (prefs != null) prefs.edit().putInt("repeat_mode", clamped).apply();
+    }
+
+    public void playNextInQueue(String path) {
+        if (path == null || path.isEmpty()) return;
+        synchronized (lock) {
+            playQueue.remove(path);
+            if (!baseQueue.contains(path)) baseQueue.add(path);
+            int curIdx = currentPath.isEmpty() ? -1 : playQueue.indexOf(currentPath);
+            int insertAt = Math.min(playQueue.size(), curIdx + 1);
+            playQueue.add(insertAt, path);
+            if (!currentPath.isEmpty()) queueIndex = playQueue.indexOf(currentPath);
+        }
+    }
+
+    public void removeFromQueue(String path) {
+        if (path == null || path.isEmpty()) return;
+        synchronized (lock) {
+            baseQueue.remove(path);
+            playQueue.remove(path);
+            if (!currentPath.isEmpty()) queueIndex = playQueue.indexOf(currentPath);
+        }
+    }
+
+    public void setSleepTimerMinutes(int minutes) {
+        mainHandler.removeCallbacks(sleepRunnable);
+        sleepEndOfTrack = false;
+        if (minutes <= 0) {
+            sleepDeadlineMs = 0L;
+            return;
+        }
+        long delayMs = minutes * 60_000L;
+        sleepDeadlineMs = System.currentTimeMillis() + delayMs;
+        mainHandler.postDelayed(sleepRunnable, delayMs);
+    }
+
+    public void setSleepEndOfTrack(boolean enabled) {
+        mainHandler.removeCallbacks(sleepRunnable);
+        sleepDeadlineMs = 0L;
+        sleepEndOfTrack = enabled;
+    }
+
+    public void cancelSleepTimer() {
+        mainHandler.removeCallbacks(sleepRunnable);
+        sleepDeadlineMs = 0L;
+        sleepEndOfTrack = false;
+    }
+
     public boolean hasPrev() {
-        synchronized (lock) { return !queue.isEmpty(); }
+        synchronized (lock) { return !playQueue.isEmpty(); }
     }
 
     public boolean hasNext() {
-        synchronized (lock) { return queue.size() > 1; }
+        synchronized (lock) { return playQueue.size() > 1; }
     }
 
     public void playNext() {
         String next = null;
         synchronized (lock) {
-            if (queue.isEmpty()) return;
-            int idx = queue.indexOf(currentPath);
+            if (playQueue.isEmpty()) return;
+            int idx = playQueue.indexOf(currentPath);
             if (idx < 0) idx = queueIndex;
-            int n = (idx + 1) % queue.size();
-            next = queue.get(n);
+            int n = (idx + 1) % playQueue.size();
+            next = playQueue.get(n);
             queueIndex = n;
         }
         if (next != null && new File(next).exists()) {
@@ -252,11 +382,11 @@ public class MediaPlaybackService extends Service {
         }
         String prev = null;
         synchronized (lock) {
-            if (queue.isEmpty()) return;
-            int idx = queue.indexOf(currentPath);
+            if (playQueue.isEmpty()) return;
+            int idx = playQueue.indexOf(currentPath);
             if (idx < 0) idx = queueIndex;
-            int p = (idx - 1 + queue.size()) % queue.size();
-            prev = queue.get(p);
+            int p = (idx - 1 + playQueue.size()) % playQueue.size();
+            prev = playQueue.get(p);
             queueIndex = p;
         }
         if (prev != null && new File(prev).exists()) {
@@ -280,9 +410,19 @@ public class MediaPlaybackService extends Service {
     }
 
     private void openAndPlayAt(String path, long startFrame, boolean startPaused, boolean resetFxForNewTrack) {
-        stopPlaybackInternal(false);
-        new Thread(() -> {
+        final int myGen = openGen.incrementAndGet();
+        stopRequested = true; // signal any currently running render loop to exit fast
+
+        cmdExec.execute(() -> {
+            if (myGen != openGen.get()) return;
+            stopPlaybackOnCmdThread(false);
+            if (myGen != openGen.get()) return;
+
             String raw = AuraNative.playerOpen(path);
+            if (myGen != openGen.get()) {
+                AuraNative.playerClose();
+                return;
+            }
             JSONObject obj;
             try {
                 obj = new JSONObject(raw);
@@ -300,30 +440,36 @@ public class MediaPlaybackService extends Service {
             if (fileSr <= 0) fileSr = 48000;
             long frames = obj.optLong("totalFrames", 0);
 
-            // Extract embedded cover artwork safely without decoding audio
             Bitmap art = null;
             if (!isDsd && obj.optBoolean("hasArt", false)) {
                 art = loadArtBitmap(path);
             }
+            if (myGen != openGen.get()) {
+                AuraNative.playerClose();
+                return;
+            }
 
-            // Default: DIRECT bit-transparent for plain stereo/mono; Binaural only for spatial masters
             boolean effectiveFx = !isDsd && (resetFxForNewTrack ? isSpatial : spatialFx);
             if (resetFxForNewTrack) {
                 spatialFx = isSpatial;
             }
 
-            // Initialize AudioTrack honoring output mode preference and checking hardware sample rate
             AudioTrack track = createAudioTrack(fileSr);
             if (track == null) {
-                notifyError("AudioTrack init failed for " + fileSr + " Hz. Try 48k SAFE mode.");
+                notifyError("AudioTrack init failed for " + fileSr + " Hz. Try 48k Safe Mode.");
                 AuraNative.playerClose();
                 synchronized (lock) { playing = false; }
+                return;
+            }
+            if (myGen != openGen.get()) {
+                try { track.release(); } catch (Exception ignored) {}
+                AuraNative.playerClose();
                 return;
             }
             int actualSr = track.getSampleRate();
             if (actualSr <= 0) actualSr = fileSr;
 
-            // Lock Rust resampler output rate to AudioTrack's EXACT hardware rate!
+            // Worker starts lazily in Rust on first playerRead(), so these set final params with zero restarts!
             AuraNative.playerSetOutRate(actualSr);
             AuraNative.playerSetOptions(effectiveFx, isDsd ? "reference" : profile, userGain * duckFactor);
             AuraNative.playerSetHead(yawDeg, pitchDeg, rollDeg);
@@ -333,6 +479,11 @@ public class MediaPlaybackService extends Service {
 
             String modeLabel = buildModeLabel(isDsd, fileSr, actualSr, floatMode, effectiveFx);
             synchronized (lock) {
+                if (myGen != openGen.get()) {
+                    try { track.release(); } catch (Exception ignored) {}
+                    AuraNative.playerClose();
+                    return;
+                }
                 currentInfo = obj;
                 currentPath = path;
                 currentArt = art;
@@ -346,7 +497,7 @@ public class MediaPlaybackService extends Service {
                 stopRequested = false;
                 playing = true;
                 audioTrack = track;
-                int qi = queue.indexOf(path);
+                int qi = playQueue.indexOf(path);
                 if (qi >= 0) queueIndex = qi;
             }
 
@@ -373,14 +524,14 @@ public class MediaPlaybackService extends Service {
             final long fFrames = frames;
             final boolean fSp = isSpatial;
             mainHandler.post(() -> {
-                if (listener != null) {
+                if (listener != null && myGen == openGen.get()) {
                     listener.onTrackChanged(fInfo, path, fArt, fMode, fSp);
                     listener.onPlaybackState(!startPaused, startFrame, fFrames, fSrcSr, fOutSr, 0, 0f, 0f);
                 }
             });
 
-            startRenderLoop(track, actualSr);
-        }, "aura-open").start();
+            startRenderLoop(track, myGen);
+        });
     }
 
     private String buildModeLabel(boolean isDsd, int srcSr, int outSr, boolean isFloat, boolean fx) {
@@ -395,12 +546,15 @@ public class MediaPlaybackService extends Service {
 
     private Bitmap loadArtBitmap(String auraPath) {
         try {
+            File src = new File(auraPath);
+            if (!src.exists()) return null;
             File artDir = new File(getCacheDir(), "art");
             if (!artDir.exists()) artDir.mkdirs();
-            File dst = new File(artDir, "art_" + Integer.toHexString(auraPath.hashCode()) + ".img");
-            String mime = AuraNative.extractArtwork(auraPath, dst.getAbsolutePath());
-            if (mime == null || mime.isEmpty() || !dst.exists() || dst.length() == 0) {
-                return null;
+            String sig = auraPath + "|" + src.length() + "|" + src.lastModified();
+            File dst = new File(artDir, "art_" + Integer.toHexString(sig.hashCode()) + "_" + src.length() + ".img");
+            if (!dst.exists() || dst.length() == 0) {
+                String mime = AuraNative.extractArtwork(auraPath, dst.getAbsolutePath());
+                if (mime == null || mime.isEmpty() || !dst.exists() || dst.length() == 0) return null;
             }
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
@@ -408,7 +562,7 @@ public class MediaPlaybackService extends Service {
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
             int sample = 1;
             int maxDim = Math.max(bounds.outWidth, bounds.outHeight);
-            while (maxDim / sample > 640) sample *= 2;
+            while (maxDim / sample > 768) sample *= 2;
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inSampleSize = sample;
             opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
@@ -440,7 +594,6 @@ public class MediaPlaybackService extends Service {
             int minBytes = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_STEREO, encoding);
             if (minBytes <= 0) return null;
             int frameBytes = 2 * (encoding == AudioFormat.ENCODING_PCM_FLOAT ? 4 : 2);
-            // Generous >= 250 ms buffer eliminates underruns on throttled mobile CPUs
             int wantBytes = Math.max(minBytes * 4, (sr / 4) * frameBytes);
             wantBytes = ((wantBytes + frameBytes - 1) / frameBytes) * frameBytes;
             AudioFormat fmt = new AudioFormat.Builder()
@@ -484,7 +637,6 @@ public class MediaPlaybackService extends Service {
             if (t != null) return t;
             return tryBuildTrack(48000, AudioFormat.ENCODING_PCM_16BIT, false);
         }
-        // OUT_MODE_AUTO_32F: prefer native-rate exact 32-bit float, then 16-bit native, then HAL native rate
         AudioTrack t = tryBuildTrack(sr, AudioFormat.ENCODING_PCM_FLOAT, true);
         if (t != null) return t;
         t = tryBuildTrack(sr, AudioFormat.ENCODING_PCM_16BIT, true);
@@ -496,80 +648,109 @@ public class MediaPlaybackService extends Service {
         return tryBuildTrack(48000, AudioFormat.ENCODING_PCM_16BIT, false);
     }
 
-    private void startRenderLoop(AudioTrack track, int trackSr) {
+    private void startRenderLoop(AudioTrack track, int myGen) {
         audioThread = new Thread(() -> {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
             final int blockFrames = 2048;
             final float[] fbuf = new float[blockFrames * 2];
             final short[] sbuf = new short[blockFrames * 2];
+            int bufOff = 0;
+            int bufLen = 0;
+            int seenSeekGen = seekGen.get();
             long lastUiUpdate = 0;
             long lastMetaUpdate = 0;
             boolean eofAdvance = false;
+            boolean eofStopForSleep = false;
 
             try {
-                if (!paused) track.play();
-                while (!stopRequested) {
+                if (!paused && myGen == openGen.get()) track.play();
+                while (!stopRequested && myGen == openGen.get()) {
+                    int curSg = seekGen.get();
+                    if (curSg != seenSeekGen) {
+                        seenSeekGen = curSg;
+                        bufOff = 0;
+                        bufLen = 0;
+                    }
                     if (paused) {
                         Thread.sleep(25);
                         continue;
                     }
-                    int got = AuraNative.playerRead(fbuf, blockFrames);
-                    if (got <= 0) {
-                        if (stopRequested) break;
-                        // Reached clean EOF
-                        if (hasNext() && queueIndex >= 0 && queueIndex + 1 < queue.size()) {
-                            eofAdvance = true;
-                            break;
+                    // Only pull next PCM block when the previous block was written completely!
+                    if (bufOff >= bufLen) {
+                        int got = AuraNative.playerRead(fbuf, blockFrames);
+                        if (seekGen.get() != seenSeekGen) {
+                            // Seek happened while reading; discard stale samples immediately
+                            continue;
                         }
-                        paused = true;
-                        try { track.pause(); track.flush(); } catch (Exception ignored) {}
-                        AuraNative.playerSeek(0);
-                        updateNotificationAndSession(false, 0);
-                        postState(false, 0, 0f, 0f);
-                        continue;
-                    }
-                    int samples = got * 2;
-                    if (floatMode) {
-                        int off = 0;
-                        while (off < samples && !stopRequested && !paused) {
-                            int w = track.write(fbuf, off, samples - off, AudioTrack.WRITE_BLOCKING);
-                            if (w < 0) {
-                                notifyError("AudioTrack float error (" + w + ") — try 16-BIT or 48k SAFE mode.");
-                                stopRequested = true;
+                        if (got <= 0) {
+                            if (stopRequested || myGen != openGen.get()) break;
+                            // Reached clean EOF
+                            if (sleepEndOfTrack) {
+                                eofStopForSleep = true;
                                 break;
                             }
-                            if (w == 0) {
-                                Thread.sleep(4);
+                            if (repeatMode == REPEAT_ONE) {
+                                AuraNative.playerSeek(0);
+                                bufOff = 0;
+                                bufLen = 0;
+                                postState(true, 0, 0f, 0f);
                                 continue;
                             }
-                            off += w;
-                        }
-                    } else {
-                        for (int i = 0; i < samples; i++) {
-                            float v = fbuf[i];
-                            if (!Float.isFinite(v)) v = 0f;
-                            if (v > 1f) v = 1f;
-                            else if (v < -1f) v = -1f;
-                            sbuf[i] = (short) Math.round(v * 32767f);
-                        }
-                        int off = 0;
-                        while (off < samples && !stopRequested && !paused) {
-                            int w = track.write(sbuf, off, samples - off, AudioTrack.WRITE_BLOCKING);
-                            if (w < 0) {
-                                notifyError("AudioTrack PCM error (" + w + ") — try 48k SAFE mode.");
-                                stopRequested = true;
+                            boolean moreInQueue;
+                            synchronized (lock) {
+                                moreInQueue = !playQueue.isEmpty()
+                                        && (repeatMode == REPEAT_ALL
+                                        || (queueIndex >= 0 && queueIndex + 1 < playQueue.size()));
+                            }
+                            if (moreInQueue) {
+                                eofAdvance = true;
                                 break;
                             }
-                            if (w == 0) {
-                                Thread.sleep(4);
-                                continue;
+                            paused = true;
+                            try { track.pause(); track.flush(); } catch (Exception ignored) {}
+                            AuraNative.playerSeek(0);
+                            bufOff = 0;
+                            bufLen = 0;
+                            updateNotificationAndSession(false, 0);
+                            postState(false, 0, 0f, 0f);
+                            continue;
+                        }
+                        bufLen = got * 2;
+                        bufOff = 0;
+                        if (!floatMode) {
+                            for (int i = 0; i < bufLen; i++) {
+                                float v = fbuf[i];
+                                if (!Float.isFinite(v)) v = 0f;
+                                if (v > 1f) v = 1f;
+                                else if (v < -1f) v = -1f;
+                                sbuf[i] = (short) Math.round(v * 32767f);
                             }
-                            off += w;
                         }
                     }
 
+                    // Write strictly from bufOff to bufLen; pause breaks without discarding unwritten tail!
+                    while (bufOff < bufLen && !stopRequested && !paused
+                            && myGen == openGen.get() && seekGen.get() == seenSeekGen) {
+                        int w;
+                        if (floatMode) {
+                            w = track.write(fbuf, bufOff, bufLen - bufOff, AudioTrack.WRITE_BLOCKING);
+                        } else {
+                            w = track.write(sbuf, bufOff, bufLen - bufOff, AudioTrack.WRITE_BLOCKING);
+                        }
+                        if (w < 0) {
+                            notifyError("AudioTrack error (" + w + ") — try 16-bit or 48k Safe Mode.");
+                            stopRequested = true;
+                            break;
+                        }
+                        if (w == 0) {
+                            Thread.sleep(4);
+                            continue;
+                        }
+                        bufOff += w;
+                    }
+
                     long now = System.currentTimeMillis();
-                    if (now - lastUiUpdate > 65) {
+                    if (now - lastUiUpdate > 65 && myGen == openGen.get()) {
                         lastUiUpdate = now;
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                             try { lastUnderruns = track.getUnderrunCount(); } catch (Throwable ignored) {}
@@ -578,19 +759,27 @@ public class MediaPlaybackService extends Service {
                         long pk = AuraNative.playerGetPeakLR();
                         float pL = Float.intBitsToFloat((int) (pk >>> 32));
                         float pR = Float.intBitsToFloat((int) (pk & 0xFFFFFFFFL));
-                        postState(true, pos, pL, pR);
+                        postState(!paused, pos, pL, pR);
                         if (now - lastMetaUpdate > 900) {
                             lastMetaUpdate = now;
-                            updateMediaSession(currentInfo, true, pos);
+                            updateMediaSession(currentInfo, !paused, pos);
                         }
                     }
                 }
             } catch (InterruptedException ignored) {
             } catch (Throwable t) {
-                if (!stopRequested) notifyError("Playback error: " + t.getMessage());
+                if (!stopRequested && myGen == openGen.get()) {
+                    notifyError("Playback error: " + t.getMessage());
+                }
             }
 
-            if (eofAdvance && !stopRequested) {
+            if (eofStopForSleep && !stopRequested && myGen == openGen.get()) {
+                mainHandler.post(() -> {
+                    sleepEndOfTrack = false;
+                    stopPlayback();
+                    notifyError("Sleep timer ended — finished current track.");
+                });
+            } else if (eofAdvance && !stopRequested && myGen == openGen.get()) {
                 mainHandler.post(this::playNext);
             }
         }, "aura-audio-out");
@@ -632,19 +821,27 @@ public class MediaPlaybackService extends Service {
 
     public void seekFrame(long frame) {
         if (currentInfo == null) return;
-        long clamped = Math.max(0L, Math.min(totalFrames, frame));
-        AuraNative.playerSeek(clamped);
-        synchronized (lock) {
-            if (audioTrack != null) {
-                try {
-                    audioTrack.pause();
-                    audioTrack.flush();
-                    if (!paused) audioTrack.play();
-                } catch (Exception ignored) {}
+        final long clamped = Math.max(0L, Math.min(totalFrames, frame));
+        final int reqId = lastSeekReqId.incrementAndGet();
+        final int myGen = openGen.get();
+        seekGen.incrementAndGet();
+        cmdExec.execute(() -> {
+            if (reqId != lastSeekReqId.get() || myGen != openGen.get()) return;
+            AuraNative.playerSeek(clamped);
+            synchronized (lock) {
+                if (myGen == openGen.get() && audioTrack != null) {
+                    try {
+                        audioTrack.pause();
+                        audioTrack.flush();
+                        if (!paused) audioTrack.play();
+                    } catch (Exception ignored) {}
+                }
             }
-        }
-        postState(!paused, clamped, 0f, 0f);
-        updateMediaSession(currentInfo, !paused, clamped);
+            if (myGen == openGen.get()) {
+                postState(!paused, clamped, 0f, 0f);
+                updateMediaSession(currentInfo, !paused, clamped);
+            }
+        });
     }
 
     public void setHead(float yaw, float pitch, float roll) {
@@ -654,35 +851,51 @@ public class MediaPlaybackService extends Service {
         AuraNative.playerSetHead(yaw, pitch, roll);
     }
 
-    private void applyEffectiveGain() {
-        boolean isDsd = currentInfo != null && currentInfo.optBoolean("isDsd", false);
-        AuraNative.playerSetOptions(!isDsd && spatialFx, isDsd ? "reference" : profile, userGain * duckFactor);
+    private void applyEffectiveGainAsync() {
+        final boolean isDsd = currentInfo != null && currentInfo.optBoolean("isDsd", false);
+        final boolean fx = !isDsd && spatialFx;
+        final String prof = isDsd ? "reference" : profile;
+        final float gain = userGain * duckFactor;
+        cmdExec.execute(() -> AuraNative.playerSetOptions(fx, prof, gain));
     }
 
     public void setSpatialOptions(boolean enableFx, String drcProfile, float masterGain) {
         this.spatialFx = enableFx;
         this.profile = (drcProfile != null && !drcProfile.isEmpty()) ? drcProfile : "reference";
         this.userGain = masterGain;
-        boolean isDsd = currentInfo != null && currentInfo.optBoolean("isDsd", false);
-        AuraNative.playerSetOptions(!isDsd && this.spatialFx, isDsd ? "reference" : this.profile, this.userGain * duckFactor);
-        if (currentInfo != null) {
-            outputMode = buildModeLabel(isDsd, srcSampleRate, outSampleRate, floatMode, !isDsd && this.spatialFx);
-            final JSONObject fInfo = currentInfo;
-            final String fPath = currentPath;
-            final Bitmap fArt = currentArt;
-            final String fMode = outputMode;
-            final boolean fSp = currentIsSpatialMaster;
-            mainHandler.post(() -> {
-                if (listener != null) listener.onTrackChanged(fInfo, fPath, fArt, fMode, fSp);
-            });
-        }
+        final boolean isDsd = currentInfo != null && currentInfo.optBoolean("isDsd", false);
+        final boolean effFx = !isDsd && this.spatialFx;
+        final String effProf = isDsd ? "reference" : this.profile;
+        final float effGain = this.userGain * duckFactor;
+        final int myGen = openGen.get();
+
+        cmdExec.execute(() -> {
+            if (myGen != openGen.get()) return;
+            AuraNative.playerSetOptions(effFx, effProf, effGain);
+            if (currentInfo != null && myGen == openGen.get()) {
+                outputMode = buildModeLabel(isDsd, srcSampleRate, outSampleRate, floatMode, effFx);
+                final JSONObject fInfo = currentInfo;
+                final String fPath = currentPath;
+                final Bitmap fArt = currentArt;
+                final String fMode = outputMode;
+                final boolean fSp = currentIsSpatialMaster;
+                mainHandler.post(() -> {
+                    if (listener != null && myGen == openGen.get()) {
+                        listener.onTrackChanged(fInfo, fPath, fArt, fMode, fSp);
+                    }
+                });
+            }
+        });
     }
 
     public void stopPlayback() {
-        stopPlaybackInternal(true);
+        cancelSleepTimer();
+        openGen.incrementAndGet();
+        stopRequested = true;
+        cmdExec.execute(() -> stopPlaybackOnCmdThread(true));
     }
 
-    private void stopPlaybackInternal(boolean stopFg) {
+    private void stopPlaybackOnCmdThread(boolean stopFg) {
         stopRequested = true;
         paused = false;
         playing = false;
@@ -712,12 +925,17 @@ public class MediaPlaybackService extends Service {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     stopForeground(STOP_FOREGROUND_REMOVE);
                 } else {
-                    stopForeground(true);
+                    @SuppressWarnings("deprecation")
+                    boolean ignored = true;
+                    stopForeground(ignored);
                 }
             } catch (Exception ignored) {}
             currentInfo = null;
+            currentPath = "";
             currentArt = null;
-            postState(false, 0, 0f, 0f);
+            mainHandler.post(() -> {
+                if (listener != null) listener.onStopped();
+            });
         }
     }
 
@@ -772,9 +990,7 @@ public class MediaPlaybackService extends Service {
 
     private void unregisterNoisy() {
         if (!noisyRegistered) return;
-        try {
-            unregisterReceiver(noisyReceiver);
-        } catch (Throwable ignored) {}
+        try { unregisterReceiver(noisyReceiver); } catch (Throwable ignored) {}
         noisyRegistered = false;
     }
 
@@ -832,6 +1048,7 @@ public class MediaPlaybackService extends Service {
                 .build());
     }
 
+    @SuppressWarnings("deprecation")
     private Notification buildNotification(JSONObject info, boolean isPlaying) {
         String title = info.optString("title", "");
         if (title.isEmpty()) title = new File(currentPath).getName();
@@ -903,7 +1120,11 @@ public class MediaPlaybackService extends Service {
 
     @Override
     public void onDestroy() {
-        stopPlaybackInternal(false);
+        cancelSleepTimer();
+        openGen.incrementAndGet();
+        stopRequested = true;
+        cmdExec.shutdownNow();
+        stopPlaybackOnCmdThread(false);
         if (mediaSession != null) {
             mediaSession.release();
             mediaSession = null;

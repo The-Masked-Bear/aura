@@ -848,7 +848,7 @@ impl PlayerSession {
             let file_hash = blake3::to_hex(&blake3::hash(&bytes));
             let info_json = build_dsd_json(&dsd, &meta, bytes.len() as u64, out_sr, total_out_frames, &file_hash);
             let controls = Arc::new(SharedControls::new());
-            let mut session = Self {
+            let session = Self {
                 source: LoadedSource::Dsd {
                     dsd: Arc::new(dsd),
                     out_sample_rate: out_sr,
@@ -871,7 +871,6 @@ impl PlayerSession {
                 is_spatial_multitrack: false,
                 info_json,
             };
-            session.restart_worker(0);
             Ok(session)
         } else {
             let idx = scan_stream_index(path)?;
@@ -892,7 +891,7 @@ impl PlayerSession {
                 }
             };
 
-            let mut session = Self {
+            let session = Self {
                 source,
                 controls,
                 rx: None,
@@ -911,7 +910,6 @@ impl PlayerSession {
                 is_spatial_multitrack: is_spatial,
                 info_json,
             };
-            session.restart_worker(0);
             Ok(session)
         }
     }
@@ -1079,6 +1077,10 @@ impl PlayerSession {
     }
 
     pub fn read_frames(&mut self, out: &mut [f32], max_frames: usize) -> usize {
+        if self.rx.is_none() && self.worker.is_none() {
+            let pos = self.controls.cur_frame.load(Ordering::Relaxed);
+            self.restart_worker(pos);
+        }
         let cap_frames = max_frames.min(out.len() / 2);
         let mut written = 0usize;
         let gain = self.controls.get_gain();
@@ -1134,14 +1136,22 @@ impl PlayerSession {
     pub fn set_out_rate(&mut self, target_sr: u32) {
         let valid = target_sr.clamp(8_000, 384_000);
         if self.out_sample_rate != valid {
-            let pos = self.position();
             self.out_sample_rate = valid;
-            self.restart_worker(pos);
+            if self.worker.is_some() {
+                let pos = self.position();
+                self.restart_worker(pos);
+            }
         }
     }
 
     pub fn seek(&mut self, frame: u64) {
-        self.restart_worker(frame);
+        let clamped = frame.min(self.total_frames);
+        if self.worker.is_none() && self.rx.is_none() {
+            self.start_frame = clamped;
+            self.controls.cur_frame.store(clamped, Ordering::Relaxed);
+        } else {
+            self.restart_worker(clamped);
+        }
     }
 
     pub fn position(&self) -> u64 {
@@ -1162,7 +1172,7 @@ impl PlayerSession {
         let need_restart = self.binaural != binaural || self.profile_name != new_prof;
         self.binaural = binaural;
         self.profile_name = new_prof.to_string();
-        if need_restart {
+        if need_restart && self.worker.is_some() {
             let pos = self.position();
             self.restart_worker(pos);
         }
