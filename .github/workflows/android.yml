@@ -91,7 +91,7 @@ jobs:
             SO="android/build/apk/lib/$abi/libaura_jni.so"
             COUNT=$("$NDK_BIN/llvm-nm" -D --defined-only "$SO" | grep -c "Java_com_themaskedbear_aura_AuraNative_")
             echo "$abi JNI exports: $COUNT"
-            test "$COUNT" -eq 11
+            test "$COUNT" -eq 14
           done
 
       - name: Upload APK workflow artifact
@@ -107,7 +107,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="android-v${APP_VER}"
-          NOTES="AURA Android v${APP_VER}: bounded-RAM streaming FLAC/WAV conversion (<4 MiB RAM), ID3v2-FLAC & 8-bit WAV support, fixed .aura open-with intents & cold-start playback, SAF folder scanner, auto-save to Downloads/AURA, and built-in SHA-256 verified GitHub Releases auto-updater."
+          NOTES="AURA Android v${APP_VER}: fixed playback speed/glitch/distortion bugs (strict AudioTrack.write loop, hardware sample-rate lock + 16-tap Blackman-Harris sinc resampler, >=250ms buffer, 2048-frame reads, Output Mode selector AUTO 32f / 16-BIT PCM / 48k SAFE), bit-transparent DIRECT playback by default, streaming <4 MiB SEEK-indexed player, embedded album art + spinning vinyl fallback, mini-player bar, real-time L/R LED peak meter, AudioFocus, becoming-noisy pause, Prev/Next queue, live conversion progress bar, and SHA-256 verified auto-updater."
           if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${APK_NAME}" "dist/${APK_NAME}.sha256" --repo "${GITHUB_REPOSITORY}" --clobber
           else

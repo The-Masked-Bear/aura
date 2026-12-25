@@ -108,7 +108,7 @@ pub fn detect_source_format(bytes: &[u8]) -> Result<SourceKind, String> {
     }
     if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
         if contains_fourcc(bytes, b"alac") {
-            return Err("ALAC (.m4a) detected: pure-Rust ALAC decoding is not yet bundled in AURA Android v0.2.2 — remux/convert to FLAC or WAV on desktop first (lossless).".into());
+            return Err("ALAC (.m4a) detected: pure-Rust ALAC decoding is not yet bundled in AURA Android — remux/convert to FLAC or WAV on desktop first (lossless).".into());
         }
         if contains_fourcc(bytes, b"mp4a") {
             return Err("Lossy AAC/M4A rejected — AURA only converts bit-exact lossless or uncompressed audio.".into());

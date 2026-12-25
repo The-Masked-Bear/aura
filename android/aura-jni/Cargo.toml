@@ -1,6 +1,6 @@
 [package]
 name = "aura-jni"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 authors = ["The-Masked-Bear"]
 description = "Zero-dependency Android native engine & lossless multi-format importer for AURA."

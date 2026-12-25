@@ -8,11 +8,10 @@ pub mod stream_import;
 use aura::blake3;
 use aura::codec::CompressionLevel;
 use aura::container::{
-    decode_aura, decode_dsd_aura, encode_dsd_aura, repair_aura_bytes, verify_aura_stream,
-    EncodeOptions,
+    decode_dsd_aura, encode_dsd_aura, repair_aura_bytes, verify_aura_stream, EncodeOptions,
 };
 use import::{import_audio_bytes, ImportedAudio};
-use player::{build_pcm_json, json_escape, PlayerSession};
+use player::{extract_artwork_to_file, inspect_file_json, json_escape, PlayerSession};
 use std::ffi::{CStr, CString};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
@@ -239,11 +238,8 @@ pub unsafe extern "C" fn aura_jni_convert_file(
 pub unsafe extern "C" fn aura_jni_verify_file(path: *const c_char) -> *mut c_char {
     let p = Path::new(from_c_str(path));
     let res = (|| -> Result<String, String> {
-        let bytes = fs::read(p).map_err(|e| format!("Cannot read file: {e}"))?;
-        if bytes.len() < 8 || &bytes[0..8] != aura::container::MAGIC {
-            return Err("Not a valid .aura file.".into());
-        }
-        if player::has_chunk(&bytes, b"DSD1") {
+        if player::has_chunk_file(p, b"DSD1")? {
+            let bytes = fs::read(p).map_err(|e| format!("Cannot read file: {e}"))?;
             let (dsd, _) = decode_dsd_aura(&bytes)?;
             let h = blake3::to_hex(&blake3::hash(&bytes));
             return Ok(format!(
@@ -292,33 +288,7 @@ pub unsafe extern "C" fn aura_jni_repair_file(
 #[no_mangle]
 pub unsafe extern "C" fn aura_jni_inspect_file(path: *const c_char) -> *mut c_char {
     let p = Path::new(from_c_str(path));
-    let res = (|| -> Result<String, String> {
-        let bytes = fs::read(p).map_err(|e| format!("Cannot read file: {e}"))?;
-        if bytes.len() < 8 || &bytes[0..8] != aura::container::MAGIC {
-            return Err("Not a valid .aura file.".into());
-        }
-        if player::has_chunk(&bytes, b"DSD1") {
-            let (dsd, meta) = decode_dsd_aura(&bytes)?;
-            let rate_mult = (dsd.sample_rate / 44_100).max(1) as usize;
-            let decim = rate_mult.next_power_of_two().max(64);
-            let out_sr = (dsd.sample_rate / decim as u32).max(44_100);
-            let ch_len = dsd.channels.first().map_or(0, Vec::len);
-            let total_bits = dsd.total_bits.min((ch_len as u64) * 8);
-            let total_out_frames = total_bits / decim as u64;
-            let file_hash = blake3::to_hex(&blake3::hash(&bytes));
-            return Ok(player::build_dsd_json(
-                &dsd,
-                &meta,
-                bytes.len() as u64,
-                out_sr,
-                total_out_frames,
-                &file_hash,
-            ));
-        }
-        let (doc, idx) = decode_aura(&bytes)?;
-        Ok(build_pcm_json(&doc, &idx))
-    })();
-    to_c_str(res.unwrap_or_else(|e| err_json(&e)))
+    to_c_str(inspect_file_json(p).unwrap_or_else(|e| err_json(&e)))
 }
 
 #[no_mangle]
@@ -390,6 +360,39 @@ pub unsafe extern "C" fn aura_jni_player_set_options(
             sess.set_options(binaural != 0, prof, gain);
         }
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aura_jni_player_set_out_rate(out_rate_hz: i32) {
+    if out_rate_hz <= 0 {
+        return;
+    }
+    if let Ok(mut g) = ACTIVE_PLAYER.lock() {
+        if let Some(ref mut sess) = *g {
+            sess.set_out_rate(out_rate_hz as u32);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aura_jni_player_peak_lr() -> i64 {
+    if let Ok(g) = ACTIVE_PLAYER.lock() {
+        if let Some(ref sess) = *g {
+            return sess.peak_lr_packed() as i64;
+        }
+    }
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aura_jni_extract_art(
+    aura_path: *const c_char,
+    out_path: *const c_char,
+) -> *mut c_char {
+    let ap = Path::new(from_c_str(aura_path));
+    let op = Path::new(from_c_str(out_path));
+    let mime = extract_artwork_to_file(ap, op).unwrap_or_default();
+    to_c_str(mime)
 }
 
 #[no_mangle]

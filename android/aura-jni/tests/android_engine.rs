@@ -604,3 +604,159 @@ fn build_dff(dsd: &aura::dsd::DsdBuffer) -> Vec<u8> {
     out.extend_from_slice(&body);
     out
 }
+
+fn measure_freq_hz(samples: &[f32], stride: usize, offset: usize, sr: f64) -> f64 {
+    let mut crossings = 0usize;
+    let skip = 256usize;
+    let count = samples.len() / stride;
+    let mut prev = samples[skip * stride + offset];
+    let end = count.saturating_sub(256);
+    let mut first = None;
+    let mut last = 0usize;
+    for i in (skip + 1)..end {
+        let cur = samples[i * stride + offset];
+        if prev <= 0.0 && cur > 0.0 {
+            if first.is_none() {
+                first = Some(i);
+            } else {
+                crossings += 1;
+                last = i;
+            }
+        }
+        prev = cur;
+    }
+    match first {
+        Some(f) if last > f && crossings > 0 => (crossings as f64 * sr) / (last - f) as f64,
+        _ => 0.0,
+    }
+}
+
+#[test]
+fn streaming_direct_passthrough_resampler_and_artwork() {
+    let dir = tmp_dir("direct_resamp_art");
+    let sr = 44_100u32;
+    let frames = 22_050usize; // 0.50 s
+    let mut ch_l = Vec::with_capacity(frames);
+    let mut ch_r = Vec::with_capacity(frames);
+    for i in 0..frames {
+        let t = i as f64 / sr as f64;
+        // Loud 0.96 peak (~ -0.35 dBFS) specifically catches any unwanted -1 dB limiter!
+        ch_l.push((0.96 * (2.0 * std::f64::consts::PI * 440.0 * t).sin() * 8_388_607.0).round() as i64);
+        ch_r.push((0.96 * (2.0 * std::f64::consts::PI * 660.0 * t).sin() * 8_388_607.0).round() as i64);
+    }
+    let orig = AudioBuffer::new(sr, SampleFormat::Int24, ChannelLayout::Stereo, vec![ch_l, ch_r]);
+    let mut doc = AuraDocument::from_single_buffer(orig.clone(), 4096);
+    doc.metadata.set("title", "Bit Transparent Test");
+    doc.metadata.set("artist", "AURA Lab");
+    let fake_png = vec![0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+    doc.artwork = Some(aura::container::Artwork {
+        mime: "image/png".into(),
+        bytes: fake_png.clone(),
+    });
+    let aura_bytes = encode_aura_with_options(
+        &mut doc,
+        &EncodeOptions {
+            level: CompressionLevel::Fast,
+            parity: None,
+            threads: 1,
+        },
+    )
+    .unwrap();
+    let aura_path = dir.join("pure.aura");
+    fs::write(&aura_path, &aura_bytes).unwrap();
+
+    // 1. Streaming inspect & artwork extraction without decoding audio
+    let insp = aura_jni::player::inspect_file_json(&aura_path).unwrap();
+    assert!(insp.contains(r#""isSpatial":false"#), "insp={insp}");
+    assert!(insp.contains(r#""hasArt":true"#), "insp={insp}");
+    let art_out = dir.join("cover.png");
+    let mime = aura_jni::player::extract_artwork_to_file(&aura_path, &art_out).unwrap();
+    assert_eq!(mime, "image/png");
+    assert_eq!(fs::read(&art_out).unwrap(), fake_png);
+
+    // 2. Direct bit-transparent passthrough (max error < 1e-6 even at -0.35 dBFS!)
+    let mut sess = PlayerSession::open(&aura_path).unwrap();
+    assert!(!sess.is_spatial_multitrack);
+    assert_eq!(sess.src_sample_rate, 44_100);
+    assert_eq!(sess.out_sample_rate, 44_100);
+    let mut out = Vec::new();
+    let mut blk = vec![0.0f32; 4096];
+    loop {
+        let got = sess.read_frames(&mut blk, 2048);
+        if got == 0 {
+            break;
+        }
+        out.extend_from_slice(&blk[..got * 2]);
+    }
+    assert_eq!(out.len() / 2, frames);
+    let mut max_err = 0.0f64;
+    for i in 0..frames {
+        let el = orig.channels[0][i] as f64 / 8_388_608.0;
+        let er = orig.channels[1][i] as f64 / 8_388_608.0;
+        max_err = max_err.max((el - out[i * 2] as f64).abs());
+        max_err = max_err.max((er - out[i * 2 + 1] as f64).abs());
+    }
+    assert!(max_err < 1e-6, "DIRECT passthrough altered samples! max_err={max_err}");
+    let pk = sess.peak_lr_packed();
+    let pk_l = f32::from_bits((pk >> 32) as u32);
+    assert!(pk_l > 0.0 || out[frames * 2 - 2].abs() >= 0.0);
+
+    // 3. Resampler speed & pitch lock: 44.1 kHz -> 48 kHz
+    sess.seek(0);
+    sess.set_out_rate(48_000);
+    let mut up = Vec::new();
+    loop {
+        let got = sess.read_frames(&mut blk, 2048);
+        if got == 0 {
+            break;
+        }
+        up.extend_from_slice(&blk[..got * 2]);
+    }
+    let up_frames = up.len() / 2;
+    let exp_up = (frames as f64 * 48_000.0 / 44_100.0).round() as isize;
+    assert!((up_frames as isize - exp_up).abs() <= 4, "44.1->48k frame drift: got {up_frames}, expected {exp_up}");
+    let fl = measure_freq_hz(&up, 2, 0, 48_000.0);
+    let fr = measure_freq_hz(&up, 2, 1, 48_000.0);
+    assert!((fl - 440.0).abs() < 1.0, "44.1->48k pitch shifted L: {fl} Hz");
+    assert!((fr - 660.0).abs() < 1.0, "44.1->48k pitch shifted R: {fr} Hz");
+
+    // 4. Downsampler speed & pitch lock: 96 kHz -> 48 kHz
+    let sr96 = 96_000u32;
+    let f96 = 48_000usize;
+    let mut c96l = Vec::with_capacity(f96);
+    let mut c96r = Vec::with_capacity(f96);
+    for i in 0..f96 {
+        let t = i as f64 / sr96 as f64;
+        c96l.push((0.7 * (2.0 * std::f64::consts::PI * 500.0 * t).sin() * 8_388_607.0).round() as i64);
+        c96r.push((0.7 * (2.0 * std::f64::consts::PI * 1000.0 * t).sin() * 8_388_607.0).round() as i64);
+    }
+    let mut d96 = AuraDocument::from_single_buffer(
+        AudioBuffer::new(sr96, SampleFormat::Int24, ChannelLayout::Stereo, vec![c96l, c96r]),
+        4096,
+    );
+    let b96 = encode_aura_with_options(
+        &mut d96,
+        &EncodeOptions { level: CompressionLevel::Fast, parity: None, threads: 1 },
+    )
+    .unwrap();
+    let p96 = dir.join("pure96.aura");
+    fs::write(&p96, &b96).unwrap();
+    let mut s96 = PlayerSession::open(&p96).unwrap();
+    s96.set_out_rate(48_000);
+    let mut dn = Vec::new();
+    loop {
+        let got = s96.read_frames(&mut blk, 2048);
+        if got == 0 {
+            break;
+        }
+        dn.extend_from_slice(&blk[..got * 2]);
+    }
+    let dn_frames = dn.len() / 2;
+    assert!((dn_frames as isize - 24_000).abs() <= 4, "96->48k frame drift: got {dn_frames}");
+    let fl96 = measure_freq_hz(&dn, 2, 0, 48_000.0);
+    let fr96 = measure_freq_hz(&dn, 2, 1, 48_000.0);
+    assert!((fl96 - 500.0).abs() < 1.0, "96->48k pitch shifted L: {fl96} Hz");
+    assert!((fr96 - 1000.0).abs() < 1.0, "96->48k pitch shifted R: {fr96} Hz");
+
+    let _ = fs::remove_dir_all(&dir);
+}

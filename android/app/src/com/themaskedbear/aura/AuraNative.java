@@ -38,5 +38,13 @@ public final class AuraNative {
 
     public static native void playerSetOptions(boolean binaural, String profile, float gain);
 
+    public static native void playerSetOutRate(int outRateHz);
+
+    /** Returns packed stereo peak bits: high 32 bits = L float, low 32 bits = R float. */
+    public static native long playerGetPeakLR();
+
+    /** Extracts embedded ARTW cover artwork to outPath without decoding audio; returns MIME or "". */
+    public static native String extractArtwork(String auraPath, String outPath);
+
     public static native void playerClose();
 }

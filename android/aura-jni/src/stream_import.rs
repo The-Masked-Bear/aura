@@ -1147,12 +1147,29 @@ pub fn stream_convert_flac_file(
             8..=15 => 256usize << (bs_code - 8),
             _ => return Err("FLAC invalid blocksize code".into()),
         };
-        if sr_code == 12 {
-            let _ = br.read_u64(8)?;
-        } else if sr_code == 13 || sr_code == 14 {
-            let _ = br.read_u64(16)?;
-        } else if sr_code == 15 {
-            return Err("FLAC invalid sample rate code (15)".into());
+        let frame_sr = match sr_code {
+            0 => sample_rate,
+            1 => 88_200,
+            2 => 176_400,
+            3 => 192_000,
+            4 => 8_000,
+            5 => 16_000,
+            6 => 22_050,
+            7 => 24_000,
+            8 => 32_000,
+            9 => 44_100,
+            10 => 48_000,
+            11 => 96_000,
+            12 => br.read_u64(8)? as u32 * 1000,
+            13 => br.read_u64(16)? as u32,
+            14 => br.read_u64(16)? as u32 * 10,
+            _ => return Err("FLAC invalid sample rate code (15)".into()),
+        };
+        if frame_sr != 0 && frame_sr != sample_rate {
+            let _ = fs::remove_file(out_path);
+            return Err(format!(
+                "FLAC sample rate changed mid-stream ({sample_rate} Hz -> {frame_sr} Hz)"
+            ));
         }
         let frame_bps = match ss_code {
             0 => bps,
@@ -1344,8 +1361,8 @@ fn decode_subframe<R: Read>(
             return Err("FLAC invalid LPC precision".into());
         }
         let qlp_shift = br.read_i64(5)? as i32;
-        if qlp_shift < 0 {
-            return Err("FLAC negative LPC shift not supported".into());
+        if qlp_shift < -31 || qlp_shift > 31 {
+            return Err("FLAC LPC shift out of range".into());
         }
         let mut coeffs = Vec::with_capacity(order);
         for _ in 0..order {
@@ -1358,7 +1375,12 @@ fn decode_subframe<R: Read>(
             for (j, &c) in coeffs.iter().enumerate() {
                 sum += c * v[idx - 1 - j] as i128;
             }
-            v.push(((sum >> qlp_shift) + r as i128) as i64);
+            let pred = if qlp_shift >= 0 {
+                sum >> qlp_shift
+            } else {
+                sum << (-qlp_shift)
+            };
+            v.push((pred + r as i128) as i64);
         }
         v
     } else {

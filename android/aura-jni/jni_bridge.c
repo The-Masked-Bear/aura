@@ -19,6 +19,9 @@ extern void aura_jni_player_seek(int64_t frame);
 extern int64_t aura_jni_player_position(void);
 extern void aura_jni_player_set_head(float yaw, float pitch, float roll);
 extern void aura_jni_player_set_options(int32_t binaural, const char *profile, float gain);
+extern void aura_jni_player_set_out_rate(int32_t out_rate_hz);
+extern int64_t aura_jni_player_peak_lr(void);
+extern char *aura_jni_extract_art(const char *aura_path, const char *out_path);
 extern void aura_jni_player_close(void);
 extern void aura_jni_free_str(char *ptr);
 
@@ -132,6 +135,33 @@ Java_com_themaskedbear_aura_AuraNative_playerSetOptions(JNIEnv *env, jclass cls,
     const char *cp = profile ? (*env)->GetStringUTFChars(env, profile, NULL) : "reference";
     aura_jni_player_set_options(binaural ? 1 : 0, cp, gain);
     if (profile) (*env)->ReleaseStringUTFChars(env, profile, cp);
+}
+
+JNIEXPORT void JNICALL
+Java_com_themaskedbear_aura_AuraNative_playerSetOutRate(JNIEnv *env, jclass cls, jint outRateHz) {
+    (void)env; (void)cls;
+    aura_jni_player_set_out_rate(outRateHz);
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_themaskedbear_aura_AuraNative_playerGetPeakLR(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return aura_jni_player_peak_lr();
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_themaskedbear_aura_AuraNative_extractArtwork(JNIEnv *env, jclass cls, jstring auraPath, jstring outPath) {
+    (void)cls;
+    if (!auraPath || !outPath) return (*env)->NewStringUTF(env, "");
+    const char *ca = (*env)->GetStringUTFChars(env, auraPath, NULL);
+    const char *co = (*env)->GetStringUTFChars(env, outPath, NULL);
+    char *res = aura_jni_extract_art(ca, co);
+    (*env)->ReleaseStringUTFChars(env, auraPath, ca);
+    (*env)->ReleaseStringUTFChars(env, outPath, co);
+    if (!res) return (*env)->NewStringUTF(env, "");
+    jstring out = (*env)->NewStringUTF(env, res);
+    aura_jni_free_str(res);
+    return out;
 }
 
 JNIEXPORT void JNICALL

@@ -127,7 +127,9 @@ public final class AuraUpdater {
                             apkSize = a.optLong("size", 0);
                             updAt = a.optString("updated_at", "");
                         } else if (n.endsWith(".apk.sha256") && n.startsWith("aura-android-v")) {
-                            shaUrl = a.optString("browser_download_url", "");
+                            if (apkName.isEmpty() || n.equals(apkName + ".sha256")) {
+                                shaUrl = a.optString("browser_download_url", "");
+                            }
                         }
                     }
                     if (!apkUrl.isEmpty()) {

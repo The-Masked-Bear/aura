@@ -2,13 +2,23 @@
 
 Native, zero-external-dependency Android converter, player, verifier, and auto-updater for **`.aura`** lossless audio — powered directly by the pure-Rust `aura-audio` codec engine (`libaura_jni.so`, compiled for `arm64-v8a`, `armeabi-v7a`, and `x86_64` with 16 KB ELF page alignment for Android 15/16).
 
-## What's Fixed in `v0.2.3`
+## What's Fixed in `v0.2.4`
 
-- **Bounded-RAM streaming FLAC & WAV converters (`< 4 MiB` RAM):** Eliminated full-song in-memory `Vec<Vec<i64>>` + duplicate canonical buffer allocations that could OOM-kill long 16/24/32-bit Hi-Res songs on phones.
-- **Real-world format quirks:** Supports ID3v2-wrapped `.flac` files (including stacked ID3v2 headers), `total_samples == 0` streamed FLACs with trailing padding, `frame_bps != STREAMINFO bps`, 8-bit unsigned WAV (widened losslessly to `Int16`), odd-sized `LIST`/`INFO` chunks, and live-recorder `0xFFFFFFFF` WAV sizes.
-- **Open `.aura` files directly from your phone:** Registered `ACTION_VIEW` for `application/octet-stream`, `audio/*`, and `pathSuffix=".aura"` (API 31+) + legacy `pathPattern` + `ACTION_SEND`/`ACTION_SEND_MULTIPLE`; fixed cold-start playback queueing (`pendingPlayPath`); added 8-byte magic probing (`AURA\0\x01\0\0`) for extensionless `content://` URIs.
-- **Auto-save to `Downloads/AURA/` + Folder Scanner + `SAVE AS`:** Converted tracks auto-save into public `Downloads/AURA/` (toggleable), and both Convert & Player tabs include a recursive `SCAN FOLDER` (`ACTION_OPEN_DOCUMENT_TREE`) button.
-- **Built-in GitHub Releases Auto-Updater:** Checks `The-Masked-Bear/aura` releases (silently every 6 h + manual **`UPDATE`** button), downloads `aura-android-vX.Y.Z.apk` with live progress, verifies its exact **SHA-256** checksum against `.apk.sha256`, and launches Android's package installer via the zero-dep `AuraFileProvider`.
+- **Fixed speed drift, skipping, and distortion during playback:**
+  - `MediaPlaybackService` now writes in a strict `AudioTrack.write()` loop (never silently dropping partial writes or error codes).
+  - Verifies `track.getSampleRate()` after creation and locks Rust's **16-tap Blackman-Harris windowed-sinc resampler** to the hardware's exact sample rate (eliminates chipmunk/slow-mo playback when a phone HAL rewrites `44.1 kHz` / `96 kHz` to `48 kHz`).
+  - Uses a generous `>= 250 ms` `AudioTrack` ring buffer + `2048`-frame JNI blocks (eliminating constant underruns/crackling on mobile CPUs).
+  - Added an **Output Engine selector** right in the Player (`AUTO 32f`, `16-BIT PCM`, `48k SAFE`) plus live `PATH: ... · N underruns` telemetry.
+- **Bit-transparent `DIRECT` playback by default:** Plain stereo/mono `.aura` files bypass synthetic HRIR binaural processing and the `-1 dB` pumping limiter unless you manually enable `SPATIAL / HEAD-TRACK FX` or change `DRC`.
+- **Streaming `< 4 MiB` player + instant seek:** Replaced full-song `decode_aura()` + full-song clone inside `player.rs` with a `SEEK`-indexed single-block reader with per-frame `BLAKE3-128` verification.
+- **Major UI/UX & Android audio hygiene overhaul:**
+  - Embedded `ARTW` album art display (plus spinning geometric vinyl fallback) in both the Player and lock-screen/notification.
+  - Persistent bottom **Mini-Player bar** across tabs.
+  - Real-time dual-channel segmented `L` / `R` LED peak meter.
+  - Full `PREV` / `-10s` / `PLAY` / `+10s` / `NEXT` / `STOP` queue controls + `auto-advance`.
+  - `AudioManager` audio focus (pause/duck) and `ACTION_AUDIO_BECOMING_NOISY` (instant pause on headphone unplug).
+  - Live conversion progress bar + elapsed timing + tactile press animations.
+- **FLAC robustness polish:** Verified frame-header `sr_code` consistency and added negative LPC `qlp_shift` handling.
 
 ## Supported / Rejected Formats
 
@@ -23,11 +33,11 @@ rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-and
 ./android/build.sh
 ```
 
-Output: `dist/aura-android-v0.2.3.apk`.
+Output: `dist/aura-android-v0.2.4.apk`.
 
 For seamless in-place Android auto-updates across future GitHub Actions releases, set these repository secrets once:
 - `AURA_KEYSTORE_B64` (base64 of your `.jks` signing keystore)
 - `AURA_KEY_ALIAS`
 - `AURA_KEY_PASS`
 
-> Note: Moving from `v0.2.2` to `v0.2.3` (or whenever changing signing keys) requires uninstalling the old APK once if the certificates differ. Verified via host Rust tests (including `/usr/bin/flac` bit-exact checks), `aapt2`, 16 KB `zipalign`, JNI symbol checks, and `apksigner verify` — not yet tested on a physical Android device in this environment.
+> Note: Moving between differently signed builds requires uninstalling the old APK once if the certificates differ. Verified via host Rust tests (including `/usr/bin/flac` bit-exact checks, direct passthrough, and sinc resampler pitch/frame locks), `aapt2`, 16 KB `zipalign`, JNI symbol checks, and `apksigner verify` — physical-device Android HAL quirks have not been tested on real hardware in this environment.
