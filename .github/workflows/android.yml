@@ -107,7 +107,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="android-v${APP_VER}"
-          NOTES="AURA Android v${APP_VER}: fixed playback speed/glitch/distortion bugs (strict AudioTrack.write loop, hardware sample-rate lock + 16-tap Blackman-Harris sinc resampler, >=250ms buffer, 2048-frame reads, Output Mode selector AUTO 32f / 16-BIT PCM / 48k SAFE), bit-transparent DIRECT playback by default, streaming <4 MiB SEEK-indexed player, embedded album art + spinning vinyl fallback, mini-player bar, real-time L/R LED peak meter, AudioFocus, becoming-noisy pause, Prev/Next queue, live conversion progress bar, and SHA-256 verified auto-updater."
+          NOTES="AURA Android v${APP_VER}: complete flagship UI redesign inspired by Apple Music — OLED obsidian theme (with optional light mode), dynamic blurred album-art ambient wallpaper, floating frosted bottom tab bar & Mini-Player pill, full-screen swipe-dismissable Now Playing sheet with artwork scale breathing, karaoke synced lyrics, crisp procedural vector icons (zero emoji), animated active equalizer bars, async cover-art thumbnails, redesigned obsidian/crimson app icon, and interactive Signal Path modal (AUTO 32f / 16-BIT PCM / 48k SAFE, Direct vs Spatial FX, DRC, BLAKE3-256). Includes all v0.2.4 bit-transparent streaming & speed/glitch fixes."
           if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${APK_NAME}" "dist/${APK_NAME}.sha256" --repo "${GITHUB_REPOSITORY}" --clobber
           else

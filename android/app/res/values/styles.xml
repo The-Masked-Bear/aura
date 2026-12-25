@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="AuraTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <style name="AuraTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
-        <item name="android:statusBarColor">#0A0A0A</item>
-        <item name="android:navigationBarColor">#0A0A0A</item>
-        <item name="android:colorBackground">#F4F4F0</item>
-        <item name="android:colorPrimary">#FFDE59</item>
-        <item name="android:colorAccent">#FF90E8</item>
+        <item name="android:statusBarColor">#00000000</item>
+        <item name="android:navigationBarColor">#07070A</item>
+        <item name="android:windowBackground">#07070A</item>
+        <item name="android:colorBackground">#07070A</item>
+        <item name="android:colorPrimary">#FA2D48</item>
+        <item name="android:colorAccent">#FA2D48</item>
     </style>
 </resources>

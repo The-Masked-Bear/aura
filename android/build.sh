@@ -11,7 +11,7 @@ JNI_DIR="$SCRIPT_DIR/aura-jni"
 APP_DIR="$SCRIPT_DIR/app"
 BUILD_DIR="$SCRIPT_DIR/build"
 APP_VERSION="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$APP_DIR/AndroidManifest.xml" | head -n 1)"
-APP_VERSION="${APP_VERSION:-0.2.4}"
+APP_VERSION="${APP_VERSION:-0.2.5}"
 OUT_APK="$REPO_ROOT/dist/aura-android-v${APP_VERSION}.apk"
 
 ANDROID_HOME="${ANDROID_HOME:-/opt/android-sdk}"

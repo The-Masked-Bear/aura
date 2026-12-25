@@ -2,7 +2,16 @@
 
 Native, zero-external-dependency Android converter, player, verifier, and auto-updater for **`.aura`** lossless audio — powered directly by the pure-Rust `aura-audio` codec engine (`libaura_jni.so`, compiled for `arm64-v8a`, `armeabi-v7a`, and `x86_64` with 16 KB ELF page alignment for Android 15/16).
 
-## What's Fixed in `v0.2.4`
+## What's New in `v0.2.5`
+
+- **Complete flagship UI/UX redesign:** Replaced the boxy grid-paper interface with a calm, OLED obsidian Apple-Music-inspired player (optional light mode).
+  - **Edge-to-edge dynamic ambient wallpaper:** Extracts a 2-color palette from embedded cover art and generates a silky 3-pass blurred background behind Now Playing.
+  - **Floating frosted Mini-Player pill + bottom tab bar:** `Library`, `Convert`, and `Verify` with crisp procedural 24×24 vector icons (zero emoji, zero bitmap icons).
+  - **Full-screen Now Playing sheet:** Swipe-down drag handle, artwork scale breathing (`0.89 → 1.00`), karaoke synced lyrics (tap line to seek), glass 3D spatial radar, minimal expanding scrubber / borderless waveform toggle, and hairline L/R studio peak meter.
+  - **Interactive Signal Path modal:** Tap the Lossless pill or `⋯` button to inspect live `SRC → OUT` path, underruns, `BLAKE3-256`, and switch `Auto 32f` / `16-bit` / `48k Safe`, `Direct` vs `Spatial FX`, and `DRC`.
+  - **Apple-style Library & Settings:** Async cached cover-art thumbnails per track, animated 3-bar equalizer indicator, clean hairline list dividers, segmented controls, and redesigned obsidian/crimson app icon.
+
+## Previously Fixed in `v0.2.4`
 
 - **Fixed speed drift, skipping, and distortion during playback:**
   - `MediaPlaybackService` now writes in a strict `AudioTrack.write()` loop (never silently dropping partial writes or error codes).

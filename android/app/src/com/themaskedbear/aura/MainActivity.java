@@ -12,6 +12,7 @@ import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
@@ -28,9 +29,11 @@ import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
-import android.widget.Button;
+import android.view.WindowInsetsController;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -48,10 +51,13 @@ import java.util.Locale;
 import java.util.UUID;
 
 /**
- * Single-activity neobrutalist Android app for AURA lossless conversion,
- * studio-grade streaming playback (direct bit-transparent or head-tracked spatial,
- * hardware sample-rate locked, embedded artwork, live stereo VU meters, queue & mini-player),
- * BLAKE3 / Reed-Solomon verification & self-healing, and GitHub Releases auto-update.
+ * Flagship Apple-Music-inspired Android UI for AURA lossless audio:
+ * - Deep OLED obsidian theme with dynamic album-art ambient blur
+ * - Crisp procedural vector icons (zero emoji, zero boxy wireframe)
+ * - Floating frosted bottom tab bar (Library · Convert · Verify)
+ * - Floating frosted Mini-Player pill sliding open the full-screen NowPlayingSheet
+ * - Interactive Signal Path & Output Engine modal (AUTO 32f / 16-BIT PCM / 48k SAFE)
+ * - Asynchronous cover-art thumbnail extraction & animated active equalizer bars
  */
 public class MainActivity extends Activity implements MediaPlaybackService.Listener, SensorEventListener {
     private static final int REQ_PICK_CONVERT = 101;
@@ -63,6 +69,10 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
     private static final int REQ_SAVE_AS = 107;
     private static final int REQ_NOTIF = 201;
 
+    private static final int TAB_LIBRARY = 0;
+    private static final int TAB_CONVERT = 1;
+    private static final int TAB_VERIFY = 2;
+
     private static final String[] LOSSLESS_EXTS = {
             ".flac", ".wav", ".wave", ".rf64", ".aiff", ".aif", ".aifc", ".au", ".snd", ".dsf", ".dff"
     };
@@ -70,11 +80,11 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
 
     private SharedPreferences prefs;
     private AuraLibrary library;
-    private boolean darkMode = false;
-    private int activeTab = 0; // 0=CONVERT, 1=PLAYER, 2=VERIFY
+    private AuraTheme theme;
+    private int activeTab = TAB_LIBRARY;
 
     // Convert state
-    private int presetCode = 1; // 0=Fast, 1=Default, 2=Max
+    private int presetCode = 1;
     private int parityK = 0;
     private int parityP = 0;
     private boolean autoSaveDownloads = true;
@@ -82,24 +92,22 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
     private String convertStatus = "";
     private float convertProgress = 0f;
     private boolean converting = false;
-
-    // Save-As pending source
     private String pendingSaveAsPath = "";
 
-    // Auto-updater state
+    // Updater state
     private AuraUpdater.UpdateInfo availableUpdate;
     private File pendingInstallApk;
+    private String updateBannerText = "";
     private boolean checkingUpdate = false;
     private boolean downloadingUpdate = false;
 
     // Verify / Heal state
     private JSONObject verifyResult;
     private JSONObject repairResult;
-    private String verifyFilePath = "";
     private String repairedFilePath = "";
     private String verifyBusyMsg = "";
 
-    // Player & service state
+    // Playback state
     private MediaPlaybackService service;
     private boolean bound = false;
     private String pendingPlayPath = "";
@@ -129,43 +137,42 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
     private float curPitch = 0f;
     private long lastGyroPush = 0;
 
-    // Vinyl gentle spin animation
+    // Animations
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private boolean activityVisible = false;
-    private final Runnable spinTick = new Runnable() {
-        @Override
-        public void run() {
-            if (activityVisible && nowPlaying && vinylArt != null && nowArt == null) {
-                vinylArt.tickSpin(1.8f);
-                uiHandler.postDelayed(this, 40);
+    private AuraWidgets.EqBarsView activeEqView;
+    private final Runnable eqTick = new Runnable() {
+        @Override public void run() {
+            if (activityVisible && nowPlaying && activeEqView != null) {
+                activeEqView.tick();
+                uiHandler.postDelayed(this, 85);
             }
         }
     };
 
-    // Dynamic views updated in-place
-    private BrutalViews.GridRoot rootLayout;
+    // Shell views
+    private FrameLayout rootFrame;
+    private LinearLayout mainColumn;
+    private ScrollView mainScroll;
     private LinearLayout contentHost;
-    private LinearLayout tabBar;
-    private LinearLayout miniPlayerBar;
-    private TextView themeBtn;
-    private TextView updateBtn;
-    private TextView updateBannerView;
-    private BrutalViews.VinylArtView vinylArt;
-    private BrutalViews.StereoMeterView stereoMeter;
-    private BrutalViews.WaveformView waveformView;
-    private BrutalViews.RadarView radarView;
-    private BrutalViews.BrutalProgressView convertProgressView;
-    private TextView audioPathPill;
-    private TextView timeLabel;
-    private TextView lyricBanner;
-    private Button playPauseBtn;
+    private LinearLayout bottomDock;
+    private LinearLayout miniPlayer;
+    private AuraWidgets.ArtworkCardView miniArt;
+    private TextView miniTitle;
+    private TextView miniArtist;
+    private ImageView miniPlayIcon;
+    private AuraWidgets.SleekProgressView miniProgress;
+    private LinearLayout bottomNav;
+    private NowPlayingSheet nowPlayingSheet;
+    private TextView convertStatusView;
+    private AuraWidgets.SleekProgressView convertProgressView;
     private EditText titleInput;
     private EditText artistInput;
-    private TextView convertStatusView;
+    private TextView updateBanner;
+    private int insetTop = 0, insetBottom = 0;
 
     private final ServiceConnection conn = new ServiceConnection() {
-        @Override
-        public void onServiceConnected(ComponentName name, IBinder binder) {
+        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
             service = ((MediaPlaybackService.LocalBinder) binder).getService();
             bound = true;
             nowOutputPref = service.getOutputModePref();
@@ -176,15 +183,11 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
             if (!pendingPlayPath.isEmpty()) {
                 String p = pendingPlayPath;
                 pendingPlayPath = "";
-                try {
-                    startService(new Intent(MainActivity.this, MediaPlaybackService.class));
-                } catch (Exception ignored) {}
+                try { startService(new Intent(MainActivity.this, MediaPlaybackService.class)); } catch (Exception ignored) {}
                 service.openAndPlay(p);
             }
         }
-
-        @Override
-        public void onServiceDisconnected(ComponentName name) {
+        @Override public void onServiceDisconnected(ComponentName name) {
             service = null;
             bound = false;
         }
@@ -194,7 +197,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("aura_prefs", MODE_PRIVATE);
-        darkMode = prefs.getBoolean("dark_mode", false);
+        theme = new AuraTheme(prefs.getBoolean("dark_mode_v2", true));
         autoSaveDownloads = prefs.getBoolean("auto_save_downloads", true);
         nowOutputPref = prefs.getInt("output_mode", MediaPlaybackService.OUT_MODE_AUTO_32F);
         library = new AuraLibrary(this);
@@ -206,11 +209,10 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         }
 
         buildShell();
+        applySystemBarStyle();
         renderTab();
 
-        Intent svcIntent = new Intent(this, MediaPlaybackService.class);
-        bindService(svcIntent, conn, Context.BIND_AUTO_CREATE);
-
+        bindService(new Intent(this, MediaPlaybackService.class), conn, Context.BIND_AUTO_CREATE);
         handleIncomingIntent(getIntent());
 
         long lastCheck = prefs.getLong("last_update_check", 0L);
@@ -219,24 +221,20 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         }
     }
 
-    @Override
-    protected void onNewIntent(Intent intent) {
+    @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
         handleIncomingIntent(intent);
     }
 
-    @Override
-    protected void onResume() {
+    @Override protected void onResume() {
         super.onResume();
         activityVisible = true;
         if (gyroEnabled && rotSensor != null) {
             sensorManager.registerListener(this, rotSensor, SensorManager.SENSOR_DELAY_GAME);
         }
-        if (bound && service != null) {
-            service.setListener(this);
-        }
-        restartSpinLoop();
+        if (bound && service != null) service.setListener(this);
+        restartEqLoop();
         if (pendingInstallApk != null && pendingInstallApk.exists()
                 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && getPackageManager().canRequestPackageInstalls()) {
@@ -246,17 +244,15 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         }
     }
 
-    @Override
-    protected void onPause() {
+    @Override protected void onPause() {
         activityVisible = false;
-        uiHandler.removeCallbacks(spinTick);
+        uiHandler.removeCallbacks(eqTick);
         super.onPause();
         if (sensorManager != null) sensorManager.unregisterListener(this);
     }
 
-    @Override
-    protected void onDestroy() {
-        uiHandler.removeCallbacks(spinTick);
+    @Override protected void onDestroy() {
+        uiHandler.removeCallbacks(eqTick);
         if (bound) {
             if (service != null) service.setListener(null);
             unbindService(conn);
@@ -265,10 +261,19 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         super.onDestroy();
     }
 
-    private void restartSpinLoop() {
-        uiHandler.removeCallbacks(spinTick);
-        if (activityVisible && nowPlaying && vinylArt != null && nowArt == null) {
-            uiHandler.post(spinTick);
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        if (nowPlayingSheet != null && nowPlayingSheet.isOpen()) {
+            nowPlayingSheet.dismiss();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    private void restartEqLoop() {
+        uiHandler.removeCallbacks(eqTick);
+        if (activityVisible && nowPlaying && activeEqView != null) {
+            uiHandler.post(eqTick);
         }
     }
 
@@ -281,956 +286,980 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
     }
 
     // =========================================================================
-    // UI SHELL, THEME & MINI-PLAYER
+    // SHELL, SYSTEM BARS, FLOATING MINI-PLAYER & BOTTOM NAV
     // =========================================================================
 
-    private int fg() { return darkMode ? BrutalViews.PAPER : BrutalViews.BLACK; }
-    private int cardBg() { return darkMode ? BrutalViews.DARKCARD : BrutalViews.WHITE; }
-    private int borderCol() { return darkMode ? BrutalViews.PAPER : BrutalViews.BLACK; }
-    private int shadowCol() { return darkMode ? 0xFF000000 : BrutalViews.BLACK; }
-    private int mutedFg() { return darkMode ? 0xFF9C9CA8 : 0xFF4A4A52; }
+    private void applySystemBarStyle() {
+        Window w = getWindow();
+        if (w == null) return;
+        w.setStatusBarColor(Color.TRANSPARENT);
+        w.setNavigationBarColor(theme.dark ? 0xE608080D : 0xF0F4F4F8);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            w.setDecorFitsSystemWindows(false);
+            WindowInsetsController ctrl = w.getInsetsController();
+            if (ctrl != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                ctrl.setSystemBarsAppearance(theme.dark ? 0 : mask, mask);
+            }
+        }
+        rootFrame.setBackgroundColor(theme.bg());
+        bottomNav.setBackground(AuraWidgets.roundRect(theme.glassHi(), dp(26), theme.hairline(), 1));
+    }
 
     private void buildShell() {
-        rootLayout = new BrutalViews.GridRoot(this, darkMode);
-        rootLayout.setOnApplyWindowInsetsListener((v, insets) -> {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                android.graphics.Insets sb = insets.getInsets(WindowInsets.Type.systemBars());
-                v.setPadding(sb.left, sb.top, sb.right, sb.bottom);
-            } else {
-                v.setPadding(
-                        insets.getSystemWindowInsetLeft(),
-                        insets.getSystemWindowInsetTop(),
-                        insets.getSystemWindowInsetRight(),
-                        insets.getSystemWindowInsetBottom());
+        rootFrame = new FrameLayout(this);
+        rootFrame.setBackgroundColor(theme.bg());
+
+        mainColumn = new LinearLayout(this);
+        mainColumn.setOrientation(LinearLayout.VERTICAL);
+
+        mainScroll = new ScrollView(this);
+        mainScroll.setVerticalScrollBarEnabled(false);
+        mainScroll.setClipToPadding(false);
+        contentHost = new LinearLayout(this);
+        contentHost.setOrientation(LinearLayout.VERTICAL);
+        mainScroll.addView(contentHost);
+        mainColumn.addView(mainScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        rootFrame.addView(mainColumn, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // Floating bottom dock: Mini-Player Pill + Floating Tab Capsule
+        bottomDock = new LinearLayout(this);
+        bottomDock.setOrientation(LinearLayout.VERTICAL);
+        bottomDock.setPadding(dp(14), 0, dp(14), dp(12));
+        FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+
+        // Mini-Player Pill
+        miniPlayer = new LinearLayout(this);
+        miniPlayer.setOrientation(LinearLayout.VERTICAL);
+        miniPlayer.setVisibility(View.GONE);
+        miniPlayer.setElevation(dp(12));
+        LinearLayout mpRow = new LinearLayout(this);
+        mpRow.setOrientation(LinearLayout.HORIZONTAL);
+        mpRow.setGravity(Gravity.CENTER_VERTICAL);
+        mpRow.setPadding(dp(10), dp(8), dp(10), dp(8));
+
+        miniArt = new AuraWidgets.ArtworkCardView(this, 8, false);
+        mpRow.addView(miniArt, new LinearLayout.LayoutParams(dp(42), dp(42)));
+
+        LinearLayout mpMeta = new LinearLayout(this);
+        mpMeta.setOrientation(LinearLayout.VERTICAL);
+        miniTitle = new TextView(this);
+        AuraTheme.styleHeading(miniTitle, 14, theme.text());
+        miniTitle.setMaxLines(1);
+        miniTitle.setEllipsize(TextUtils.TruncateAt.END);
+        mpMeta.addView(miniTitle);
+        miniArtist = new TextView(this);
+        AuraTheme.styleBody(miniArtist, 11.5f, theme.textSub());
+        miniArtist.setMaxLines(1);
+        miniArtist.setEllipsize(TextUtils.TruncateAt.END);
+        mpMeta.addView(miniArtist);
+        LinearLayout.LayoutParams mmlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        mmlp.leftMargin = dp(11);
+        mpRow.addView(mpMeta, mmlp);
+
+        miniPlayIcon = AuraIcons.view(this, AuraIcons.Kind.PLAY, theme.text(), 22);
+        miniPlayIcon.setPadding(dp(8), dp(8), dp(8), dp(8));
+        AuraWidgets.attachScalePress(miniPlayIcon, 0.86f);
+        miniPlayIcon.setOnClickListener(v -> {
+            if (bound && service != null) service.togglePlayPause();
+        });
+        mpRow.addView(miniPlayIcon, new LinearLayout.LayoutParams(dp(40), dp(40)));
+
+        ImageView miniNext = AuraIcons.view(this, AuraIcons.Kind.NEXT, theme.text(), 20);
+        miniNext.setPadding(dp(8), dp(8), dp(8), dp(8));
+        AuraWidgets.attachScalePress(miniNext, 0.86f);
+        miniNext.setOnClickListener(v -> {
+            if (bound && service != null) service.playNext();
+        });
+        mpRow.addView(miniNext, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        miniPlayer.addView(mpRow);
+
+        miniProgress = new AuraWidgets.SleekProgressView(this);
+        LinearLayout.LayoutParams mplp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(2));
+        mplp.leftMargin = dp(12);
+        mplp.rightMargin = dp(12);
+        miniPlayer.addView(miniProgress, mplp);
+
+        AuraWidgets.attachScalePress(miniPlayer, 0.97f);
+        miniPlayer.setOnClickListener(v -> {
+            if (nowInfo != null && nowPlayingSheet != null) {
+                nowPlayingSheet.show();
             }
+        });
+        LinearLayout.LayoutParams mpOuterLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        mpOuterLp.bottomMargin = dp(8);
+        bottomDock.addView(miniPlayer, mpOuterLp);
+
+        // Floating Bottom Navigation Capsule
+        bottomNav = new LinearLayout(this);
+        bottomNav.setOrientation(LinearLayout.HORIZONTAL);
+        bottomNav.setGravity(Gravity.CENTER_VERTICAL);
+        bottomNav.setPadding(dp(8), dp(6), dp(8), dp(6));
+        bottomNav.setElevation(dp(10));
+        bottomDock.addView(bottomNav, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(60)));
+        rootFrame.addView(bottomDock, dockLp);
+
+        // Full-screen Apple Music Now Playing Sheet
+        nowPlayingSheet = new NowPlayingSheet(this, new NowPlayingSheet.Callbacks() {
+            @Override public void onDismiss() { updateMiniPlayer(); }
+            @Override public void onTogglePlay() { if (bound && service != null) service.togglePlayPause(); }
+            @Override public void onPrev() { if (bound && service != null) service.playPrev(); }
+            @Override public void onNext() { if (bound && service != null) service.playNext(); }
+            @Override public void onSeekFrame(long frame) { if (bound && service != null) service.seekFrame(frame); }
+            @Override public void onOpenSignalPath() { showSignalPathDialog(); }
+            @Override public void onToggleGyro() { toggleGyro(); }
+            @Override public void onRecenterHead() {
+                gyroNeedZero = true; curYaw = 0f; curPitch = 0f;
+                nowPlayingSheet.setHeadAngles(0f, 0f);
+                if (bound && service != null) service.setHead(0f, 0f, 0f);
+            }
+            @Override public void onHeadChange(float yaw, float pitch) {
+                curYaw = yaw; curPitch = pitch;
+                if (bound && service != null) service.setHead(yaw, pitch, 0f);
+            }
+            @Override public void onCopyHash(String hash) { copyText("AURA BLAKE3-256", hash); }
+        });
+        rootFrame.addView(nowPlayingSheet, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // Insets listener for true edge-to-edge layout
+        rootFrame.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.graphics.Insets sb = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                insetTop = sb.top;
+                insetBottom = sb.bottom;
+            } else {
+                insetTop = insets.getSystemWindowInsetTop();
+                insetBottom = insets.getSystemWindowInsetBottom();
+            }
+            bottomDock.setPadding(dp(14), 0, dp(14), insetBottom + dp(10));
+            nowPlayingSheet.applyInsets(insetTop, insetBottom);
+            updateContentPadding();
             return insets;
         });
 
-        // Header bar
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(14), dp(12), dp(14), dp(6));
-
-        TextView brand = pill("AURA", BrutalViews.YELLOW, BrutalViews.BLACK, 17, true);
-        brand.setPadding(dp(10), dp(4), dp(10), dp(6));
-        header.addView(brand);
-
-        TextView ver = pill("v" + AuraUpdater.getCurrentVersion(this), BrutalViews.CYAN, BrutalViews.BLACK, 10, true);
-        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        vlp.leftMargin = dp(6);
-        header.addView(ver, vlp);
-
-        header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-
-        updateBtn = pill("UPDATE", cardBg(), fg(), 9.5f, true);
-        BrutalViews.attachPressFeedback(updateBtn, dp(1.5f));
-        updateBtn.setOnClickListener(v -> {
-            if (availableUpdate != null && availableUpdate.isNewer) showUpdateDialog(availableUpdate);
-            else checkUpdates(true);
-        });
-        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        ulp.rightMargin = dp(6);
-        header.addView(updateBtn, ulp);
-
-        themeBtn = pill(darkMode ? "LIGHT" : "DARK", cardBg(), fg(), 9.5f, true);
-        BrutalViews.attachPressFeedback(themeBtn, dp(1.5f));
-        themeBtn.setOnClickListener(v -> {
-            darkMode = !darkMode;
-            prefs.edit().putBoolean("dark_mode", darkMode).apply();
-            rootLayout.setDark(darkMode);
-            themeBtn.setText(darkMode ? "LIGHT" : "DARK");
-            styleBox(themeBtn, cardBg(), dp(2), dp(2));
-            themeBtn.setTextColor(fg());
-            refreshUpdateButton();
-            updateTabBar();
-            renderTab();
-            updateMiniPlayer();
-        });
-        header.addView(themeBtn);
-        rootLayout.addView(header);
-
-        updateBannerView = new TextView(this);
-        updateBannerView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        updateBannerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        updateBannerView.setTextColor(BrutalViews.BLACK);
-        updateBannerView.setPadding(dp(12), dp(7), dp(12), dp(8));
-        updateBannerView.setGravity(Gravity.CENTER);
-        updateBannerView.setVisibility(View.GONE);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        blp.leftMargin = dp(14);
-        blp.rightMargin = dp(14);
-        blp.bottomMargin = dp(6);
-        rootLayout.addView(updateBannerView, blp);
-
-        // 3-tab brutalist navigation bar
-        tabBar = new LinearLayout(this);
-        tabBar.setOrientation(LinearLayout.HORIZONTAL);
-        tabBar.setPadding(dp(14), dp(2), dp(14), dp(8));
-        rootLayout.addView(tabBar);
-        updateTabBar();
-
-        // Scrollable tab content host
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        contentHost = new LinearLayout(this);
-        contentHost.setOrientation(LinearLayout.VERTICAL);
-        contentHost.setPadding(dp(14), dp(4), dp(14), dp(22));
-        scroll.addView(contentHost);
-        rootLayout.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        // Persistent bottom Mini-Player bar (visible on CONVERT / VERIFY when a track is loaded)
-        miniPlayerBar = new LinearLayout(this);
-        miniPlayerBar.setOrientation(LinearLayout.HORIZONTAL);
-        miniPlayerBar.setGravity(Gravity.CENTER_VERTICAL);
-        miniPlayerBar.setPadding(dp(10), dp(8), dp(10), dp(10));
-        miniPlayerBar.setVisibility(View.GONE);
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        mlp.leftMargin = dp(12);
-        mlp.rightMargin = dp(12);
-        mlp.bottomMargin = dp(10);
-        rootLayout.addView(miniPlayerBar, mlp);
-
-        setContentView(rootLayout);
-        rootLayout.requestApplyInsets();
+        setContentView(rootFrame);
+        rootFrame.requestApplyInsets();
     }
 
-    private void updateTabBar() {
-        tabBar.removeAllViews();
-        String[] labels = {"CONVERT", "PLAYER", "VERIFY"};
-        int[] activeColors = {BrutalViews.YELLOW, BrutalViews.CYAN, BrutalViews.LIME};
+    private void updateContentPadding() {
+        int extraBottom = (nowInfo != null ? dp(146) : dp(86)) + insetBottom;
+        contentHost.setPadding(dp(20), insetTop + dp(12), dp(20), extraBottom);
+    }
+
+    private void updateBottomNav() {
+        bottomNav.removeAllViews();
+        bottomNav.setBackground(AuraWidgets.roundRect(theme.glassHi(), dp(26), theme.hairline(), 1));
+        String[] labels = {"Library", "Convert", "Verify"};
+        AuraIcons.Kind[] icons = {AuraIcons.Kind.LIBRARY, AuraIcons.Kind.CONVERT, AuraIcons.Kind.VERIFY};
         for (int i = 0; i < 3; i++) {
             final int idx = i;
+            boolean sel = (activeTab == i);
+            int col = sel ? theme.primary() : theme.textMute();
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            if (sel) {
+                item.setBackground(AuraWidgets.roundRect(
+                        AuraTheme.withAlpha(theme.primary(), theme.dark ? 30 : 20), dp(20), 0, 0));
+            }
+            item.addView(AuraIcons.view(this, icons[i], col, 21), new LinearLayout.LayoutParams(dp(22), dp(22)));
             TextView tv = new TextView(this);
             tv.setText(labels[i]);
-            tv.setGravity(Gravity.CENTER);
-            tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            boolean sel = activeTab == i;
-            tv.setTextColor(sel ? BrutalViews.BLACK : fg());
-            styleBox(tv, sel ? activeColors[i] : cardBg(), dp(2.2f), sel ? dp(3) : dp(1.5f));
-            tv.setPadding(dp(6), dp(10), dp(6), dp(11));
-            BrutalViews.attachPressFeedback(tv, dp(1.5f));
-            tv.setOnClickListener(v -> {
+            AuraTheme.styleHeading(tv, 10.2f, col);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            tlp.topMargin = dp(3);
+            item.addView(tv, tlp);
+            AuraWidgets.attachScalePress(item, 0.92f);
+            item.setOnClickListener(v -> {
+                if (activeTab == idx) return;
                 activeTab = idx;
-                updateTabBar();
                 renderTab();
-                updateMiniPlayer();
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) lp.leftMargin = dp(8);
-            tabBar.addView(tv, lp);
+            bottomNav.addView(item, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
         }
     }
 
     private void updateMiniPlayer() {
-        if (miniPlayerBar == null) return;
-        if (nowInfo == null || activeTab == 1) {
-            miniPlayerBar.setVisibility(View.GONE);
+        if (nowInfo == null) {
+            miniPlayer.setVisibility(View.GONE);
+            updateContentPadding();
             return;
         }
-        miniPlayerBar.removeAllViews();
-        styleBox(miniPlayerBar, darkMode ? 0xFF1A1A24 : BrutalViews.WHITE, dp(2.5f), dp(3.5f));
-        miniPlayerBar.setVisibility(View.VISIBLE);
-
-        if (nowArt != null && !nowArt.isRecycled()) {
-            ImageView iv = new ImageView(this);
-            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            iv.setImageBitmap(nowArt);
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(38), dp(38));
-            ilp.rightMargin = dp(10);
-            miniPlayerBar.addView(iv, ilp);
-        } else {
-            TextView badge = pill(nowPlaying ? "▶" : "❚❚", BrutalViews.YELLOW, BrutalViews.BLACK, 12, true);
-            badge.setPadding(dp(10), dp(6), dp(10), dp(7));
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            ilp.rightMargin = dp(10);
-            miniPlayerBar.addView(badge, ilp);
-        }
-
-        LinearLayout infoCol = new LinearLayout(this);
-        infoCol.setOrientation(LinearLayout.VERTICAL);
+        miniPlayer.setVisibility(View.VISIBLE);
+        miniPlayer.setBackground(AuraWidgets.roundRect(theme.glassHi(), dp(16), theme.hairline(), 1));
+        int[] pal = AuraTheme.extractPalette(nowArt, nowPath);
+        miniArt.setArtwork(nowArt, pal, nowInfo.optBoolean("isDsd", false));
         String t = nowInfo.optString("title", "");
         if (t.isEmpty()) t = new File(nowPath).getName();
-        TextView tt = bodyText(t, fg(), 12.5f);
-        tt.setTypeface(Typeface.DEFAULT_BOLD);
-        tt.setMaxLines(1);
-        tt.setEllipsize(TextUtils.TruncateAt.END);
-        infoCol.addView(tt);
-
-        TextView sub = bodyText(nowOutputMode, mutedFg(), 9.5f);
-        sub.setTypeface(Typeface.MONOSPACE);
-        sub.setMaxLines(1);
-        infoCol.addView(sub);
-        miniPlayerBar.addView(infoCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView pp = pill(nowPlaying ? "PAUSE" : "PLAY", BrutalViews.CYAN, BrutalViews.BLACK, 10, true);
-        BrutalViews.attachPressFeedback(pp, dp(1.5f));
-        pp.setOnClickListener(v -> {
-            if (bound && service != null) service.togglePlayPause();
-        });
-        LinearLayout.LayoutParams pplp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        pplp.leftMargin = dp(8);
-        miniPlayerBar.addView(pp, pplp);
-
-        TextView nx = pill("⏭", cardBg(), fg(), 11, true);
-        BrutalViews.attachPressFeedback(nx, dp(1.5f));
-        nx.setOnClickListener(v -> {
-            if (bound && service != null) service.playNext();
-        });
-        LinearLayout.LayoutParams nxlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        nxlp.leftMargin = dp(6);
-        miniPlayerBar.addView(nx, nxlp);
-
-        miniPlayerBar.setOnClickListener(v -> {
-            activeTab = 1;
-            updateTabBar();
-            renderTab();
-            updateMiniPlayer();
-        });
+        miniTitle.setText(t);
+        miniTitle.setTextColor(theme.text());
+        String artist = nowInfo.optString("artist", "");
+        miniArtist.setText(artist.isEmpty() ? nowOutputMode : (artist + " · " + nowOutputMode));
+        miniArtist.setTextColor(theme.textSub());
+        miniPlayIcon.setImageDrawable(AuraIcons.make(
+                this, nowPlaying ? AuraIcons.Kind.PAUSE : AuraIcons.Kind.PLAY, theme.text(), 21));
+        float frac = nowTotal > 0 ? Math.max(0f, Math.min(1f, (float) nowPos / nowTotal)) : 0f;
+        miniProgress.setState(frac, 0x18FFFFFF, theme.primary());
+        updateContentPadding();
     }
 
     private void renderTab() {
-        vinylArt = null;
-        stereoMeter = null;
-        waveformView = null;
-        radarView = null;
+        activeEqView = null;
+        convertStatusView = null;
         convertProgressView = null;
-        audioPathPill = null;
-        timeLabel = null;
-        lyricBanner = null;
-        playPauseBtn = null;
         titleInput = null;
         artistInput = null;
-        convertStatusView = null;
+        updateBanner = null;
 
         contentHost.removeAllViews();
-        if (activeTab == 0) buildConvertTab();
-        else if (activeTab == 1) buildPlayerTab();
-        else buildVerifyTab();
+        rootFrame.setBackgroundColor(theme.bg());
+        updateBottomNav();
         updateMiniPlayer();
-        restartSpinLoop();
+
+        if (activeTab == TAB_LIBRARY) buildLibraryTab();
+        else if (activeTab == TAB_CONVERT) buildConvertTab();
+        else buildVerifyTab();
+
+        restartEqLoop();
     }
 
     // =========================================================================
-    // TAB 0: LOSSLESS CONVERTER
+    // HEADER BUILDER (Apple Music large editorial title + subtle icon circles)
+    // =========================================================================
+
+    private LinearLayout buildPageHeader(String title, String subtitle) {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView t = new TextView(this);
+        t.setText(title);
+        AuraTheme.styleDisplay(t, 33, theme.text());
+        row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        // Update icon button with emerald dot if newer version is available
+        FrameLayout updWrap = new FrameLayout(this);
+        updWrap.setBackground(AuraWidgets.circle(theme.surface(), theme.hairline(), 1));
+        ImageView updIv = AuraIcons.view(this, AuraIcons.Kind.UPDATE,
+                availableUpdate != null && availableUpdate.isNewer ? AuraTheme.ACCENT_EMERALD : theme.text(), 18);
+        FrameLayout.LayoutParams uip = new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER);
+        updWrap.addView(updIv, uip);
+        if (availableUpdate != null && availableUpdate.isNewer) {
+            View dot = new View(this);
+            dot.setBackground(AuraWidgets.circle(AuraTheme.ACCENT_EMERALD, theme.bg(), dp(1.5f)));
+            FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(dp(10), dp(10), Gravity.TOP | Gravity.END);
+            dlp.topMargin = dp(4); dlp.rightMargin = dp(4);
+            updWrap.addView(dot, dlp);
+        }
+        AuraWidgets.attachScalePress(updWrap, 0.90f);
+        updWrap.setOnClickListener(v -> {
+            if (availableUpdate != null && availableUpdate.isNewer) showUpdateDialog(availableUpdate);
+            else checkUpdates(true);
+        });
+        row.addView(updWrap, new LinearLayout.LayoutParams(dp(38), dp(38)));
+
+        // Theme toggle circle
+        FrameLayout thWrap = new FrameLayout(this);
+        thWrap.setBackground(AuraWidgets.circle(theme.surface(), theme.hairline(), 1));
+        ImageView thIv = AuraIcons.view(this, theme.dark ? AuraIcons.Kind.SUN : AuraIcons.Kind.MOON, theme.text(), 18);
+        thWrap.addView(thIv, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        AuraWidgets.attachScalePress(thWrap, 0.90f);
+        thWrap.setOnClickListener(v -> {
+            theme.dark = !theme.dark;
+            prefs.edit().putBoolean("dark_mode_v2", theme.dark).apply();
+            applySystemBarStyle();
+            renderTab();
+        });
+        LinearLayout.LayoutParams thlp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        thlp.leftMargin = dp(8);
+        row.addView(thWrap, thlp);
+        wrap.addView(row);
+
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView st = new TextView(this);
+            st.setText(subtitle);
+            AuraTheme.styleBody(st, 13.5f, theme.textSub());
+            wrap.addView(st, topLp(4));
+        }
+
+        // Inline subtle update banner when an update is ready or downloading
+        updateBanner = new TextView(this);
+        AuraTheme.styleHeading(updateBanner, 12.5f, Color.WHITE);
+        updateBanner.setPadding(dp(14), dp(10), dp(14), dp(10));
+        updateBanner.setGravity(Gravity.CENTER_VERTICAL);
+        updateBanner.setBackground(AuraWidgets.roundRect(
+                AuraTheme.withAlpha(AuraTheme.ACCENT_EMERALD, 45), dp(14),
+                AuraTheme.withAlpha(AuraTheme.ACCENT_EMERALD, 110), 1));
+        updateBanner.setVisibility(updateBannerText.isEmpty() ? View.GONE : View.VISIBLE);
+        updateBanner.setText(updateBannerText);
+        if (availableUpdate != null && availableUpdate.isNewer) {
+            updateBanner.setOnClickListener(v -> showUpdateDialog(availableUpdate));
+        }
+        wrap.addView(updateBanner, topLp(12));
+        return wrap;
+    }
+
+    // =========================================================================
+    // TAB 0: LIBRARY (Home)
+    // =========================================================================
+
+    private void buildLibraryTab() {
+        List<AuraLibrary.TrackEntry> items = library.load();
+        String sub = items.isEmpty() ? "AURA Lossless · v" + AuraUpdater.getCurrentVersion(this)
+                : (items.size() + (items.size() == 1 ? " lossless track" : " lossless tracks"));
+        contentHost.addView(buildPageHeader("Library", sub));
+
+        // Clean pill action bar
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout openBtn = pillButton(AuraIcons.Kind.PLUS, "Open .aura", theme.primary(), Color.WHITE, false);
+        openBtn.setOnClickListener(v -> openFilePicker(REQ_PICK_PLAY, false));
+        actions.addView(openBtn, new LinearLayout.LayoutParams(0, dp(44), 1f));
+
+        LinearLayout scanBtn = pillButton(AuraIcons.Kind.FOLDER, "Scan Folder", theme.surface(), theme.text(), true);
+        scanBtn.setOnClickListener(v -> openFolderPicker(REQ_SCAN_AURA_DIR));
+        LinearLayout.LayoutParams sclp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        sclp.leftMargin = dp(10);
+        actions.addView(scanBtn, sclp);
+        contentHost.addView(actions, topLp(16));
+
+        if (items.isEmpty()) {
+            LinearLayout empty = new LinearLayout(this);
+            empty.setOrientation(LinearLayout.VERTICAL);
+            empty.setGravity(Gravity.CENTER_HORIZONTAL);
+            empty.setPadding(dp(20), dp(48), dp(20), dp(24));
+
+            AuraWidgets.ArtworkCardView hero = new AuraWidgets.ArtworkCardView(this, 20, true);
+            hero.setArtwork(null, new int[]{0xFF6D28D9, 0xFFFA2D48}, false);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) hero.setElevation(dp(14));
+            empty.addView(hero, new LinearLayout.LayoutParams(dp(136), dp(136)));
+
+            TextView et = new TextView(this);
+            et.setText("Studio-grade lossless");
+            AuraTheme.styleDisplay(et, 20, theme.text());
+            empty.addView(et, topLp(20));
+
+            TextView es = new TextView(this);
+            es.setText("Convert your FLAC or WAV library into bit-exact .aura files, or open any .aura track from your device.");
+            AuraTheme.styleBody(es, 13.5f, theme.textSub());
+            es.setGravity(Gravity.CENTER);
+            es.setLineSpacing(dp(3), 1f);
+            empty.addView(es, topLp(8));
+
+            LinearLayout goConv = pillButton(AuraIcons.Kind.CONVERT, "Convert Music", theme.surface2(), theme.text(), true);
+            goConv.setPadding(dp(22), dp(12), dp(22), dp(12));
+            goConv.setOnClickListener(v -> { activeTab = TAB_CONVERT; renderTab(); });
+            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(44));
+            glp.topMargin = dp(20);
+            empty.addView(goConv, glp);
+            contentHost.addView(empty);
+            return;
+        }
+
+        // Section label
+        TextView sec = new TextView(this);
+        sec.setText("Recently Added");
+        AuraTheme.styleDisplay(sec, 19, theme.text());
+        contentHost.addView(sec, topLp(24));
+
+        // Clean hairline-separated Apple Music list
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < items.size(); i++) {
+            AuraLibrary.TrackEntry e = items.get(i);
+            list.addView(buildLibraryRow(e));
+            if (i < items.size() - 1) {
+                View div = new View(this);
+                div.setBackgroundColor(theme.hairline());
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, 1);
+                dlp.leftMargin = dp(66);
+                list.addView(div, dlp);
+            }
+        }
+        contentHost.addView(list, topLp(10));
+    }
+
+    private View buildLibraryRow(AuraLibrary.TrackEntry e) {
+        boolean active = nowPath.equals(e.filePath);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(2), dp(10), dp(2), dp(10));
+        row.setOnClickListener(v -> playLocalFile(e.filePath, true));
+        AuraWidgets.attachScalePress(row, 0.98f);
+
+        // Rounded artwork thumbnail (async extracted & cached)
+        AuraWidgets.ArtworkCardView thumb = new AuraWidgets.ArtworkCardView(this, 9, false);
+        Bitmap cached = AuraTheme.getCachedThumb(e.filePath);
+        int[] pal = AuraTheme.extractPalette(cached, e.filePath);
+        thumb.setArtwork(cached, pal, e.isDsd);
+        if (cached == null && !e.isDsd) {
+            final String path = e.filePath;
+            new Thread(() -> {
+                Bitmap b = AuraTheme.extractThumbSync(getApplicationContext(), path, 192);
+                if (b != null) {
+                    int[] bpal = AuraTheme.extractPalette(b, path);
+                    runOnUiThread(() -> thumb.setArtwork(b, bpal, false));
+                }
+            }, "aura-thumb").start();
+        }
+        row.addView(thumb, new LinearLayout.LayoutParams(dp(54), dp(54)));
+
+        LinearLayout meta = new LinearLayout(this);
+        meta.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout titleLine = new LinearLayout(this);
+        titleLine.setOrientation(LinearLayout.HORIZONTAL);
+        titleLine.setGravity(Gravity.CENTER_VERTICAL);
+        if (active) {
+            AuraWidgets.EqBarsView eq = new AuraWidgets.EqBarsView(this);
+            eq.setState(theme.primary(), nowPlaying);
+            activeEqView = eq;
+            LinearLayout.LayoutParams eqlp = new LinearLayout.LayoutParams(dp(12), dp(12));
+            eqlp.rightMargin = dp(6);
+            titleLine.addView(eq, eqlp);
+        }
+        TextView title = new TextView(this);
+        title.setText(e.title.isEmpty() ? new File(e.filePath).getName() : e.title);
+        AuraTheme.styleHeading(title, 15.5f, active ? theme.primary() : theme.text());
+        title.setMaxLines(1);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        titleLine.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        meta.addView(titleLine);
+
+        String spec = e.isDsd ? "DSD1" : (e.bitsPerSample + "-bit / " + AuraLibrary.fmtRate(e.sampleRate));
+        String artist = e.artist.isEmpty() ? spec : (e.artist + " · " + spec);
+        TextView sub = new TextView(this);
+        sub.setText(artist);
+        AuraTheme.styleBody(sub, 12.5f, theme.textSub());
+        sub.setMaxLines(1);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        meta.addView(sub, topLp(2));
+
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        mlp.leftMargin = dp(12);
+        mlp.rightMargin = dp(8);
+        row.addView(meta, mlp);
+
+        TextView dur = new TextView(this);
+        dur.setText(AuraLibrary.fmtTime(e.duration));
+        AuraTheme.styleTabular(dur, 11.5f, theme.textMute(), true);
+        row.addView(dur);
+
+        ImageView more = AuraIcons.view(this, AuraIcons.Kind.MORE, theme.textMute(), 20);
+        more.setPadding(dp(8), dp(8), dp(4), dp(8));
+        more.setOnClickListener(v -> showTrackMenu(e));
+        row.addView(more, new LinearLayout.LayoutParams(dp(34), dp(36)));
+        return row;
+    }
+
+    private void showTrackMenu(AuraLibrary.TrackEntry e) {
+        String title = e.title.isEmpty() ? new File(e.filePath).getName() : e.title;
+        String[] opts = {"Play Now", "Export to Downloads/AURA", "Copy BLAKE3-256", "Delete from Library"};
+        new AlertDialog.Builder(this, theme.dark ? android.R.style.Theme_DeviceDefault_Dialog_Alert : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+                .setTitle(title)
+                .setItems(opts, (d, which) -> {
+                    if (which == 0) playLocalFile(e.filePath, true);
+                    else if (which == 1) exportFile(e.filePath, new File(e.filePath).getName());
+                    else if (which == 2) copyText("AURA BLAKE3-256", e.blake3);
+                    else if (which == 3) {
+                        if (nowPath.equals(e.filePath) && bound && service != null) {
+                            service.stopPlayback();
+                            nowInfo = null; nowArt = null; nowPlaying = false;
+                        }
+                        library.remove(e.filePath, true);
+                        syncServiceQueue();
+                        renderTab();
+                    }
+                }).show();
+    }
+
+    // =========================================================================
+    // TAB 1: CONVERT (Bit-Exact Studio Encoder)
     // =========================================================================
 
     private void buildConvertTab() {
-        LinearLayout infoCard = makeCard(cardBg(), true);
-        infoCard.addView(sectionTitle("BIT-EXACT LOSSLESS CONVERTER"));
-        infoCard.addView(bodyText(
-                "Zero-compromise lossless encoding into .aura with streaming <4 MiB RAM and post-encode BLAKE3-256 verification. Lossy files are strictly blocked by magic bytes.",
-                mutedFg(), 12), topLp(4));
+        contentHost.addView(buildPageHeader("Convert", "Bit-exact lossless .aura encoder"));
 
-        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
-        chipScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout chipRow = rowWrap();
-        String[] ok = {"FLAC 8–32b", "WAV / RF64", "AIFF / AIFC", "AU / SND", "DSF", "DFF"};
-        for (String s : ok) chipRow.addView(pill(s, BrutalViews.LIME, BrutalViews.BLACK, 9.5f, true), chipLp());
-        chipScroll.addView(chipRow);
-        infoCard.addView(chipScroll, topLp(8));
+        // Hero frosted encoder card
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setPadding(dp(20), dp(20), dp(20), dp(20));
+        hero.setBackground(AuraWidgets.glassGrad(
+                theme.dark ? 0xFF1A1626 : 0xFFFFFFFF,
+                theme.dark ? 0xFF111118 : 0xFFF2F2F8,
+                dp(22), theme.hairline(), 1));
 
-        infoCard.addView(bodyText(
-                "Blocked: MP3, AAC, Opus, Vorbis, WMA, AC-3, WebM, AMR.\nNot yet bundled: ALAC (.m4a), WavPack (.wv), APE, Ogg-FLAC.",
-                mutedFg(), 10.5f), topLp(6));
-        contentHost.addView(infoCard, cardLp());
+        LinearLayout heroTop = new LinearLayout(this);
+        heroTop.setOrientation(LinearLayout.HORIZONTAL);
+        heroTop.setGravity(Gravity.CENTER_VERTICAL);
+        heroTop.addView(AuraIcons.view(this, AuraIcons.Kind.LOSSLESS, theme.primary(), 22));
+        TextView ht = new TextView(this);
+        ht.setText("Lossless Studio Import");
+        AuraTheme.styleDisplay(ht, 18, theme.text());
+        LinearLayout.LayoutParams htlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        htlp.leftMargin = dp(10);
+        heroTop.addView(ht, htlp);
+        hero.addView(heroTop);
 
-        LinearLayout cfg = makeCard(cardBg(), true);
-        cfg.addView(sectionTitle("COMPRESSION PRESET (ALL 100% BIT-EXACT)"));
-        LinearLayout pRow = new LinearLayout(this);
-        pRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] presets = {"FAST", "BALANCED", "MAX"};
-        for (int i = 0; i < 3; i++) {
-            final int code = i;
-            TextView c = chipButton(presets[i], presetCode == code, BrutalViews.YELLOW);
-            c.setOnClickListener(v -> { presetCode = code; renderTab(); });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) lp.leftMargin = dp(8);
-            pRow.addView(c, lp);
+        TextView hd = new TextView(this);
+        hd.setText("Streams FLAC & WAV under 4 MiB RAM with BLAKE3-256 verification. Lossy files (MP3, AAC, Opus, Vorbis) are strictly blocked.");
+        AuraTheme.styleBody(hd, 13, theme.textSub());
+        hd.setLineSpacing(dp(3), 1f);
+        hero.addView(hd, topLp(8));
+
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        String[] fmts = {"FLAC 8–32b", "WAV / RF64", "AIFF", "AU / SND", "DSF", "DFF"};
+        for (String f : fmts) {
+            TextView cp = new TextView(this);
+            cp.setText(f);
+            AuraTheme.styleTabular(cp, 10.5f, theme.textSub(), true);
+            cp.setPadding(dp(10), dp(5), dp(10), dp(5));
+            cp.setBackground(AuraWidgets.roundRect(
+                    theme.dark ? 0x1AFFFFFF : 0x0F000000, dp(20), 0, 0));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            clp.rightMargin = dp(6);
+            chips.addView(cp, clp);
         }
-        cfg.addView(pRow, topLp(6));
-        String hint = presetCode == 0 ? "Fastest conversion on mobile CPU · slightly larger file."
-                : (presetCode == 2 ? "Smallest lossless file · slowest encode on phone."
-                : "Recommended balance of encode speed and compression.");
-        cfg.addView(bodyText(hint, mutedFg(), 10.5f), topLp(5));
+        hs.addView(chips);
+        hero.addView(hs, topLp(12));
 
-        cfg.addView(sectionTitle("REED-SOLOMON SELF-HEALING (FEC)"), topLp(14));
-        LinearLayout fRow = new LinearLayout(this);
-        fRow.setOrientation(LinearLayout.HORIZONTAL);
-        int[][] fecs = {{0, 0}, {16, 2}, {16, 4}};
-        String[] flabels = {"OFF", "RS(16:2)", "RS(16:4)"};
-        for (int i = 0; i < 3; i++) {
-            final int k = fecs[i][0], p = fecs[i][1];
-            TextView c = chipButton(flabels[i], parityK == k && parityP == p, BrutalViews.PINK);
-            c.setOnClickListener(v -> { parityK = k; parityP = p; renderTab(); });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) lp.leftMargin = dp(8);
-            fRow.addView(c, lp);
-        }
-        cfg.addView(fRow, topLp(6));
-
-        cfg.addView(sectionTitle("OPTIONAL TAG OVERRIDE (BLANK = KEEP FLAC TAGS)"), topLp(14));
-        titleInput = makeInput("Title (optional)");
-        cfg.addView(titleInput, topLp(6));
-        artistInput = makeInput("Artist (optional)");
-        cfg.addView(artistInput, topLp(6));
-
-        TextView autoSaveChip = chipButton(
-                autoSaveDownloads ? "AUTO-SAVE TO DOWNLOADS/AURA: ON" : "AUTO-SAVE TO DOWNLOADS/AURA: OFF",
-                autoSaveDownloads, BrutalViews.LIME);
-        autoSaveChip.setOnClickListener(v -> {
-            autoSaveDownloads = !autoSaveDownloads;
-            prefs.edit().putBoolean("auto_save_downloads", autoSaveDownloads).apply();
-            renderTab();
-        });
-        cfg.addView(autoSaveChip, topLp(10));
-
-        LinearLayout pickRow = new LinearLayout(this);
-        pickRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button pickBtn = makeButton(converting ? "CONVERTING..." : "+ PICK FILES",
-                BrutalViews.YELLOW, BrutalViews.BLACK, 12);
+        LinearLayout ctaRow = new LinearLayout(this);
+        ctaRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout pickBtn = pillButton(AuraIcons.Kind.PLUS,
+                converting ? "Converting..." : "Choose Files",
+                theme.primary(), Color.WHITE, false);
         pickBtn.setEnabled(!converting);
+        pickBtn.setAlpha(converting ? 0.55f : 1f);
         pickBtn.setOnClickListener(v -> openFilePicker(REQ_PICK_CONVERT, true));
-        pickRow.addView(pickBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f));
+        ctaRow.addView(pickBtn, new LinearLayout.LayoutParams(0, dp(46), 1.2f));
 
-        Button scanBtn = makeButton("SCAN FOLDER", BrutalViews.CYAN, BrutalViews.BLACK, 11);
+        LinearLayout scanBtn = pillButton(AuraIcons.Kind.FOLDER, "Folder", theme.surface2(), theme.text(), true);
         scanBtn.setEnabled(!converting);
+        scanBtn.setAlpha(converting ? 0.55f : 1f);
         scanBtn.setOnClickListener(v -> openFolderPicker(REQ_SCAN_CONVERT_DIR));
-        LinearLayout.LayoutParams sclp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        sclp.leftMargin = dp(8);
-        pickRow.addView(scanBtn, sclp);
-        cfg.addView(pickRow, topLp(12));
+        LinearLayout.LayoutParams sclp = new LinearLayout.LayoutParams(0, dp(46), 0.9f);
+        sclp.leftMargin = dp(10);
+        ctaRow.addView(scanBtn, sclp);
+        hero.addView(ctaRow, topLp(16));
 
         if (converting || !convertStatus.isEmpty()) {
-            convertProgressView = new BrutalViews.BrutalProgressView(this);
+            convertProgressView = new AuraWidgets.SleekProgressView(this);
             convertProgressView.setState(converting ? convertProgress : 1f,
-                    converting ? BrutalViews.YELLOW : BrutalViews.LIME, darkMode);
+                    theme.dark ? 0x22FFFFFF : 0x14000000,
+                    converting ? theme.primary() : AuraTheme.ACCENT_EMERALD);
             LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(14));
-            prlp.topMargin = dp(12);
-            cfg.addView(convertProgressView, prlp);
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(5));
+            prlp.topMargin = dp(14);
+            hero.addView(convertProgressView, prlp);
 
-            convertStatusView = bodyText(convertStatus, fg(), 11.5f);
-            convertStatusView.setTypeface(Typeface.MONOSPACE);
-            cfg.addView(convertStatusView, topLp(6));
+            convertStatusView = new TextView(this);
+            convertStatusView.setText(convertStatus);
+            AuraTheme.styleTabular(convertStatusView, 11.5f, theme.textSub(), true);
+            hero.addView(convertStatusView, topLp(6));
         }
-        contentHost.addView(cfg, cardLp());
+        contentHost.addView(hero, topLp(18));
 
-        for (JSONObject r : convertResults) {
-            contentHost.addView(buildConvertResultCard(r), cardLp());
+        // Grouped Settings Card (Apple Settings style)
+        TextView sl = new TextView(this);
+        sl.setText("Encoding Options");
+        AuraTheme.styleDisplay(sl, 17, theme.text());
+        contentHost.addView(sl, topLp(24));
+
+        LinearLayout grp = new LinearLayout(this);
+        grp.setOrientation(LinearLayout.VERTICAL);
+        grp.setBackground(AuraWidgets.roundRect(theme.surface(), dp(18), theme.hairline(), 1));
+        grp.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+        // Compression segmented control
+        TextView pLbl = new TextView(this);
+        pLbl.setText("Compression (all presets 100% bit-exact)");
+        AuraTheme.styleHeading(pLbl, 13, theme.text());
+        grp.addView(pLbl);
+        grp.addView(segmentedRow(new String[]{"Fast", "Balanced", "Max"}, presetCode, idx -> {
+            presetCode = idx; renderTab();
+        }), topLp(8));
+
+        grp.addView(divider(), vLp(14));
+
+        // Reed-Solomon FEC segmented control
+        TextView fLbl = new TextView(this);
+        fLbl.setText("Reed-Solomon Self-Healing (FEC)");
+        AuraTheme.styleHeading(fLbl, 13, theme.text());
+        grp.addView(fLbl);
+        int fecSel = (parityK == 16 && parityP == 2) ? 1 : ((parityK == 16 && parityP == 4) ? 2 : 0);
+        grp.addView(segmentedRow(new String[]{"Off", "RS 16:2", "RS 16:4"}, fecSel, idx -> {
+            int[][] map = {{0, 0}, {16, 2}, {16, 4}};
+            parityK = map[idx][0]; parityP = map[idx][1];
+            renderTab();
+        }), topLp(8));
+
+        grp.addView(divider(), vLp(14));
+
+        // Auto-Save toggle row
+        LinearLayout swRow = new LinearLayout(this);
+        swRow.setOrientation(LinearLayout.HORIZONTAL);
+        swRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout swTxt = new LinearLayout(this);
+        swTxt.setOrientation(LinearLayout.VERTICAL);
+        TextView swt = new TextView(this);
+        swt.setText("Auto-save to Downloads/AURA");
+        AuraTheme.styleHeading(swt, 13.5f, theme.text());
+        swTxt.addView(swt);
+        TextView sws = new TextView(this);
+        sws.setText("Keep a public copy in your Downloads folder");
+        AuraTheme.styleBody(sws, 11.5f, theme.textSub());
+        swTxt.addView(sws);
+        swRow.addView(swTxt, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        AuraWidgets.TogglePillView toggle = new AuraWidgets.TogglePillView(this, autoSaveDownloads);
+        toggle.setChecked(autoSaveDownloads, AuraTheme.ACCENT_EMERALD, theme.dark ? 0x33FFFFFF : 0x22000000);
+        swRow.setOnClickListener(v -> {
+            autoSaveDownloads = !autoSaveDownloads;
+            prefs.edit().putBoolean("auto_save_downloads", autoSaveDownloads).apply();
+            toggle.setChecked(autoSaveDownloads, AuraTheme.ACCENT_EMERALD, theme.dark ? 0x33FFFFFF : 0x22000000);
+        });
+        swRow.addView(toggle, new LinearLayout.LayoutParams(dp(48), dp(28)));
+        grp.addView(swRow);
+
+        grp.addView(divider(), vLp(14));
+
+        TextView tLbl = new TextView(this);
+        tLbl.setText("Optional Tags (blank keeps FLAC metadata)");
+        AuraTheme.styleHeading(tLbl, 13, theme.text());
+        grp.addView(tLbl);
+        titleInput = makeCleanInput("Title");
+        grp.addView(titleInput, topLp(8));
+        artistInput = makeCleanInput("Artist");
+        grp.addView(artistInput, topLp(8));
+        contentHost.addView(grp, topLp(10));
+
+        if (!convertResults.isEmpty()) {
+            TextView rl = new TextView(this);
+            rl.setText("Results");
+            AuraTheme.styleDisplay(rl, 17, theme.text());
+            contentHost.addView(rl, topLp(24));
+            for (JSONObject r : convertResults) {
+                contentHost.addView(buildConvertResultCard(r), topLp(10));
+            }
         }
     }
 
     private View buildConvertResultCard(JSONObject r) {
         boolean ok = r.optBoolean("ok", false);
-        LinearLayout card = makeCard(cardBg(), true);
-        String fname = r.optString("fileName", "file");
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        card.setBackground(AuraWidgets.roundRect(theme.surface(), dp(16),
+                ok ? AuraTheme.withAlpha(AuraTheme.ACCENT_EMERALD, 60) : AuraTheme.withAlpha(AuraTheme.ACCENT_CORAL, 85), 1));
 
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(pill(
-                ok ? (r.optBoolean("isDsd", false) ? "DSD1 ✓" : "BIT-EXACT ✓") : "REJECTED",
-                ok ? (r.optBoolean("isDsd", false) ? BrutalViews.PINK : BrutalViews.LIME) : BrutalViews.CORAL,
-                BrutalViews.BLACK, 9.5f, true));
-        TextView nameTv = bodyText(fname, fg(), 13);
-        nameTv.setTypeface(Typeface.DEFAULT_BOLD);
+        top.addView(AuraIcons.view(this, ok ? AuraIcons.Kind.CHECK : AuraIcons.Kind.CLOSE,
+                ok ? AuraTheme.ACCENT_EMERALD : AuraTheme.ACCENT_CORAL, 17));
+        TextView name = new TextView(this);
+        name.setText(r.optString("fileName", "file"));
+        AuraTheme.styleHeading(name, 14.5f, theme.text());
+        name.setMaxLines(1); name.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         nlp.leftMargin = dp(8);
-        top.addView(nameTv, nlp);
+        top.addView(name, nlp);
+        TextView tag = new TextView(this);
+        tag.setText(ok ? (r.optBoolean("isDsd", false) ? "DSD1" : "BIT-EXACT") : "REJECTED");
+        AuraTheme.styleTabular(tag, 9.5f, ok ? AuraTheme.ACCENT_EMERALD : AuraTheme.ACCENT_CORAL, true);
+        top.addView(tag);
         card.addView(top);
 
         if (!ok) {
+            TextView err = new TextView(this);
             String diag = r.optString("diag", "");
-            String msg = r.optString("error", "Conversion failed.") + (diag.isEmpty() ? "" : "\n[" + diag + "]");
-            card.addView(bodyText(msg, BrutalViews.CORAL, 11.5f), topLp(8));
+            err.setText(r.optString("error", "Conversion failed.") + (diag.isEmpty() ? "" : "\n" + diag));
+            AuraTheme.styleBody(err, 12, AuraTheme.ACCENT_CORAL);
+            card.addView(err, topLp(6));
             return card;
         }
 
-        String srcFmt = r.optString("sourceFormat", "");
-        long inB = r.optLong("inputBytes", 0);
-        long outB = r.optLong("outputBytes", 0);
-        double ratio = r.optDouble("ratioPct", 100.0);
-        double dur = r.optDouble("duration", 0.0);
-        int fec = r.optInt("fecStripes", 0);
-        String hash = r.optString("blake3", "");
         String outPath = r.optString("outputPath", "");
-        String savedDest = r.optString("savedTo", "");
+        String saved = r.optString("savedTo", "");
+        String stats = r.optString("sourceFormat", "")
+                + " · " + AuraLibrary.fmtTime(r.optDouble("duration", 0.0))
+                + "\n" + AuraLibrary.fmtBytes(r.optLong("inputBytes", 0))
+                + " → " + AuraLibrary.fmtBytes(r.optLong("outputBytes", 0))
+                + String.format(Locale.US, " (%.1f%% of raw PCM)", r.optDouble("ratioPct", 100.0))
+                + (saved.isEmpty() ? "" : "\n" + saved);
+        TextView stv = new TextView(this);
+        stv.setText(stats);
+        AuraTheme.styleTabular(stv, 11.5f, theme.textSub(), false);
+        stv.setLineSpacing(dp(2.5f), 1f);
+        card.addView(stv, topLp(6));
 
-        String stats = srcFmt + "  ·  " + AuraLibrary.fmtTime(dur)
-                + "\n" + AuraLibrary.fmtBytes(inB) + " → " + AuraLibrary.fmtBytes(outB)
-                + String.format(Locale.US, " (%.1f%% of raw PCM)", ratio)
-                + (fec > 0 ? "  ·  RS FEC: " + fec + " stripes" : "")
-                + (savedDest.isEmpty() ? "" : "\nSaved: " + savedDest);
-        TextView stv = bodyText(stats, fg(), 11);
-        stv.setTypeface(Typeface.MONOSPACE);
-        card.addView(stv, topLp(8));
-
+        String hash = r.optString("blake3", "");
         if (!hash.isEmpty()) {
-            TextView htv = bodyText("BLAKE3-256: " + shortHash(hash) + "  (tap to copy)", mutedFg(), 10);
-            htv.setTypeface(Typeface.MONOSPACE);
-            htv.setOnClickListener(v -> copyText("AURA BLAKE3-256", hash));
-            card.addView(htv, topLp(5));
+            TextView hv = new TextView(this);
+            hv.setText("BLAKE3: " + shortHash(hash));
+            AuraTheme.styleTabular(hv, 10.5f, theme.textMute(), false);
+            hv.setOnClickListener(v -> copyText("AURA BLAKE3-256", hash));
+            card.addView(hv, topLp(4));
         }
 
         LinearLayout acts = new LinearLayout(this);
         acts.setOrientation(LinearLayout.HORIZONTAL);
-        Button playB = makeButton("PLAY NOW", BrutalViews.CYAN, BrutalViews.BLACK, 11);
-        playB.setOnClickListener(v -> playLocalFile(outPath));
-        acts.addView(playB, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.05f));
+        LinearLayout pb = pillButton(AuraIcons.Kind.PLAY, "Play", theme.primary(), Color.WHITE, false);
+        pb.setOnClickListener(v -> playLocalFile(outPath, true));
+        acts.addView(pb, new LinearLayout.LayoutParams(0, dp(38), 1f));
 
-        Button saveB = makeButton("DOWNLOADS", BrutalViews.YELLOW, BrutalViews.BLACK, 10.5f);
-        saveB.setOnClickListener(v -> exportFile(outPath, new File(outPath).getName()));
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f);
-        slp.leftMargin = dp(6);
-        acts.addView(saveB, slp);
+        LinearLayout sb = pillButton(AuraIcons.Kind.DOWNLOAD, "Save", theme.surface2(), theme.text(), true);
+        sb.setOnClickListener(v -> exportFile(outPath, new File(outPath).getName()));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        slp.leftMargin = dp(8);
+        acts.addView(sb, slp);
 
-        Button saveAsB = makeButton("SAVE AS", cardBg(), fg(), 10.5f);
-        saveAsB.setOnClickListener(v -> launchSaveAs(outPath, new File(outPath).getName()));
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f);
-        alp.leftMargin = dp(6);
-        acts.addView(saveAsB, alp);
-        card.addView(acts, topLp(10));
+        LinearLayout ab = pillButton(AuraIcons.Kind.FOLDER, "Save As", theme.surface2(), theme.text(), true);
+        ab.setOnClickListener(v -> launchSaveAs(outPath, new File(outPath).getName()));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        alp.leftMargin = dp(8);
+        acts.addView(ab, alp);
+        card.addView(acts, topLp(12));
         return card;
     }
 
     // =========================================================================
-    // TAB 1: STUDIO PLAYER & 3D SPATIAL ENGINE
-    // =========================================================================
-
-    private void buildPlayerTab() {
-        LinearLayout np = makeCard(cardBg(), true);
-        if (nowInfo == null) {
-            LinearLayout emptyWrap = new LinearLayout(this);
-            emptyWrap.setOrientation(LinearLayout.VERTICAL);
-            emptyWrap.setGravity(Gravity.CENTER_HORIZONTAL);
-
-            vinylArt = new BrutalViews.VinylArtView(this);
-            vinylArt.setData(null, false, darkMode);
-            LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(dp(168), dp(168));
-            artLp.topMargin = dp(4);
-            artLp.bottomMargin = dp(12);
-            emptyWrap.addView(vinylArt, artLp);
-
-            emptyWrap.addView(sectionTitle("STUDIO .AURA PLAYER"));
-            TextView desc = bodyText(
-                    "Open any .aura track or pick from your library below. Plain stereo/mono plays bit-transparent DIRECT straight into AudioTrack; multi-track/HOA/object masters engage 3D spatial rendering.",
-                    mutedFg(), 12);
-            desc.setGravity(Gravity.CENTER);
-            emptyWrap.addView(desc, topLp(6));
-            np.addView(emptyWrap);
-
-            LinearLayout openRow = new LinearLayout(this);
-            openRow.setOrientation(LinearLayout.HORIZONTAL);
-            Button openBtn = makeButton("OPEN .AURA", BrutalViews.CYAN, BrutalViews.BLACK, 12);
-            openBtn.setOnClickListener(v -> openFilePicker(REQ_PICK_PLAY, false));
-            openRow.addView(openBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.25f));
-
-            Button scanAuraBtn = makeButton("SCAN FOLDER", BrutalViews.YELLOW, BrutalViews.BLACK, 11.5f);
-            scanAuraBtn.setOnClickListener(v -> openFolderPicker(REQ_SCAN_AURA_DIR));
-            LinearLayout.LayoutParams salp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            salp.leftMargin = dp(8);
-            openRow.addView(scanAuraBtn, salp);
-            np.addView(openRow, topLp(14));
-        } else {
-            boolean isDsd = nowInfo.optBoolean("isDsd", false);
-            String title = nowInfo.optString("title", "");
-            if (title.isEmpty()) title = new File(nowPath).getName();
-            String artist = nowInfo.optString("artist", "AURA Lossless");
-            String album = nowInfo.optString("album", "");
-            int sr = nowInfo.optInt("sampleRate", nowSrcSr);
-            int bps = nowInfo.optInt("bitsPerSample", 0);
-            int ch = nowInfo.optInt("channels", 2);
-
-            // Top art + metadata hero row
-            LinearLayout hero = new LinearLayout(this);
-            hero.setOrientation(LinearLayout.HORIZONTAL);
-            hero.setGravity(Gravity.CENTER_VERTICAL);
-
-            vinylArt = new BrutalViews.VinylArtView(this);
-            vinylArt.setData(nowArt, isDsd, darkMode);
-            vinylArt.setSpinning(nowPlaying);
-            LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(dp(116), dp(116));
-            artLp.rightMargin = dp(14);
-            hero.addView(vinylArt, artLp);
-
-            LinearLayout metaCol = new LinearLayout(this);
-            metaCol.setOrientation(LinearLayout.VERTICAL);
-
-            HorizontalScrollView badgeScroll = new HorizontalScrollView(this);
-            badgeScroll.setHorizontalScrollBarEnabled(false);
-            LinearLayout badges = rowWrap();
-            badges.addView(pill(isDsd ? "DSD1" : (bps + "-BIT"),
-                    isDsd ? BrutalViews.PINK : BrutalViews.CYAN, BrutalViews.BLACK, 9, true), chipLp());
-            badges.addView(pill(AuraLibrary.fmtRate(sr) + " · " + ch + "ch",
-                    BrutalViews.YELLOW, BrutalViews.BLACK, 9, true), chipLp());
-            if (nowIsSpatialMaster) {
-                badges.addView(pill("3D MASTER", BrutalViews.PINK, BrutalViews.BLACK, 9, true), chipLp());
-            }
-            badgeScroll.addView(badges);
-            metaCol.addView(badgeScroll);
-
-            TextView ttv = bodyText(title, fg(), 17);
-            ttv.setTypeface(Typeface.DEFAULT_BOLD);
-            ttv.setMaxLines(2);
-            ttv.setEllipsize(TextUtils.TruncateAt.END);
-            metaCol.addView(ttv, topLp(6));
-
-            TextView atv = bodyText(artist, mutedFg(), 12.5f);
-            atv.setMaxLines(1);
-            atv.setEllipsize(TextUtils.TruncateAt.END);
-            metaCol.addView(atv, topLp(2));
-
-            if (!album.isEmpty()) {
-                TextView alv = bodyText(album, mutedFg(), 10.5f);
-                alv.setMaxLines(1);
-                alv.setEllipsize(TextUtils.TruncateAt.END);
-                metaCol.addView(alv, topLp(1));
-            }
-            hero.addView(metaCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-            np.addView(hero);
-
-            // Live Audio Path Diagnostic Telemetry Pill
-            audioPathPill = bodyText(formatAudioPathText(), BrutalViews.BLACK, 9.5f);
-            audioPathPill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-            audioPathPill.setGravity(Gravity.CENTER);
-            audioPathPill.setPadding(dp(8), dp(5), dp(8), dp(6));
-            styleBox(audioPathPill, nowUnderruns > 0 ? BrutalViews.CORAL : BrutalViews.LIME, dp(2), dp(2));
-            np.addView(audioPathPill, topLp(12));
-
-            // Dual-channel real-time LED peak meter
-            stereoMeter = new BrutalViews.StereoMeterView(this);
-            stereoMeter.setDark(darkMode);
-            LinearLayout.LayoutParams mtrLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(22));
-            mtrLp.topMargin = dp(10);
-            np.addView(stereoMeter, mtrLp);
-
-            // Interactive PEAK waveform scrubber
-            waveformView = new BrutalViews.WaveformView(this);
-            waveformView.setStyle(darkMode, isDsd);
-            waveformView.setPeaks(MediaPlaybackService.parsePeaks(nowInfo));
-            waveformView.setChapters(extractChapterFracs(nowInfo));
-            waveformView.setProgress(nowTotal > 0 ? (float) nowPos / nowTotal : 0f);
-            waveformView.setOnSeekListener(frac -> {
-                if (bound && service != null && nowTotal > 0) {
-                    service.seekFrame(Math.round(frac * nowTotal));
-                }
-            });
-            LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(68));
-            wlp.topMargin = dp(10);
-            np.addView(waveformView, wlp);
-
-            timeLabel = bodyText(fmtTimeRange(nowPos, nowTotal, nowSrcSr), fg(), 11);
-            timeLabel.setTypeface(Typeface.MONOSPACE);
-            timeLabel.setGravity(Gravity.CENTER_HORIZONTAL);
-            np.addView(timeLabel, topLp(6));
-
-            // Synced lyric line
-            lyricBanner = bodyText("", BrutalViews.BLACK, 11.5f);
-            lyricBanner.setGravity(Gravity.CENTER);
-            lyricBanner.setPadding(dp(10), dp(6), dp(10), dp(7));
-            styleBox(lyricBanner, BrutalViews.YELLOW, dp(2), dp(2));
-            updateLyricBanner();
-            if (nowInfo.optJSONArray("lyrics") != null && nowInfo.optJSONArray("lyrics").length() > 0) {
-                np.addView(lyricBanner, topLp(8));
-            }
-
-            // Primary transport row: PREV | PLAY/PAUSE | NEXT
-            LinearLayout tr = new LinearLayout(this);
-            tr.setOrientation(LinearLayout.HORIZONTAL);
-            Button prevB = makeButton("⏮ PREV", cardBg(), fg(), 11);
-            prevB.setOnClickListener(v -> { if (bound && service != null) service.playPrev(); });
-            tr.addView(prevB, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f));
-
-            playPauseBtn = makeButton(nowPlaying ? "❚❚ PAUSE" : "▶ PLAY", BrutalViews.YELLOW, BrutalViews.BLACK, 12.5f);
-            playPauseBtn.setOnClickListener(v -> { if (bound && service != null) service.togglePlayPause(); });
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.45f);
-            plp.leftMargin = dp(7);
-            tr.addView(playPauseBtn, plp);
-
-            Button nextB = makeButton("NEXT ⏭", cardBg(), fg(), 11);
-            nextB.setOnClickListener(v -> { if (bound && service != null) service.playNext(); });
-            LinearLayout.LayoutParams nxlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f);
-            nxlp.leftMargin = dp(7);
-            tr.addView(nextB, nxlp);
-            np.addView(tr, topLp(10));
-
-            // Secondary transport row: -10s | +10s | STOP | OPEN
-            LinearLayout tr2 = new LinearLayout(this);
-            tr2.setOrientation(LinearLayout.HORIZONTAL);
-            Button rew = makeButton("-10s", cardBg(), fg(), 10.5f);
-            rew.setOnClickListener(v -> seekDelta(-10));
-            tr2.addView(rew, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f));
-
-            Button fwd = makeButton("+10s", cardBg(), fg(), 10.5f);
-            fwd.setOnClickListener(v -> seekDelta(10));
-            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f);
-            flp.leftMargin = dp(6);
-            tr2.addView(fwd, flp);
-
-            Button stopB = makeButton("STOP", BrutalViews.CORAL, BrutalViews.BLACK, 10.5f);
-            stopB.setOnClickListener(v -> {
-                if (bound && service != null) {
-                    service.stopPlayback();
-                    nowInfo = null;
-                    nowArt = null;
-                    nowPlaying = false;
-                    renderTab();
-                }
-            });
-            LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f);
-            stlp.leftMargin = dp(6);
-            tr2.addView(stopB, stlp);
-
-            Button openOther = makeButton("OPEN", BrutalViews.CYAN, BrutalViews.BLACK, 10.5f);
-            openOther.setOnClickListener(v -> openFilePicker(REQ_PICK_PLAY, false));
-            LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f);
-            olp.leftMargin = dp(6);
-            tr2.addView(openOther, olp);
-            np.addView(tr2, topLp(7));
-
-            // Chapters row
-            JSONArray chaps = nowInfo.optJSONArray("chapters");
-            if (chaps != null && chaps.length() > 0) {
-                np.addView(sectionTitle("CHAPTERS"), topLp(12));
-                HorizontalScrollView hsv = new HorizontalScrollView(this);
-                LinearLayout cr = new LinearLayout(this);
-                for (int i = 0; i < chaps.length(); i++) {
-                    JSONObject c = chaps.optJSONObject(i);
-                    if (c == null) continue;
-                    final long cf = c.optLong("frame", 0);
-                    TextView cp = pill(c.optString("title", "Ch " + (i + 1)), BrutalViews.CYAN, BrutalViews.BLACK, 10, true);
-                    cp.setOnClickListener(v -> { if (bound && service != null) service.seekFrame(cf); });
-                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                    clp.rightMargin = dp(6);
-                    cr.addView(cp, clp);
-                }
-                hsv.addView(cr);
-                np.addView(hsv, topLp(6));
-            }
-
-            String hash = nowInfo.optString("blake3", "");
-            if (!hash.isEmpty()) {
-                TextView infoLine = bodyText(
-                        "BLAKE3-256: " + shortHash(hash) + "  ·  Chunks: " + nowInfo.optInt("chunks", 0)
-                                + "  ·  FEC: " + nowInfo.optInt("fecStripes", 0) + "  (tap hash to copy)",
-                        mutedFg(), 9.5f);
-                infoLine.setTypeface(Typeface.MONOSPACE);
-                infoLine.setOnClickListener(v -> copyText("AURA BLAKE3-256", hash));
-                np.addView(infoLine, topLp(10));
-            }
-        }
-        contentHost.addView(np, cardLp());
-
-        // Hardware Output Engine Selector (critical for phone DAC / AudioFlinger quirks!)
-        LinearLayout outCard = makeCard(cardBg(), true);
-        outCard.addView(sectionTitle("AUDIO OUTPUT ENGINE"));
-        LinearLayout mRow = new LinearLayout(this);
-        mRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] mLabels = {"AUTO 32f", "16-BIT PCM", "48k SAFE"};
-        for (int i = 0; i < 3; i++) {
-            final int mode = i;
-            TextView mc = chipButton(mLabels[i], nowOutputPref == mode, BrutalViews.LIME);
-            mc.setOnClickListener(v -> {
-                nowOutputPref = mode;
-                prefs.edit().putInt("output_mode", mode).apply();
-                if (bound && service != null) service.setOutputModePref(mode);
-                renderTab();
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) lp.leftMargin = dp(7);
-            mRow.addView(mc, lp);
-        }
-        outCard.addView(mRow, topLp(6));
-        String outHint = nowOutputPref == MediaPlaybackService.OUT_MODE_AUTO_32F
-                ? "Native rate 32-bit float AudioTrack. Falls back cleanly if device HAL disagrees."
-                : (nowOutputPref == MediaPlaybackService.OUT_MODE_PCM_16
-                ? "Forces 16-bit integer PCM at native rate — fixes crackling on quirky phone DACs."
-                : "High-precision 16-tap sinc resampler locked to 48 kHz 16-bit (maximum compatibility).");
-        outCard.addView(bodyText(outHint, mutedFg(), 10.5f), topLp(5));
-        contentHost.addView(outCard, cardLp());
-
-        // Spatial & DRC card
-        LinearLayout sp = makeCard(cardBg(), true);
-        sp.addView(sectionTitle("SIGNAL PATH & SPATIAL FX"));
-
-        TextView fxChip = chipButton(
-                spatialFx ? "SPATIAL / HEAD-TRACK FX: ON" : "DIRECT BIT-TRANSPARENT (FX OFF)",
-                spatialFx, BrutalViews.PINK);
-        fxChip.setOnClickListener(v -> {
-            spatialFx = !spatialFx;
-            if (bound && service != null) service.setSpatialOptions(spatialFx, drcProfile, 1.0f);
-            renderTab();
-        });
-        sp.addView(fxChip, topLp(8));
-
-        if (spatialFx || nowIsSpatialMaster) {
-            radarView = new BrutalViews.RadarView(this);
-            radarView.setDark(darkMode);
-            radarView.setAngles(curYaw, curPitch);
-            radarView.setOnHeadChangeListener((yaw, pitch) -> {
-                curYaw = yaw;
-                curPitch = pitch;
-                if (bound && service != null) service.setHead(yaw, pitch, 0f);
-            });
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(192));
-            rlp.topMargin = dp(10);
-            sp.addView(radarView, rlp);
-
-            LinearLayout gyroRow = new LinearLayout(this);
-            gyroRow.setOrientation(LinearLayout.HORIZONTAL);
-            TextView gyroChip = chipButton(gyroEnabled ? "PHONE GYRO: ON" : "PHONE GYRO: OFF",
-                    gyroEnabled, BrutalViews.CYAN);
-            gyroChip.setOnClickListener(v -> toggleGyro());
-            gyroRow.addView(gyroChip, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f));
-
-            Button recenter = makeButton("RE-CENTER", cardBg(), fg(), 10.5f);
-            recenter.setOnClickListener(v -> {
-                gyroNeedZero = true;
-                curYaw = 0f;
-                curPitch = 0f;
-                if (radarView != null) radarView.setAngles(0f, 0f);
-                if (bound && service != null) service.setHead(0f, 0f, 0f);
-            });
-            LinearLayout.LayoutParams rclp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f);
-            rclp.leftMargin = dp(8);
-            gyroRow.addView(recenter, rclp);
-            sp.addView(gyroRow, topLp(8));
-        }
-
-        sp.addView(sectionTitle("DYNAMIC RANGE (DRC)"), topLp(12));
-        LinearLayout drcRow = new LinearLayout(this);
-        drcRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] profs = {"reference", "cinema", "night"};
-        for (int i = 0; i < profs.length; i++) {
-            final String p = profs[i];
-            TextView pc = chipButton(p.toUpperCase(Locale.US), p.equals(drcProfile), BrutalViews.YELLOW);
-            pc.setOnClickListener(v -> {
-                drcProfile = p;
-                if (bound && service != null) service.setSpatialOptions(spatialFx, drcProfile, 1.0f);
-                renderTab();
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) lp.leftMargin = dp(7);
-            drcRow.addView(pc, lp);
-        }
-        sp.addView(drcRow, topLp(6));
-        contentHost.addView(sp, cardLp());
-
-        // Local Queue / Library card
-        List<AuraLibrary.TrackEntry> items = library.load();
-        LinearLayout libCard = makeCard(cardBg(), true);
-        LinearLayout libHead = new LinearLayout(this);
-        libHead.setOrientation(LinearLayout.HORIZONTAL);
-        libHead.setGravity(Gravity.CENTER_VERTICAL);
-        libHead.addView(sectionTitle("QUEUE / LIBRARY (" + items.size() + ")"),
-                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        TextView scanLib = pill("+ SCAN", BrutalViews.YELLOW, BrutalViews.BLACK, 9.5f, true);
-        BrutalViews.attachPressFeedback(scanLib, dp(1.5f));
-        scanLib.setOnClickListener(v -> openFolderPicker(REQ_SCAN_AURA_DIR));
-        libHead.addView(scanLib);
-        libCard.addView(libHead);
-
-        if (items.isEmpty()) {
-            libCard.addView(bodyText("No tracks yet. Convert a lossless file or tap OPEN .AURA above.", mutedFg(), 12), topLp(6));
-        } else {
-            for (AuraLibrary.TrackEntry e : items) {
-                libCard.addView(buildLibraryRow(e), topLp(8));
-            }
-        }
-        contentHost.addView(libCard, cardLp());
-    }
-
-    private View buildLibraryRow(AuraLibrary.TrackEntry e) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.VERTICAL);
-        row.setPadding(dp(10), dp(9), dp(10), dp(9));
-        boolean active = nowPath.equals(e.filePath);
-        styleBox(row, active ? (darkMode ? 0xFF282818 : 0xFFFFF8CC) : cardBg(), dp(2), dp(2.5f));
-        row.setOnClickListener(v -> playLocalFile(e.filePath));
-
-        LinearLayout top = new LinearLayout(this);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(pill(e.isDsd ? "DSD1" : (e.bitsPerSample + "b"),
-                e.isDsd ? BrutalViews.PINK : (active ? BrutalViews.YELLOW : BrutalViews.CYAN),
-                BrutalViews.BLACK, 9, true));
-
-        LinearLayout mid = new LinearLayout(this);
-        mid.setOrientation(LinearLayout.VERTICAL);
-        String t = e.title.isEmpty() ? new File(e.filePath).getName() : e.title;
-        TextView title = bodyText(t, fg(), 13);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setMaxLines(1);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        mid.addView(title);
-        String meta = (e.artist.isEmpty() ? "" : e.artist + " · ")
-                + AuraLibrary.fmtRate(e.sampleRate) + " · " + e.channels + "ch · "
-                + AuraLibrary.fmtTime(e.duration) + " · " + AuraLibrary.fmtBytes(e.fileSize);
-        TextView sub = bodyText(meta, mutedFg(), 10);
-        sub.setMaxLines(1);
-        sub.setEllipsize(TextUtils.TruncateAt.END);
-        mid.addView(sub);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(8);
-        top.addView(mid, tlp);
-        row.addView(top);
-
-        LinearLayout btns = new LinearLayout(this);
-        btns.setOrientation(LinearLayout.HORIZONTAL);
-        Button playB = makeButton(active && nowPlaying ? "PLAYING" : "PLAY",
-                BrutalViews.YELLOW, BrutalViews.BLACK, 10);
-        playB.setMinHeight(dp(36));
-        playB.setPadding(dp(8), dp(6), dp(8), dp(7));
-        playB.setOnClickListener(v -> playLocalFile(e.filePath));
-        btns.addView(playB, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        Button expB = makeButton("EXPORT", BrutalViews.CYAN, BrutalViews.BLACK, 10);
-        expB.setMinHeight(dp(36));
-        expB.setPadding(dp(8), dp(6), dp(8), dp(7));
-        expB.setOnClickListener(v -> exportFile(e.filePath, new File(e.filePath).getName()));
-        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        elp.leftMargin = dp(6);
-        btns.addView(expB, elp);
-
-        Button delB = makeButton("DEL", BrutalViews.CORAL, BrutalViews.BLACK, 10);
-        delB.setMinHeight(dp(36));
-        delB.setPadding(dp(8), dp(6), dp(8), dp(7));
-        delB.setOnClickListener(v -> {
-            if (nowPath.equals(e.filePath) && bound && service != null) {
-                service.stopPlayback();
-                nowInfo = null;
-                nowArt = null;
-                nowPlaying = false;
-            }
-            library.remove(e.filePath, true);
-            syncServiceQueue();
-            renderTab();
-        });
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.7f);
-        dlp.leftMargin = dp(6);
-        btns.addView(delB, dlp);
-        row.addView(btns, topLp(8));
-        return row;
-    }
-
-    // =========================================================================
-    // TAB 2: VERIFY & REED-SOLOMON SELF-HEAL
+    // TAB 2: VERIFY & SELF-HEAL
     // =========================================================================
 
     private void buildVerifyTab() {
-        LinearLayout vCard = makeCard(cardBg(), true);
-        vCard.addView(sectionTitle("CRYPTOGRAPHIC INTEGRITY CHECK"));
-        vCard.addView(bodyText(
-                "Runs full streaming chunk verification and compares the canonical BLAKE3-256 master hash against every sample in the .aura file.",
-                mutedFg(), 12), topLp(4));
-        Button vBtn = makeButton("VERIFY .AURA FILE", BrutalViews.LIME, BrutalViews.BLACK, 12.5f);
-        vBtn.setOnClickListener(v -> openFilePicker(REQ_PICK_VERIFY, false));
-        vCard.addView(vBtn, topLp(12));
-        contentHost.addView(vCard, cardLp());
+        contentHost.addView(buildPageHeader("Integrity", "BLAKE3-256 & Reed-Solomon archive tools"));
 
-        LinearLayout hCard = makeCard(cardBg(), true);
-        hCard.addView(sectionTitle("REED-SOLOMON SELF-HEALING"));
-        hCard.addView(bodyText(
-                "Reconstructs damaged or bit-rotted AFRM audio frames using embedded FPAR parity chunks, re-signs END!, and re-verifies BLAKE3-256.",
-                mutedFg(), 12), topLp(4));
-        Button rBtn = makeButton("REPAIR CORRUPTED .AURA", BrutalViews.PINK, BrutalViews.BLACK, 12.5f);
-        rBtn.setOnClickListener(v -> openFilePicker(REQ_PICK_REPAIR, false));
-        hCard.addView(rBtn, topLp(12));
-        contentHost.addView(hCard, cardLp());
+        LinearLayout grp = new LinearLayout(this);
+        grp.setOrientation(LinearLayout.VERTICAL);
+        grp.setBackground(AuraWidgets.roundRect(theme.surface(), dp(18), theme.hairline(), 1));
+        grp.setPadding(dp(16), dp(6), dp(16), dp(6));
+
+        grp.addView(actionRow(AuraIcons.Kind.SHIELD, AuraTheme.ACCENT_EMERALD,
+                "Verify .aura Integrity",
+                "Streaming audit checking every sample against BLAKE3-256",
+                () -> openFilePicker(REQ_PICK_VERIFY, false)));
+        grp.addView(divider(), vLp(0));
+        grp.addView(actionRow(AuraIcons.Kind.HEAL, AuraTheme.ACCENT_SKY,
+                "Repair Damaged File",
+                "Reconstructs bit-rotted frames using embedded FPAR parity",
+                () -> openFilePicker(REQ_PICK_REPAIR, false)));
+        contentHost.addView(grp, topLp(20));
 
         if (!verifyBusyMsg.isEmpty()) {
-            LinearLayout bCard = makeCard(BrutalViews.YELLOW, false);
-            bCard.addView(bodyText(verifyBusyMsg, BrutalViews.BLACK, 12));
-            BrutalViews.BrutalProgressView bp = new BrutalViews.BrutalProgressView(this);
-            bp.setState(0.55f, BrutalViews.CYAN, false);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(10));
-            lp.topMargin = dp(8);
-            bCard.addView(bp, lp);
-            contentHost.addView(bCard, cardLp());
+            LinearLayout b = new LinearLayout(this);
+            b.setOrientation(LinearLayout.VERTICAL);
+            b.setPadding(dp(16), dp(14), dp(16), dp(14));
+            b.setBackground(AuraWidgets.roundRect(theme.surface(), dp(16), theme.hairline(), 1));
+            TextView tv = new TextView(this);
+            tv.setText(verifyBusyMsg);
+            AuraTheme.styleHeading(tv, 13.5f, theme.text());
+            b.addView(tv);
+            AuraWidgets.SleekProgressView pg = new AuraWidgets.SleekProgressView(this);
+            pg.setState(0.55f, 0x22FFFFFF, AuraTheme.ACCENT_SKY);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(4));
+            lp.topMargin = dp(10);
+            b.addView(pg, lp);
+            contentHost.addView(b, topLp(16));
         }
 
-        if (verifyResult != null) {
-            contentHost.addView(buildVerifyReportCard("VERIFY RESULT", verifyResult, verifyFilePath), cardLp());
-        }
-        if (repairResult != null) {
-            contentHost.addView(buildVerifyReportCard("REPAIR RESULT", repairResult, repairedFilePath), cardLp());
-        }
+        if (verifyResult != null) contentHost.addView(buildVerifyReport("Integrity Report", verifyResult, ""), topLp(16));
+        if (repairResult != null) contentHost.addView(buildVerifyReport("Repair Report", repairResult, repairedFilePath), topLp(16));
     }
 
-    private View buildVerifyReportCard(String heading, JSONObject r, String path) {
+    private View actionRow(AuraIcons.Kind icon, int tint, String title, String sub, Runnable onClick) {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, dp(14), 0, dp(14));
+        AuraWidgets.attachScalePress(r, 0.98f);
+        r.setOnClickListener(v -> onClick.run());
+
+        FrameLayout ic = new FrameLayout(this);
+        ic.setBackground(AuraWidgets.roundRect(AuraTheme.withAlpha(tint, 34), dp(11), 0, 0));
+        ic.addView(AuraIcons.view(this, icon, tint, 20), new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        r.addView(ic, new LinearLayout.LayoutParams(dp(42), dp(42)));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView tv = new TextView(this); tv.setText(title);
+        AuraTheme.styleHeading(tv, 15, theme.text());
+        col.addView(tv);
+        TextView sv = new TextView(this); sv.setText(sub);
+        AuraTheme.styleBody(sv, 12, theme.textSub());
+        col.addView(sv, topLp(2));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        clp.leftMargin = dp(14);
+        r.addView(col, clp);
+        return r;
+    }
+
+    private View buildVerifyReport(String heading, JSONObject r, String path) {
         boolean ok = r.optBoolean("ok", false);
-        LinearLayout card = makeCard(cardBg(), true);
+        int col = ok ? AuraTheme.ACCENT_EMERALD : AuraTheme.ACCENT_CORAL;
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        card.setBackground(AuraWidgets.roundRect(theme.surface(), dp(18), AuraTheme.withAlpha(col, 80), 1));
+
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(pill(ok ? "PASS ✓" : "FAILED", ok ? BrutalViews.LIME : BrutalViews.CORAL, BrutalViews.BLACK, 9.5f, true));
-        TextView h = sectionTitle(heading);
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        top.addView(AuraIcons.view(this, ok ? AuraIcons.Kind.CHECK : AuraIcons.Kind.CLOSE, col, 18));
+        TextView h = new TextView(this);
+        h.setText(heading + (ok ? " · Verified" : " · Failed"));
+        AuraTheme.styleHeading(h, 15, col);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         hlp.leftMargin = dp(8);
         top.addView(h, hlp);
         card.addView(top);
 
         if (!ok) {
-            card.addView(bodyText(r.optString("error", "Verification failed."), BrutalViews.CORAL, 12), topLp(8));
+            TextView er = new TextView(this); er.setText(r.optString("error", "Verification failed."));
+            AuraTheme.styleBody(er, 12.5f, theme.textSub());
+            card.addView(er, topLp(8));
             return card;
         }
         StringBuilder sb = new StringBuilder();
         if (r.has("repairedFrames")) {
-            sb.append("Repaired frames: ").append(r.optInt("repairedFrames")).append("\n");
-            sb.append("Stripes checked: ").append(r.optInt("stripesChecked")).append("\n");
-            sb.append("Footer re-signed: ").append(r.optBoolean("footerReSigned")).append("\n");
-            sb.append("Master BLAKE3 valid: ").append(r.optBoolean("verified"));
+            sb.append("Repaired frames: ").append(r.optInt("repairedFrames"))
+                    .append("\nStripes checked: ").append(r.optInt("stripesChecked"))
+                    .append("\nFooter re-signed: ").append(r.optBoolean("footerReSigned"))
+                    .append("\nBLAKE3 valid: ").append(r.optBoolean("verified"));
         } else {
-            sb.append("Type: ").append(r.optBoolean("isDsd", false) ? "1-bit DSD1 lossless" : "PCM / Spatial lossless").append("\n");
-            sb.append("Chunks: ").append(r.optInt("chunks")).append(" · Frames/bits: ").append(r.optLong("frames")).append("\n");
-            sb.append("FEC stripes: ").append(r.optInt("fecStripes"));
+            sb.append("Format: ").append(r.optBoolean("isDsd", false) ? "1-bit DSD1 lossless" : "PCM / Spatial lossless")
+                    .append("\nChunks: ").append(r.optInt("chunks"))
+                    .append(" · Frames/bits: ").append(r.optLong("frames"))
+                    .append("\nFEC stripes: ").append(r.optInt("fecStripes"));
         }
-        TextView tv = bodyText(sb.toString(), fg(), 11.5f);
-        tv.setTypeface(Typeface.MONOSPACE);
-        card.addView(tv, topLp(8));
+        TextView tv = new TextView(this); tv.setText(sb.toString());
+        AuraTheme.styleTabular(tv, 12, theme.textSub(), false);
+        tv.setLineSpacing(dp(3), 1f);
+        card.addView(tv, topLp(10));
 
         String hash = r.optString("blake3", "");
         if (!hash.isEmpty()) {
-            TextView hv = bodyText("BLAKE3-256: " + shortHash(hash) + "  (tap to copy)", mutedFg(), 10);
-            hv.setTypeface(Typeface.MONOSPACE);
+            TextView hv = new TextView(this);
+            hv.setText("BLAKE3-256: " + shortHash(hash) + "  (tap to copy)");
+            AuraTheme.styleTabular(hv, 10.5f, theme.textMute(), false);
             hv.setOnClickListener(v -> copyText("AURA BLAKE3-256", hash));
-            card.addView(hv, topLp(5));
+            card.addView(hv, topLp(6));
         }
-
         if (r.has("repairedFrames") && !path.isEmpty() && new File(path).exists()) {
             LinearLayout acts = new LinearLayout(this);
             acts.setOrientation(LinearLayout.HORIZONTAL);
-            Button pb = makeButton("PLAY HEALED", BrutalViews.CYAN, BrutalViews.BLACK, 11);
-            pb.setOnClickListener(v -> playLocalFile(path));
-            acts.addView(pb, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-            Button eb = makeButton("SAVE TO DOWNLOADS", BrutalViews.YELLOW, BrutalViews.BLACK, 10.5f);
+            LinearLayout pb = pillButton(AuraIcons.Kind.PLAY, "Play Healed", theme.primary(), Color.WHITE, false);
+            pb.setOnClickListener(v -> playLocalFile(path, true));
+            acts.addView(pb, new LinearLayout.LayoutParams(0, dp(40), 1f));
+            LinearLayout eb = pillButton(AuraIcons.Kind.DOWNLOAD, "Save", theme.surface2(), theme.text(), true);
             eb.setOnClickListener(v -> exportFile(path, new File(path).getName()));
-            LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f);
+            LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0, dp(40), 1f);
             elp.leftMargin = dp(8);
             acts.addView(eb, elp);
-            card.addView(acts, topLp(10));
+            card.addView(acts, topLp(12));
         }
         return card;
     }
 
     // =========================================================================
-    // INTENTS, FILE PICKERS, CONVERSION & PLAYBACK ACTIONS
+    // SIGNAL PATH & OUTPUT ENGINE MODAL (Apple Lossless diagnostic sheet)
+    // =========================================================================
+
+    private void showSignalPathDialog() {
+        if (nowInfo == null) return;
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(16), dp(20), dp(12));
+
+        String diag = "Source: " + AuraLibrary.fmtRate(nowSrcSr)
+                + " / " + nowInfo.optInt("bitsPerSample", 0) + "-bit · "
+                + nowInfo.optInt("channels", 2) + " ch\n"
+                + "Output: " + nowOutputMode + "\n"
+                + "Buffer underruns: " + nowUnderruns
+                + (nowInfo.optString("blake3", "").isEmpty() ? "" : "\nBLAKE3: " + shortHash(nowInfo.optString("blake3")));
+        TextView dv = new TextView(this);
+        dv.setText(diag);
+        AuraTheme.styleTabular(dv, 12, theme.textSub(), false);
+        dv.setLineSpacing(dp(3), 1f);
+        dv.setPadding(dp(12), dp(10), dp(12), dp(10));
+        dv.setBackground(AuraWidgets.roundRect(theme.surface2(), dp(12), theme.hairline(), 1));
+        body.addView(dv);
+
+        final AlertDialog[] holder = new AlertDialog[1];
+
+        TextView outLbl = new TextView(this);
+        outLbl.setText("Audio Output Engine");
+        AuraTheme.styleHeading(outLbl, 13, theme.text());
+        body.addView(outLbl, topLp(14));
+        body.addView(segmentedRow(new String[]{"Auto 32f", "16-bit", "48k Safe"}, nowOutputPref, idx -> {
+            nowOutputPref = idx;
+            prefs.edit().putInt("output_mode", idx).apply();
+            if (bound && service != null) service.setOutputModePref(idx);
+            if (holder[0] != null) holder[0].dismiss();
+        }), topLp(6));
+
+        TextView fxLbl = new TextView(this);
+        fxLbl.setText("Signal Processing");
+        AuraTheme.styleHeading(fxLbl, 13, theme.text());
+        body.addView(fxLbl, topLp(14));
+        body.addView(segmentedRow(new String[]{"Direct", "Spatial FX"}, spatialFx ? 1 : 0, idx -> {
+            spatialFx = (idx == 1);
+            if (bound && service != null) service.setSpatialOptions(spatialFx, drcProfile, 1.0f);
+            if (holder[0] != null) holder[0].dismiss();
+        }), topLp(6));
+
+        TextView drcLbl = new TextView(this);
+        drcLbl.setText("Dynamic Range (DRC)");
+        AuraTheme.styleHeading(drcLbl, 13, theme.text());
+        body.addView(drcLbl, topLp(14));
+        int drcIdx = "cinema".equals(drcProfile) ? 1 : ("night".equals(drcProfile) ? 2 : 0);
+        body.addView(segmentedRow(new String[]{"Reference", "Cinema", "Night"}, drcIdx, idx -> {
+            String[] names = {"reference", "cinema", "night"};
+            drcProfile = names[idx];
+            if (bound && service != null) service.setSpatialOptions(spatialFx, drcProfile, 1.0f);
+            if (holder[0] != null) holder[0].dismiss();
+        }), topLp(6));
+
+        AlertDialog dlg = new AlertDialog.Builder(this,
+                theme.dark ? android.R.style.Theme_DeviceDefault_Dialog_Alert : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+                .setTitle("Signal Path")
+                .setView(body)
+                .setPositiveButton("Done", null)
+                .setNeutralButton("Stop", (d, w) -> {
+                    if (bound && service != null) {
+                        service.stopPlayback();
+                        nowInfo = null; nowArt = null; nowPlaying = false;
+                        if (nowPlayingSheet.isOpen()) nowPlayingSheet.dismiss();
+                        renderTab();
+                    }
+                })
+                .setNegativeButton("Copy Hash", (d, w) -> copyText("AURA BLAKE3-256", nowInfo.optString("blake3", "")))
+                .create();
+        holder[0] = dlg;
+        dlg.show();
+    }
+
+    // =========================================================================
+    // INTENTS, FILE PICKERS, CONVERSION & PLAYBACK
     // =========================================================================
 
     private void openFilePicker(int reqCode, boolean multi) {
@@ -1238,21 +1267,15 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
         if (multi) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        try {
-            startActivityForResult(i, reqCode);
-        } catch (Throwable t) {
-            toast("No file picker available: " + t.getMessage());
-        }
+        try { startActivityForResult(i, reqCode); }
+        catch (Throwable t) { toast("No file picker available: " + t.getMessage()); }
     }
 
     private void openFolderPicker(int reqCode) {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try {
-            startActivityForResult(i, reqCode);
-        } catch (Throwable t) {
-            toast("No folder picker available: " + t.getMessage());
-        }
+        try { startActivityForResult(i, reqCode); }
+        catch (Throwable t) { toast("No folder picker available: " + t.getMessage()); }
     }
 
     private void launchSaveAs(String srcPath, String defaultName) {
@@ -1261,11 +1284,8 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/octet-stream");
         i.putExtra(Intent.EXTRA_TITLE, defaultName.endsWith(".aura") ? defaultName : defaultName + ".aura");
-        try {
-            startActivityForResult(i, REQ_SAVE_AS);
-        } catch (Throwable t) {
-            toast("Save dialog error: " + t.getMessage());
-        }
+        try { startActivityForResult(i, REQ_SAVE_AS); }
+        catch (Throwable t) { toast("Save dialog error: " + t.getMessage()); }
     }
 
     private void handleIncomingIntent(Intent intent) {
@@ -1279,8 +1299,8 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         } else if (Intent.ACTION_SEND_MULTIPLE.equals(act)) {
             ArrayList<Uri> uris = getStreamUriListCompat(intent);
             if (uris != null && !uris.isEmpty()) {
-                activeTab = 0;
-                updateTabBar();
+                activeTab = TAB_CONVERT;
+                renderTab();
                 startBatchConvert(uris);
             }
         }
@@ -1303,13 +1323,12 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         new Thread(() -> {
             boolean isAura = name.toLowerCase(Locale.US).endsWith(".aura") || library.isAuraUri(uri);
             runOnUiThread(() -> {
-                if (isAura) {
-                    importAndPlayUri(uri);
-                } else {
+                if (isAura) importAndPlayUri(uri);
+                else {
                     List<Uri> list = new ArrayList<>();
                     list.add(uri);
-                    activeTab = 0;
-                    updateTabBar();
+                    activeTab = TAB_CONVERT;
+                    renderTab();
                     startBatchConvert(list);
                 }
             });
@@ -1326,21 +1345,16 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
             if (data.getClipData() != null) {
                 ClipData cd = data.getClipData();
                 for (int i = 0; i < cd.getItemCount(); i++) uris.add(cd.getItemAt(i).getUri());
-            } else if (data.getData() != null) {
-                uris.add(data.getData());
-            }
+            } else if (data.getData() != null) uris.add(data.getData());
             if (!uris.isEmpty()) startBatchConvert(uris);
         } else if (reqCode == REQ_SCAN_CONVERT_DIR && data.getData() != null) {
             final Uri tree = data.getData();
-            toast("Scanning folder for lossless audio...");
+            toast("Scanning folder...");
             new Thread(() -> {
                 List<Uri> found = library.scanFolder(tree, LOSSLESS_EXTS, 200);
                 runOnUiThread(() -> {
-                    if (found.isEmpty()) toast("No WAV/FLAC/AIFF/AU/DSF/DFF files found in that folder.");
-                    else {
-                        toast("Found " + found.size() + " lossless file(s). Converting...");
-                        startBatchConvert(found);
-                    }
+                    if (found.isEmpty()) toast("No lossless audio files found in that folder.");
+                    else { toast("Found " + found.size() + " file(s). Converting..."); startBatchConvert(found); }
                 });
             }, "aura-scan-lossless").start();
         } else if (reqCode == REQ_SCAN_AURA_DIR && data.getData() != null) {
@@ -1360,9 +1374,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
                             addTrackToLibrary(dst, nm, info);
                             if (firstPath.isEmpty()) firstPath = dst.getAbsolutePath();
                             added++;
-                        } else {
-                            dst.delete();
-                        }
+                        } else dst.delete();
                     } catch (Throwable ignored) {}
                 }
                 final int count = added;
@@ -1370,21 +1382,20 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
                 runOnUiThread(() -> {
                     syncServiceQueue();
                     renderTab();
-                    if (count == 0) toast("No valid .aura files found in that folder.");
+                    if (count == 0) toast("No valid .aura files found.");
                     else {
-                        toast("Imported " + count + " .aura track(s).");
-                        if (nowInfo == null && !playFirst.isEmpty()) playLocalFile(playFirst);
+                        toast("Added " + count + " track(s) to Library.");
+                        if (nowInfo == null && !playFirst.isEmpty()) playLocalFile(playFirst, false);
                     }
                 });
             }, "aura-scan-aura").start();
         } else if (reqCode == REQ_SAVE_AS && data.getData() != null && !pendingSaveAsPath.isEmpty()) {
-            final String src = pendingSaveAsPath;
-            pendingSaveAsPath = "";
+            final String src = pendingSaveAsPath; pendingSaveAsPath = "";
             final Uri dst = data.getData();
             new Thread(() -> {
                 try {
                     library.copyFileToUri(new File(src), dst);
-                    runOnUiThread(() -> toast("Saved .aura copy cleanly!"));
+                    runOnUiThread(() -> toast("Saved .aura copy."));
                 } catch (Throwable t) {
                     runOnUiThread(() -> toast("Save failed: " + t.getMessage()));
                 }
@@ -1421,91 +1432,73 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
     }
 
     private void startBatchConvert(List<Uri> uris) {
-        if (converting) {
-            toast("Conversion already running.");
-            return;
-        }
-        final String overrideTitle = (uris.size() == 1 && titleInput != null) ? titleInput.getText().toString().trim() : "";
-        final String overrideArtist = (artistInput != null) ? artistInput.getText().toString().trim() : "";
-        final int lvl = presetCode;
-        final int pk = parityK;
-        final int pp = parityP;
-        final boolean doAutoSave = autoSaveDownloads;
+        if (converting) { toast("Conversion already running."); return; }
+        final String ovTitle = (uris.size() == 1 && titleInput != null) ? titleInput.getText().toString().trim() : "";
+        final String ovArtist = (artistInput != null) ? artistInput.getText().toString().trim() : "";
+        final int lvl = presetCode, pk = parityK, pp = parityP;
+        final boolean doAuto = autoSaveDownloads;
         converting = true;
-        convertProgress = 0.05f;
-        convertStatus = "Queued " + uris.size() + " file(s)...";
+        convertProgress = 0.06f;
+        convertStatus = "Queued " + uris.size() + " file(s)…";
         renderTab();
 
         new Thread(() -> {
             int okCount = 0;
             for (int i = 0; i < uris.size(); i++) {
                 Uri uri = uris.get(i);
-                String displayName = library.getDisplayName(uri);
+                String name = library.getDisplayName(uri);
                 String mime = library.getMimeType(uri);
-                final int idx = i + 1;
-                final int total = uris.size();
-                final float pFrac = Math.max(0.08f, (float) i / Math.max(1, total) + (0.4f / Math.max(1, total)));
+                final int idx = i + 1, total = uris.size();
+                final float pFrac = Math.max(0.08f, (float) i / Math.max(1, total) + 0.4f / Math.max(1, total));
                 long t0 = System.currentTimeMillis();
                 runOnUiThread(() -> {
                     convertProgress = pFrac;
-                    convertStatus = "[" + idx + "/" + total + "] Encoding & verifying " + displayName + "...";
+                    convertStatus = idx + " / " + total + " · Encoding " + name + "…";
                     if (convertStatusView != null) convertStatusView.setText(convertStatus);
-                    if (convertProgressView != null) convertProgressView.setState(pFrac, BrutalViews.YELLOW, darkMode);
+                    if (convertProgressView != null) convertProgressView.setState(pFrac, 0x22FFFFFF, theme.primary());
                 });
 
-                File staged = new File(library.getStagingDir(), "in_" + UUID.randomUUID().toString());
-                File outAura = library.uniqueAuraFile(displayName);
+                File staged = new File(library.getStagingDir(), "in_" + UUID.randomUUID());
+                File outAura = library.uniqueAuraFile(name);
                 JSONObject res;
-                long copiedBytes = 0;
+                long copied = 0;
                 try {
                     library.copyUriToFile(uri, staged);
-                    copiedBytes = staged.length();
-                    String raw = AuraNative.convertFile(
-                            staged.getAbsolutePath(),
-                            outAura.getAbsolutePath(),
-                            lvl, pk, pp,
-                            overrideTitle, overrideArtist);
-                    res = new JSONObject(raw);
-                    res.put("fileName", displayName);
+                    copied = staged.length();
+                    res = new JSONObject(AuraNative.convertFile(
+                            staged.getAbsolutePath(), outAura.getAbsolutePath(), lvl, pk, pp, ovTitle, ovArtist));
+                    res.put("fileName", name);
                     res.put("outputPath", outAura.getAbsolutePath());
-                    res.put("diag", AuraLibrary.fmtBytes(copiedBytes) + " · " + mime);
+                    res.put("diag", AuraLibrary.fmtBytes(copied) + " · " + mime);
                     if (res.optBoolean("ok", false)) {
                         okCount++;
-                        if (!overrideTitle.isEmpty()) res.put("title", overrideTitle);
-                        if (!overrideArtist.isEmpty()) res.put("artist", overrideArtist);
-                        addTrackToLibrary(outAura, displayName, res);
-                        if (doAutoSave) {
-                            try {
-                                String saved = library.exportToDownloads(outAura, outAura.getName());
-                                res.put("savedTo", saved);
-                            } catch (Throwable se) {
-                                res.put("savedTo", "App library (Downloads export failed: " + se.getMessage() + ")");
-                            }
+                        if (!ovTitle.isEmpty()) res.put("title", ovTitle);
+                        if (!ovArtist.isEmpty()) res.put("artist", ovArtist);
+                        addTrackToLibrary(outAura, name, res);
+                        if (doAuto) {
+                            try { res.put("savedTo", "Saved to " + library.exportToDownloads(outAura, outAura.getName())); }
+                            catch (Throwable se) { res.put("savedTo", "Downloads export failed: " + se.getMessage()); }
                         }
-                    } else if (outAura.exists()) {
-                        outAura.delete();
-                    }
+                    } else if (outAura.exists()) outAura.delete();
                 } catch (Throwable t) {
                     if (outAura.exists()) outAura.delete();
                     res = new JSONObject();
                     try {
-                        res.put("ok", false);
-                        res.put("fileName", displayName);
-                        res.put("diag", AuraLibrary.fmtBytes(copiedBytes) + " · " + mime);
-                        res.put("error", t.getClass().getSimpleName() + ": "
-                                + (t.getMessage() != null ? t.getMessage() : "unknown error"));
+                        res.put("ok", false).put("fileName", name)
+                                .put("diag", AuraLibrary.fmtBytes(copied) + " · " + mime)
+                                .put("error", t.getClass().getSimpleName() + ": " + t.getMessage());
                     } catch (Exception ignored) {}
                 } finally {
                     if (staged.exists()) staged.delete();
                 }
 
                 long elapsed = Math.max(1L, (System.currentTimeMillis() - t0) / 1000L);
-                final JSONObject finalRes = res;
-                final float doneFrac = (float) idx / Math.max(1, total);
+                final JSONObject fr = res;
+                final float df = (float) idx / Math.max(1, total);
                 runOnUiThread(() -> {
-                    convertProgress = doneFrac;
-                    convertResults.add(0, finalRes);
-                    convertStatus = "[" + idx + "/" + total + "] Finished " + displayName + " in " + elapsed + "s.";
+                    convertProgress = df;
+                    convertResults.add(0, fr);
+                    convertStatus = idx + " / " + total + " · Finished " + name + " (" + elapsed + "s)";
                     renderTab();
                 });
             }
@@ -1513,7 +1506,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
             runOnUiThread(() -> {
                 converting = false;
                 convertProgress = 1f;
-                convertStatus = "Done: " + doneOk + " bit-exact converted, " + (uris.size() - doneOk) + " rejected/failed.";
+                convertStatus = "Completed · " + doneOk + " converted, " + (uris.size() - doneOk) + " skipped";
                 renderTab();
             });
         }, "aura-convert").start();
@@ -1521,95 +1514,65 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
 
     private void importAndPlayUri(Uri uri) {
         String name = library.getDisplayName(uri);
-        toast("Loading " + name + "...");
+        toast("Opening " + name + "…");
         new Thread(() -> {
             try {
                 File dst = library.uniqueAuraFile(name);
                 library.copyUriToFile(uri, dst);
-                String raw = AuraNative.inspectFile(dst.getAbsolutePath());
-                JSONObject info = new JSONObject(raw);
+                JSONObject info = new JSONObject(AuraNative.inspectFile(dst.getAbsolutePath()));
                 if (!info.optBoolean("ok", false)) {
                     dst.delete();
                     runOnUiThread(() -> toast("Invalid .aura file: " + info.optString("error", "bad file")));
                     return;
                 }
                 addTrackToLibrary(dst, name, info);
-                runOnUiThread(() -> playLocalFile(dst.getAbsolutePath()));
+                runOnUiThread(() -> playLocalFile(dst.getAbsolutePath(), true));
             } catch (Throwable e) {
                 runOnUiThread(() -> toast("Error opening file: " + e.getMessage()));
             }
         }, "aura-import-play").start();
     }
 
-    private void playLocalFile(String path) {
+    private void playLocalFile(String path, boolean openSheet) {
         requestNotifPermissionIfNeeded();
-        activeTab = 1;
-        updateTabBar();
-        try {
-            startService(new Intent(this, MediaPlaybackService.class));
-        } catch (Exception ignored) {}
+        try { startService(new Intent(this, MediaPlaybackService.class)); } catch (Exception ignored) {}
         if (bound && service != null) {
             syncServiceQueue();
             service.openAndPlay(path);
         } else {
             pendingPlayPath = path;
-            toast("Starting AURA audio engine...");
         }
+        if (openSheet && nowPlayingSheet != null) nowPlayingSheet.show();
     }
 
     // =========================================================================
     // AUTO-UPDATER
     // =========================================================================
 
-    private void refreshUpdateButton() {
-        if (updateBtn == null) return;
-        if (availableUpdate != null && availableUpdate.isNewer) {
-            updateBtn.setText("UPDATE v" + availableUpdate.version);
-            updateBtn.setTextColor(BrutalViews.BLACK);
-            styleBox(updateBtn, BrutalViews.LIME, dp(2), dp(2));
-        } else if (checkingUpdate) {
-            updateBtn.setText("CHECKING...");
-            updateBtn.setTextColor(fg());
-            styleBox(updateBtn, cardBg(), dp(2), dp(2));
-        } else {
-            updateBtn.setText("UPDATE");
-            updateBtn.setTextColor(fg());
-            styleBox(updateBtn, cardBg(), dp(2), dp(2));
-        }
-    }
-
-    private void setUpdateBanner(String msg, int bg) {
-        if (updateBannerView == null) return;
-        if (msg == null || msg.isEmpty()) {
-            updateBannerView.setVisibility(View.GONE);
-        } else {
-            updateBannerView.setText(msg);
-            updateBannerView.setTextColor(BrutalViews.BLACK);
-            styleBox(updateBannerView, bg, dp(2), dp(2));
-            updateBannerView.setVisibility(View.VISIBLE);
-        }
+    private void setUpdateBanner(String msg) {
+        updateBannerText = msg == null ? "" : msg;
+        if (updateBanner == null) return;
+        updateBanner.setText(updateBannerText);
+        updateBanner.setVisibility(updateBannerText.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private void checkUpdates(boolean userInitiated) {
         if (checkingUpdate || downloadingUpdate) return;
         checkingUpdate = true;
-        refreshUpdateButton();
         prefs.edit().putLong("last_update_check", System.currentTimeMillis()).apply();
         AuraUpdater.checkForUpdate(this, (info, err) -> runOnUiThread(() -> {
             checkingUpdate = false;
             if (err != null) {
-                refreshUpdateButton();
                 if (userInitiated) toast("Update check failed: " + err);
                 return;
             }
             availableUpdate = info;
-            refreshUpdateButton();
             if (info.isNewer) {
-                setUpdateBanner("UPDATE v" + info.version + " READY — TAP TO INSTALL", BrutalViews.LIME);
-                updateBannerView.setOnClickListener(v -> showUpdateDialog(info));
+                setUpdateBanner("Update v" + info.version + " available · Tap to install");
+                renderTab();
                 if (userInitiated) showUpdateDialog(info);
             } else if (userInitiated) {
-                toast("You're on the latest version (v" + AuraUpdater.getCurrentVersion(this) + ").");
+                toast("You're up to date (v" + AuraUpdater.getCurrentVersion(this) + ").");
             }
         }));
     }
@@ -1618,15 +1581,14 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         String msg = "Installed: v" + AuraUpdater.getCurrentVersion(this)
                 + "\nLatest: v" + info.version + " (" + AuraLibrary.fmtBytes(info.sizeBytes) + ")"
                 + (info.notes == null || info.notes.isEmpty() ? "" : "\n\n" + info.notes)
-                + "\n\nVerified via SHA-256 before launching Android's installer.";
-        new AlertDialog.Builder(this)
+                + "\n\nSHA-256 verified before launching Android's installer.";
+        new AlertDialog.Builder(this,
+                theme.dark ? android.R.style.Theme_DeviceDefault_Dialog_Alert : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
                 .setTitle("AURA Update Available")
                 .setMessage(msg)
-                .setPositiveButton("Download & Install", (d, w) -> startUpdateDownload(info))
-                .setNeutralButton("Open Release", (d, w) -> {
-                    try {
-                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(info.releaseUrl)));
-                    } catch (Exception ignored) {}
+                .setPositiveButton("Install Update", (d, w) -> startUpdateDownload(info))
+                .setNeutralButton("Release Notes", (d, w) -> {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(info.releaseUrl))); } catch (Exception ignored) {}
                 })
                 .setNegativeButton("Later", null)
                 .show();
@@ -1635,39 +1597,30 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
     private void startUpdateDownload(AuraUpdater.UpdateInfo info) {
         if (downloadingUpdate) return;
         downloadingUpdate = true;
-        setUpdateBanner("Preparing update v" + info.version + "...", BrutalViews.YELLOW);
+        setUpdateBanner("Downloading v" + info.version + "…");
         AuraUpdater.downloadAndVerify(this, info, new AuraUpdater.DownloadCallback() {
-            @Override
-            public void onProgress(long downloaded, long total, String stage) {
+            @Override public void onProgress(long d, long t, String stage) {
                 runOnUiThread(() -> {
-                    String pct = total > 0 ? (" " + Math.min(100, (int) (downloaded * 100 / total)) + "%") : "";
-                    setUpdateBanner(stage + pct + " (" + AuraLibrary.fmtBytes(downloaded) + ")", BrutalViews.YELLOW);
+                    String pct = t > 0 ? (" " + Math.min(100, (int) (d * 100 / t)) + "%") : "";
+                    setUpdateBanner(stage + pct);
                 });
             }
-
-            @Override
-            public void onReady(File apkFile, String sha256Hex) {
+            @Override public void onReady(File apk, String sha) {
                 runOnUiThread(() -> {
                     downloadingUpdate = false;
-                    setUpdateBanner("SHA-256 OK — Opening installer...", BrutalViews.LIME);
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                            && !getPackageManager().canRequestPackageInstalls()) {
-                        pendingInstallApk = apkFile;
-                        toast("Enable 'Allow from this source' for AURA to finish updating.");
+                    setUpdateBanner("Verified — opening installer…");
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+                        pendingInstallApk = apk;
+                        toast("Allow installs from AURA to finish updating.");
                     }
-                    try {
-                        AuraUpdater.launchInstaller(MainActivity.this, apkFile);
-                    } catch (Throwable t) {
-                        setUpdateBanner("Installer error: " + t.getMessage(), BrutalViews.CORAL);
-                    }
+                    try { AuraUpdater.launchInstaller(MainActivity.this, apk); }
+                    catch (Throwable t) { setUpdateBanner("Installer error: " + t.getMessage()); }
                 });
             }
-
-            @Override
-            public void onError(String message) {
+            @Override public void onError(String message) {
                 runOnUiThread(() -> {
                     downloadingUpdate = false;
-                    setUpdateBanner(message, BrutalViews.CORAL);
+                    setUpdateBanner("");
                     toast(message);
                 });
             }
@@ -1676,29 +1629,23 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
 
     private void runVerifyUri(Uri uri, boolean doRepair) {
         String name = library.getDisplayName(uri);
-        verifyBusyMsg = (doRepair ? "Repairing " : "Verifying ") + name + "...";
+        verifyBusyMsg = (doRepair ? "Repairing " : "Verifying ") + name + "…";
         renderTab();
         new Thread(() -> {
-            File staged = new File(library.getStagingDir(), "vf_" + UUID.randomUUID().toString());
+            File staged = new File(library.getStagingDir(), "vf_" + UUID.randomUUID());
             try {
                 library.copyUriToFile(uri, staged);
                 if (doRepair) {
                     File healed = library.uniqueAuraFile(AuraLibrary.sanitizeBaseName(name) + "_healed");
-                    String raw = AuraNative.repairFile(staged.getAbsolutePath(), healed.getAbsolutePath());
-                    JSONObject obj = new JSONObject(raw);
+                    JSONObject obj = new JSONObject(AuraNative.repairFile(staged.getAbsolutePath(), healed.getAbsolutePath()));
                     if (obj.optBoolean("ok", false)) {
                         repairedFilePath = healed.getAbsolutePath();
                         JSONObject insp = new JSONObject(AuraNative.inspectFile(repairedFilePath));
-                        if (insp.optBoolean("ok", false)) {
-                            addTrackToLibrary(healed, AuraLibrary.sanitizeBaseName(name) + " (Healed)", insp);
-                        }
-                    } else if (healed.exists()) {
-                        healed.delete();
-                    }
+                        if (insp.optBoolean("ok", false)) addTrackToLibrary(healed, AuraLibrary.sanitizeBaseName(name) + " (Healed)", insp);
+                    } else if (healed.exists()) healed.delete();
                     repairResult = obj;
                 } else {
                     verifyResult = new JSONObject(AuraNative.verifyFile(staged.getAbsolutePath()));
-                    verifyFilePath = staged.getAbsolutePath();
                 }
             } catch (Exception e) {
                 try {
@@ -1708,10 +1655,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
             } finally {
                 if (staged.exists()) staged.delete();
             }
-            runOnUiThread(() -> {
-                verifyBusyMsg = "";
-                renderTab();
-            });
+            runOnUiThread(() -> { verifyBusyMsg = ""; renderTab(); });
         }, "aura-verify").start();
     }
 
@@ -1726,29 +1670,18 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         }).start();
     }
 
-    private void seekDelta(int secs) {
-        if (bound && service != null && nowSrcSr > 0) {
-            service.seekFrame(nowPos + (long) secs * nowSrcSr);
-        }
-    }
-
     private void requestNotifPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT >= 33) {
-            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
-            }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
         }
     }
 
     // =========================================================================
-    // GYROSCOPE HEAD TRACKING
+    // GYRO HEAD TRACKING
     // =========================================================================
 
     private void toggleGyro() {
-        if (rotSensor == null) {
-            toast("No gyroscope / rotation sensor detected on this device.");
-            return;
-        }
+        if (rotSensor == null) { toast("No gyroscope sensor detected."); return; }
         gyroEnabled = !gyroEnabled;
         if (gyroEnabled) {
             gyroNeedZero = true;
@@ -1756,45 +1689,37 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         } else {
             sensorManager.unregisterListener(this);
         }
-        renderTab();
+        nowPlayingSheet.setGyroEnabled(gyroEnabled);
     }
 
-    @Override
-    public void onSensorChanged(SensorEvent event) {
+    @Override public void onSensorChanged(SensorEvent event) {
         if (!gyroEnabled) return;
-        float[] rot = new float[9];
-        float[] ori = new float[3];
+        float[] rot = new float[9], ori = new float[3];
         SensorManager.getRotationMatrixFromVector(rot, event.values);
         SensorManager.getOrientation(rot, ori);
-        float yaw = (float) Math.toDegrees(ori[0]);
-        float pitch = (float) Math.toDegrees(ori[1]);
-        if (gyroNeedZero) {
-            zeroYaw = yaw;
-            zeroPitch = pitch;
-            gyroNeedZero = false;
-        }
+        float yaw = (float) Math.toDegrees(ori[0]), pitch = (float) Math.toDegrees(ori[1]);
+        if (gyroNeedZero) { zeroYaw = yaw; zeroPitch = pitch; gyroNeedZero = false; }
         float dy = wrap180(yaw - zeroYaw);
         float dp = Math.max(-75f, Math.min(75f, pitch - zeroPitch));
-        curYaw = dy;
-        curPitch = dp;
+        curYaw = dy; curPitch = dp;
         long now = System.currentTimeMillis();
         if (now - lastGyroPush > 33) {
             lastGyroPush = now;
-            if (radarView != null) radarView.setAngles(dy, dp);
+            nowPlayingSheet.setHeadAngles(dy, dp);
             if (bound && service != null) service.setHead(dy, dp, 0f);
         }
     }
 
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
 
-    private static float wrap180(float deg) {
-        while (deg > 180f) deg -= 360f;
-        while (deg < -180f) deg += 360f;
-        return deg;
+    private static float wrap180(float d) {
+        while (d > 180f) d -= 360f;
+        while (d < -180f) d += 360f;
+        return d;
     }
 
     // =========================================================================
-    // SERVICE LISTENER CALLBACKS
+    // SERVICE LISTENER
     // =========================================================================
 
     @Override
@@ -1802,6 +1727,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         this.nowInfo = info;
         this.nowPath = filePath;
         this.nowArt = art;
+        if (art != null) AuraTheme.putCachedThumb(filePath, art);
         this.nowOutputMode = outputMode;
         this.nowIsSpatialMaster = isSpatialMaster;
         if (bound && service != null) {
@@ -1810,14 +1736,15 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
             this.nowSrcSr = service.getSrcSampleRate();
             this.nowOutSr = service.getOutSampleRate();
         }
-        if (activeTab == 1) renderTab();
-        else updateMiniPlayer();
+        nowPlayingSheet.setTrack(info, filePath, art, outputMode, isSpatialMaster, gyroEnabled);
+        updateMiniPlayer();
+        if (activeTab == TAB_LIBRARY) renderTab();
     }
 
     @Override
     public void onPlaybackState(boolean playing, long posFrame, long totalFrames,
                                 int srcSr, int outSr, int underruns, float peakL, float peakR) {
-        boolean playChanged = (this.nowPlaying != playing);
+        boolean changed = (this.nowPlaying != playing);
         this.nowPlaying = playing;
         this.nowPos = posFrame;
         this.nowTotal = totalFrames;
@@ -1825,65 +1752,87 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         this.nowOutSr = outSr;
         this.nowUnderruns = underruns;
 
-        if (playPauseBtn != null) playPauseBtn.setText(playing ? "❚❚ PAUSE" : "▶ PLAY");
-        if (vinylArt != null) {
-            vinylArt.setSpinning(playing);
-            if (playChanged) restartSpinLoop();
+        nowPlayingSheet.setPlaybackState(playing, posFrame, totalFrames, srcSr, nowOutputMode, underruns, peakL, peakR);
+        float frac = totalFrames > 0 ? Math.max(0f, Math.min(1f, (float) posFrame / totalFrames)) : 0f;
+        miniProgress.setState(frac, 0x18FFFFFF, theme.primary());
+        if (changed) {
+            miniPlayIcon.setImageDrawable(AuraIcons.make(
+                    this, playing ? AuraIcons.Kind.PAUSE : AuraIcons.Kind.PLAY, theme.text(), 21));
+            if (activeEqView != null) activeEqView.setState(theme.primary(), playing);
+            restartEqLoop();
         }
-        if (stereoMeter != null) stereoMeter.setLevels(playing ? peakL : 0f, playing ? peakR : 0f);
-        if (waveformView != null && totalFrames > 0) waveformView.setProgress((float) posFrame / totalFrames);
-        if (timeLabel != null) timeLabel.setText(fmtTimeRange(posFrame, totalFrames, srcSr));
-        if (audioPathPill != null) {
-            audioPathPill.setText(formatAudioPathText());
-            styleBox(audioPathPill, underruns > 0 ? BrutalViews.CORAL : BrutalViews.LIME, dp(2), dp(2));
-        }
-        updateLyricBanner();
-        if (playChanged) updateMiniPlayer();
     }
 
-    @Override
-    public void onError(String message) {
-        toast(message);
-    }
-
-    private String formatAudioPathText() {
-        return "PATH: " + nowOutputMode + "  ·  " + nowUnderruns + " underruns";
-    }
-
-    private void updateLyricBanner() {
-        if (lyricBanner == null || nowInfo == null) return;
-        JSONArray lyr = nowInfo.optJSONArray("lyrics");
-        if (lyr == null || lyr.length() == 0) return;
-        String active = "";
-        for (int i = 0; i < lyr.length(); i++) {
-            JSONObject l = lyr.optJSONObject(i);
-            if (l != null && l.optLong("frame", 0) <= nowPos) active = l.optString("text", "");
-        }
-        lyricBanner.setText(active.isEmpty() ? "♪ ..." : "♪ " + active);
-    }
+    @Override public void onError(String message) { toast(message); }
 
     // =========================================================================
-    // BRUTALIST COMPONENT HELPERS
+    // UI COMPONENT HELPERS
     // =========================================================================
 
-    private int dp(float v) { return BrutalViews.dp(this, v); }
-
-    private void styleBox(View v, int bg, float stroke, float shadow) {
-        v.setBackground(new BrutalViews.BrutalBox(bg, borderCol(), shadowCol(), stroke, shadow, dp(5)));
-    }
-
-    private LinearLayout makeCard(int bg, boolean useThemeCard) {
+    private LinearLayout pillButton(AuraIcons.Kind icon, String label, int bg, int fg, boolean bordered) {
         LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.VERTICAL);
-        l.setPadding(dp(14), dp(14), dp(14), dp(16));
-        styleBox(l, useThemeCard ? cardBg() : bg, dp(2.4f), dp(4));
+        l.setOrientation(LinearLayout.HORIZONTAL);
+        l.setGravity(Gravity.CENTER);
+        l.setPadding(dp(14), dp(8), dp(14), dp(8));
+        l.setBackground(AuraWidgets.roundRect(bg, dp(24), bordered ? theme.hairline() : 0, bordered ? 1 : 0));
+        l.addView(AuraIcons.view(this, icon, fg, 16), new LinearLayout.LayoutParams(dp(16), dp(16)));
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        AuraTheme.styleHeading(tv, 13, fg);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        tlp.leftMargin = dp(7);
+        l.addView(tv, tlp);
+        AuraWidgets.attachScalePress(l, 0.95f);
         return l;
     }
 
-    private LinearLayout.LayoutParams cardLp() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(12);
+    private interface SegSelect { void onSelect(int idx); }
+
+    private LinearLayout segmentedRow(String[] labels, int selected, SegSelect onSel) {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setPadding(dp(3), dp(3), dp(3), dp(3));
+        bar.setBackground(AuraWidgets.roundRect(theme.dark ? 0xFF0D0D13 : 0xFFE8E8EE, dp(11), 0, 0));
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            boolean sel = (i == selected);
+            TextView tv = new TextView(this);
+            tv.setText(labels[i]);
+            tv.setGravity(Gravity.CENTER);
+            AuraTheme.styleHeading(tv, 12, sel ? theme.text() : theme.textSub());
+            tv.setPadding(dp(8), dp(8), dp(8), dp(8));
+            if (sel) {
+                tv.setBackground(AuraWidgets.roundRect(theme.dark ? 0xFF282834 : Color.WHITE, dp(9), theme.hairline(), 1));
+            }
+            tv.setOnClickListener(v -> onSel.onSelect(idx));
+            bar.addView(tv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        return bar;
+    }
+
+    private EditText makeCleanInput(String hint) {
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setHintTextColor(theme.textMute());
+        et.setTextColor(theme.text());
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        et.setInputType(InputType.TYPE_CLASS_TEXT);
+        et.setPadding(dp(12), dp(11), dp(12), dp(11));
+        et.setBackground(AuraWidgets.roundRect(theme.dark ? 0xFF0D0D13 : 0xFFF2F2F7, dp(10), theme.hairline(), 1));
+        return et;
+    }
+
+    private View divider() {
+        View v = new View(this);
+        v.setBackgroundColor(theme.hairline());
+        return v;
+    }
+
+    private LinearLayout.LayoutParams vLp(float marginDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1);
+        lp.topMargin = dp(marginDp);
+        lp.bottomMargin = dp(marginDp);
         return lp;
     }
 
@@ -1894,91 +1843,8 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         return lp;
     }
 
-    private LinearLayout.LayoutParams chipLp() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = dp(6);
-        lp.bottomMargin = dp(2);
-        return lp;
-    }
-
-    private LinearLayout rowWrap() {
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.HORIZONTAL);
-        return l;
-    }
-
-    private TextView sectionTitle(String s) {
-        TextView tv = new TextView(this);
-        tv.setText(s);
-        tv.setTextColor(fg());
-        tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        tv.setLetterSpacing(0.06f);
-        return tv;
-    }
-
-    private TextView bodyText(String s, int color, float sp) {
-        TextView tv = new TextView(this);
-        tv.setText(s);
-        tv.setTextColor(color);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        tv.setLineSpacing(dp(2), 1.0f);
-        return tv;
-    }
-
-    private TextView pill(String text, int bg, int fgColor, float sp, boolean bold) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextColor(fgColor);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        tv.setTypeface(Typeface.MONOSPACE, bold ? Typeface.BOLD : Typeface.NORMAL);
-        tv.setPadding(dp(8), dp(4), dp(8), dp(5));
-        styleBox(tv, bg, dp(2), dp(2));
-        return tv;
-    }
-
-    private TextView chipButton(String text, boolean selected, int activeColor) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setGravity(Gravity.CENTER);
-        tv.setTextColor(selected ? BrutalViews.BLACK : fg());
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        tv.setPadding(dp(8), dp(10), dp(8), dp(11));
-        styleBox(tv, selected ? activeColor : cardBg(), dp(2), selected ? dp(3) : dp(1.5f));
-        BrutalViews.attachPressFeedback(tv, dp(1.5f));
-        return tv;
-    }
-
-    private Button makeButton(String label, int bg, int fgColor, float sp) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(true);
-        b.setTextColor(fgColor);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        b.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        b.setPadding(dp(10), dp(9), dp(10), dp(11));
-        b.setMinHeight(dp(44));
-        b.setStateListAnimator(null);
-        styleBox(b, bg, dp(2.4f), dp(3.5f));
-        BrutalViews.attachPressFeedback(b, dp(2));
-        return b;
-    }
-
-    private EditText makeInput(String hint) {
-        EditText et = new EditText(this);
-        et.setHint(hint);
-        et.setHintTextColor(mutedFg());
-        et.setTextColor(fg());
-        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        et.setInputType(InputType.TYPE_CLASS_TEXT);
-        et.setPadding(dp(10), dp(10), dp(10), dp(12));
-        styleBox(et, darkMode ? 0xFF101016 : BrutalViews.PAPER, dp(2), dp(2));
-        return et;
-    }
-
     private void copyText(String label, String text) {
+        if (text == null || text.isEmpty()) return;
         ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText(label, text));
@@ -1986,29 +1852,11 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         }
     }
 
-    private void toast(String msg) {
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
-    }
+    private void toast(String msg) { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show(); }
+    private int dp(float v) { return AuraTheme.dp(this, v); }
 
     private static String shortHash(String h) {
-        if (h.length() <= 20) return h;
+        if (h == null || h.length() <= 20) return h == null ? "" : h;
         return h.substring(0, 12) + "…" + h.substring(h.length() - 8);
-    }
-
-    private static String fmtTimeRange(long pos, long tot, int sr) {
-        if (sr <= 0) return "0:00 / 0:00";
-        return AuraLibrary.fmtTime((double) pos / sr) + " / " + AuraLibrary.fmtTime((double) tot / sr);
-    }
-
-    private static float[] extractChapterFracs(JSONObject info) {
-        JSONArray chaps = info.optJSONArray("chapters");
-        long tot = info.optLong("totalFrames", 0);
-        if (chaps == null || chaps.length() == 0 || tot <= 0) return new float[0];
-        float[] out = new float[chaps.length()];
-        for (int i = 0; i < chaps.length(); i++) {
-            JSONObject c = chaps.optJSONObject(i);
-            if (c != null) out[i] = (float) c.optLong("frame", 0) / tot;
-        }
-        return out;
     }
 }
