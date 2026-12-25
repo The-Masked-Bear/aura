@@ -26,7 +26,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Full-screen Mornye 5.4-inspired Material 3 Expressive Now Playing sheet:
+ * Full-screen Material 3 Expressive Now Playing sheet:
  * - Full-bleed vertical album art filling upper ~56% edge-to-edge, melting into dynamic art-tinted deepBg
  * - Overlaid top bar (chevron-down | Now Playing | Queue | overflow)
  * - Left-aligned title, artist, and live 1-line synced lyric preview (tap to enter full Lyrics view)
@@ -233,7 +233,7 @@ public final class NowPlayingSheet extends FrameLayout {
         arlp.topMargin = dp(3);
         playerControlsWrap.addView(artistTv, arlp);
 
-        // Live 1-line synced lyric preview (Mornye signature line directly under artist)
+        // Live 1-line synced lyric preview directly under artist
         lyricPreviewRow = new LinearLayout(ctx);
         lyricPreviewRow.setOrientation(LinearLayout.HORIZONTAL);
         lyricPreviewRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -310,7 +310,7 @@ public final class NowPlayingSheet extends FrameLayout {
         infoRow.addView(totalTv, new LinearLayout.LayoutParams(dp(46), LayoutParams.WRAP_CONTENT));
         playerControlsWrap.addView(infoRow, irlp);
 
-        // Iconic Mornye 3-pill horizontal transport group (NOT circles!)
+        // 3-pill horizontal transport group
         LinearLayout tr = new LinearLayout(ctx);
         tr.setOrientation(LinearLayout.HORIZONTAL);
         tr.setGravity(Gravity.CENTER_VERTICAL);
@@ -610,7 +610,7 @@ public final class NowPlayingSheet extends FrameLayout {
             wavyScrubber.setPlaying(playing);
             playIcon.setImageDrawable(AuraIcons.make(
                     getContext(), playing ? AuraIcons.Kind.PAUSE : AuraIcons.Kind.PLAY, scheme.onAccent, 30));
-            // Signature Mornye corner morph: pill (34dp) when playing, chunky squircle (20dp) when paused
+            // Corner morph: pill (34dp) when playing, rounded rect (20dp) when paused
             playPill.setBackground(AuraWidgets.roundRect(scheme.accentPastel, dp(playing ? 34 : 20), 0, 0));
         }
 

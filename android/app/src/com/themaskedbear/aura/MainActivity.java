@@ -54,14 +54,14 @@ import java.util.Locale;
 import java.util.UUID;
 
 /**
- * Mornye 5.4-inspired Material 3 Expressive Android UI for AURA lossless audio:
+ * Material 3 Expressive Android UI for AURA lossless audio:
  * - Warm sage-charcoal dark surfaces (#10130F / #1A1E18 / #A4DCA2) + optional sage-cream light mode
  * - Docked bottom bar with animated squiggly WavyProgressView along the Mini-Player top edge
  *   and M3 pill-indicator bottom navigation (Library / Convert / Verify)
  * - Full-bleed vertical art NowPlayingSheet with pastel dynamic tinting & live volume slider
  * - Searchable Library with underline category tabs (Songs / Hi-Res / DSD), sort pill, & List/Grid toggle
  * - Stacked Expressive grouped cards (24dp outer / 8dp inner corners) and chunky CheckToggleView switches
- * - In-app Mornye Devices-style bottom sheet modals for Signal Path, Queue, and Track Actions
+ * - In-app bottom sheet modals for Signal Path, Queue, and Track Actions
  */
 public class MainActivity extends Activity implements MediaPlaybackService.Listener, SensorEventListener {
     private static final int REQ_PICK_CONVERT = 101;
@@ -186,7 +186,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
     private LinearLayout bottomNav;
     private NowPlayingSheet nowPlayingSheet;
 
-    // In-app Mornye Devices-style modal bottom sheet overlay
+    // In-app modal bottom sheet overlay
     private FrameLayout modalOverlay;
     private View modalScrim;
     private LinearLayout modalCard;
@@ -366,7 +366,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         rootFrame.addView(mainScroll, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // Edge-to-edge docked bottom container (Mornye: mini-player glued cleanly above M3 nav bar)
+        // Edge-to-edge docked bottom container (mini-player above M3 nav bar)
         bottomDock = new LinearLayout(this);
         bottomDock.setOrientation(LinearLayout.VERTICAL);
         bottomDock.setBackgroundColor(theme.surface());
@@ -374,7 +374,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
             bottomDock.setElevation(dp(8));
         }
 
-        // Mini-Player with signature Mornye WavyProgressView running along its very top border
+        // Mini-Player with WavyProgressView running along its very top border
         miniPlayer = new LinearLayout(this);
         miniPlayer.setOrientation(LinearLayout.VERTICAL);
         miniPlayer.setVisibility(View.GONE);
@@ -408,7 +408,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         mmlp.rightMargin = dp(10);
         mpRow.addView(mpMeta, mmlp);
 
-        // Mornye pastel rounded-square Play/Pause button
+        // Pastel rounded-square Play/Pause button
         miniPlayBtn = new FrameLayout(this);
         miniPlayIcon = AuraIcons.view(this, AuraIcons.Kind.PLAY, 0xFF1A1014, 20);
         miniPlayBtn.addView(miniPlayIcon, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
@@ -418,7 +418,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         });
         mpRow.addView(miniPlayBtn, new LinearLayout.LayoutParams(dp(48), dp(42)));
 
-        // Mornye tonal rounded-square Next button
+        // Tonal rounded-square Next button
         miniNextBtn = new FrameLayout(this);
         miniNextIcon = AuraIcons.view(this, AuraIcons.Kind.NEXT, Color.WHITE, 19);
         miniNextBtn.addView(miniNextIcon, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
@@ -447,7 +447,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         rootFrame.addView(bottomDock, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
 
-        // Full-screen Mornye Now Playing Sheet
+        // Full-screen Now Playing Sheet
         nowPlayingSheet = new NowPlayingSheet(this, new NowPlayingSheet.Callbacks() {
             @Override public void onDismiss() { updateMiniPlayer(); applySystemBarStyle(); }
             @Override public void onTogglePlay() { if (bound && service != null) service.togglePlayPause(); }
@@ -474,7 +474,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         rootFrame.addView(nowPlayingSheet, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // In-app Mornye Devices-style Bottom Sheet Modal Overlay
+        // In-app Bottom Sheet Modal Overlay
         modalOverlay = new FrameLayout(this);
         modalOverlay.setVisibility(View.GONE);
         modalScrim = new View(this);
@@ -559,7 +559,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER);
 
-            // Signature Mornye M3 capsule pill wrapping ONLY the active icon
+            // M3 capsule pill wrapping only the active icon
             FrameLayout pill = new FrameLayout(this);
             if (sel) {
                 pill.setBackground(AuraWidgets.roundRect(pillFill, dp(16), 0, 0));
@@ -654,7 +654,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
     }
 
     // =========================================================================
-    // HEADER BUILDER (Mornye calm title + clean top-right action icons)
+    // HEADER BUILDER (clean title + top-right action icons)
     // =========================================================================
 
     private LinearLayout buildPageHeader(String title, String subtitle, boolean showFolderAction) {
@@ -733,7 +733,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
     }
 
     // =========================================================================
-    // TAB 0: LIBRARY (Mornye search pill, underline tabs, sort & List/Grid)
+    // TAB 0: LIBRARY (search pill, underline tabs, sort & List/Grid)
     // =========================================================================
 
     private void buildLibraryTab() {
@@ -746,7 +746,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
 
         contentHost.addView(buildPageHeader("Library", null, true));
 
-        // Mornye rounded pill search bar
+        // Rounded pill search bar
         LinearLayout searchBar = new LinearLayout(this);
         searchBar.setOrientation(LinearLayout.HORIZONTAL);
         searchBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -792,7 +792,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
             }
         });
 
-        // Mornye underline category tab strip (Songs N · Hi-Res N · DSD N)
+        // Underline category tab strip (Songs N · Hi-Res N · DSD N)
         LinearLayout tabStrip = new LinearLayout(this);
         tabStrip.setOrientation(LinearLayout.HORIZONTAL);
         String[] catNames = {
@@ -960,7 +960,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
             empty.setPadding(dp(18), dp(40), dp(18), dp(24));
 
             AuraWidgets.ArtworkView hero = new AuraWidgets.ArtworkView(this, 24, 192, false);
-            hero.setArtwork(null, AuraTheme.deriveTonal(null, q.isEmpty() ? "mornye-aura" : q));
+            hero.setArtwork(null, AuraTheme.deriveTonal(null, q.isEmpty() ? "aura-default" : q));
             empty.addView(hero, new LinearLayout.LayoutParams(dp(136), dp(136)));
 
             TextView et = new TextView(this);
@@ -1050,7 +1050,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         artWrap.addView(art, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, artSize));
 
-        // Subtle Mornye bottom-right spec pill on grid card
+        // Subtle bottom-right spec pill on grid card
         TextView badge = new TextView(this);
         badge.setText(e.isDsd ? "DSD1" : (e.bitsPerSample + "/" + shortRate(e.sampleRate)));
         AuraTheme.styleTabular(badge, 9.5f, Color.WHITE, true);
@@ -1157,13 +1157,13 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
     }
 
     // =========================================================================
-    // TAB 1: CONVERT (Mornye stacked Expressive grouped cards + CheckToggleView)
+    // TAB 1: CONVERT (stacked Expressive grouped cards + CheckToggleView)
     // =========================================================================
 
     private void buildConvertTab() {
         contentHost.addView(buildPageHeader("Convert", "Bit-exact lossless .aura encoder", false));
 
-        // Soft Mornye (i) inline info callout card
+        // Soft (i) inline info callout card
         LinearLayout infoCard = new LinearLayout(this);
         infoCard.setOrientation(LinearLayout.HORIZONTAL);
         infoCard.setGravity(Gravity.TOP);
@@ -1219,7 +1219,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
             contentHost.addView(progCard, topLp(12));
         }
 
-        // Mornye Stacked Expressive Grouped Settings (24dp outer / 8dp inner corners)
+        // Stacked Expressive Grouped Settings (24dp outer / 8dp inner corners)
         TextView sec = new TextView(this);
         sec.setText("Encoding Options");
         AuraTheme.styleHeading(sec, 13.5f, theme.primary());
@@ -1258,7 +1258,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         }), topLp(10));
         contentHost.addView(c2, topLp(3.5f));
 
-        // Card 3 (Middle): Auto-Save switch (Mornye CheckToggleView)
+        // Card 3 (Middle): Auto-Save switch (CheckToggleView)
         LinearLayout c3 = groupCard(false, false);
         LinearLayout swRow = new LinearLayout(this);
         swRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1548,7 +1548,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
     }
 
     // =========================================================================
-    // MORNYE DEVICES-STYLE IN-APP BOTTOM SHEET MODALS (Signal Path / Queue / Menu)
+    // IN-APP BOTTOM SHEET MODALS (Signal Path / Queue / Menu)
     // =========================================================================
 
     private void presentModalSheet(int sheetBg) {
@@ -1610,7 +1610,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
         }
         modalContent.addView(diagBox, topLp(12));
 
-        // Mornye Devices-style stacked checkmark rows for Output Engine
+        // Stacked checkmark rows for Output Engine
         TextView engLbl = new TextView(this);
         engLbl.setText("Output Engine");
         AuraTheme.styleHeading(engLbl, 13, accent);
@@ -2353,7 +2353,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Liste
     @Override public void onError(String message) { toast(message); }
 
     // =========================================================================
-    // MORNYE EXPRESSIVE UI HELPERS
+    // EXPRESSIVE UI HELPERS
     // =========================================================================
 
     private LinearLayout groupCard(boolean isTop, boolean isBottom) {

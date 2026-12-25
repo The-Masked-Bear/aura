@@ -9,7 +9,7 @@
     <!-- Soft outer moss aura -->
     <path android:fillColor="#22A4DCA2"
         android:pathData="M54,14a40,40 0,1 0,0.01 0z" />
-    <!-- Mornye-inspired organic scalloped sage container -->
+    <!-- Organic scalloped sage container -->
     <path android:fillColor="#2C422B"
         android:pathData="M54,22
                           C61,22 65,28 71,29

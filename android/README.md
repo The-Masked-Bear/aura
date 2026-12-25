@@ -4,19 +4,19 @@ Native, zero-external-dependency Android converter, player, verifier, and auto-u
 
 ## What's New in `v0.2.6`
 
-- **Mornye-inspired Material 3 Expressive UI redesign:**
+- **Material 3 Expressive UI redesign:**
   - **Warm sage-charcoal dark palette** (`#10130F` background, `#1A1E18` cards, `#A4DCA2` sage-mint primary, optional `#F6FAF1` sage-cream light mode) plus dynamic pastel tinting extracted from each track's album artwork.
-  - **Signature squiggly wavy progress bar:** Runs along the very top edge of the docked Mini-Player and doubles as the interactive Now Playing scrubber (gently ripples while playing, flattens when paused) with a vertical pill thumb & end dot.
-  - **Full-bleed Now Playing sheet:** Upper album art melts seamlessly into the deep art-tinted bottom surface, with left-aligned title/artist + live 1-line lyric preview, iconic 3-pill horizontal transport controls (with morphing `Play/Pause` pill), live media volume slider (`STREAM_MUSIC`), and bottom action chips (`Lyrics` · connected `Spatial FX` / `Meter` · `Output`).
+  - **Animated wavy progress bar:** Runs along the very top edge of the docked Mini-Player and doubles as the interactive Now Playing scrubber (gently ripples while playing, flattens when paused) with a vertical pill thumb & end dot.
+  - **Full-bleed Now Playing sheet:** Upper album art melts seamlessly into the deep art-tinted bottom surface, with left-aligned title/artist + live 1-line lyric preview, 3-pill horizontal transport controls (with morphing `Play/Pause` pill), live media volume slider (`STREAM_MUSIC`), and bottom action chips (`Lyrics` · connected `Spatial FX` / `Meter` · `Output`).
   - **Heavily blurred Lyrics & Spatial modes:** Tap any lyric line to seek; orbit 3D spatial sound with direct `Spatial FX`, `Gyro`, and `Re-center` pills.
   - **Searchable Library:** Rounded pill search bar (live filtering), underline category tabs (`Songs` · `Hi-Res` · `DSD`), sort pill (`Latest` / `Title` / `Quality`), and connected `List` / `Grid` view toggle with 2-column square art cards.
   - **Expressive Convert & Integrity screens:** Stacked grouped cards (`24dp` outer / `8dp` inner corners), chunky checkmark toggle switches, and inline lossy-blocking info callout.
-  - **In-app bottom sheet modals:** Mornye-style rounded bottom sheets for **Audio Output & Signal Path** (stacked checkmark rows for `Auto 32f` / `16-bit PCM` / `48k Safe`), **Queue**, and **Track Actions**.
+  - **In-app bottom sheet modals:** Rounded bottom sheets for **Audio Output & Signal Path** (stacked checkmark rows for `Auto 32f` / `16-bit PCM` / `48k Safe`), **Queue**, and **Track Actions**.
   - **Organic fallback artwork & redesigned launcher icon:** Cached scalloped abstract artwork for untagged files and a sage-charcoal/mint waveform app emblem.
 
 ## Previously in `v0.2.5`
 
-- **Complete flagship UI/UX redesign:** Replaced the boxy grid-paper interface with a calm, OLED obsidian Apple-Music-inspired player (optional light mode).
+- **Complete UI/UX redesign:** Replaced the boxy grid-paper interface with a calm, OLED obsidian player (optional light mode).
   - **Edge-to-edge dynamic ambient wallpaper:** Extracts a 2-color palette from embedded cover art and generates a silky 3-pass blurred background behind Now Playing.
   - **Floating frosted Mini-Player pill + bottom tab bar:** `Library`, `Convert`, and `Verify` with crisp procedural 24×24 vector icons (zero emoji, zero bitmap icons).
   - **Full-screen Now Playing sheet:** Swipe-down drag handle, artwork scale breathing (`0.89 → 1.00`), karaoke synced lyrics (tap line to seek), glass 3D spatial radar, minimal expanding scrubber / borderless waveform toggle, and hairline L/R studio peak meter.

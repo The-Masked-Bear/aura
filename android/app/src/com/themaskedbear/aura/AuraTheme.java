@@ -18,13 +18,13 @@ import android.widget.TextView;
 import java.io.File;
 
 /**
- * Mornye-inspired Material 3 Expressive design tokens:
+ * Material 3 Expressive design tokens:
  * - Warm sage-charcoal OLED dark surfaces (#10130F -> #1B1F19 -> #252A22) with sage-mint accent (#A4DCA2)
  * - Soft dynamic pastel tonal palette derived directly from each track's album artwork
  * - Optional crisp sage-cream light mode (#F7FBF2)
  */
 public final class AuraTheme {
-    // Global sage-charcoal dark palette (exact calm warmth of Mornye 5.4)
+    // Global sage-charcoal dark palette
     public static final int DARK_BG        = 0xFF10130F;
     public static final int DARK_SURFACE   = 0xFF1A1E18;
     public static final int DARK_SURFACE2  = 0xFF242921;
@@ -60,7 +60,7 @@ public final class AuraTheme {
 
     // Curated fallback tonal pairs [primaryBlob, secondaryBlob] when a file has no embedded cover
     private static final int[][] FALLBACK_SEEDS = {
-            {0xFFD93F7B, 0xFFF5A900}, // Berry & Amber (Mornye energy)
+            {0xFFD93F7B, 0xFFF5A900}, // Berry & Amber
             {0xFF6B5BE6, 0xFFDF7AB8}, // Lavender & Blush
             {0xFF2C7A7B, 0xFF81B2FF}, // Pine & Sky
             {0xFFB55D3C, 0xFFEAB308}, // Terracotta & Gold
@@ -179,7 +179,7 @@ public final class AuraTheme {
 
         float[] hsv = new float[3];
         Color.colorToHSV(seedA, hsv);
-        // Pastel luminous accent (like Mornye's soft blush pink #FFB4C4 on Paper Moons!)
+        // Luminous pastel accent derived from primary artwork hue
         float h = hsv[0];
         int pastel = Color.HSVToColor(new float[]{h, Math.max(0.24f, Math.min(0.42f, hsv[1] * 0.55f + 0.14f)), 0.99f});
         int onPastel = Color.HSVToColor(new float[]{h, Math.min(0.55f, hsv[1] * 0.7f + 0.1f), 0.18f});
@@ -222,7 +222,7 @@ public final class AuraTheme {
         }
     }
 
-    /** Generate Mornye-style warm heavily blurred full-screen backdrop for Lyrics / Now Playing bottom. */
+    /** Generate warm heavily blurred full-screen backdrop for Lyrics / Now Playing bottom. */
     public static Bitmap makeBlurredBackdrop(Bitmap art, TonalScheme scheme) {
         int w = 96, h = 160;
         Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
@@ -257,7 +257,7 @@ public final class AuraTheme {
         return out;
     }
 
-    /** Generate playful organic Mornye-style abstract botanical/wave artwork when a track has no cover. */
+    /** Generate organic abstract botanical/wave artwork when a track has no cover. */
     public static Bitmap makeOrganicCover(TonalScheme scheme, int size) {
         Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
@@ -265,7 +265,7 @@ public final class AuraTheme {
         c.drawColor(softCanvas);
 
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        // Large organic scalloped petal/wave silhouette (Mornye signature cover aesthetic!)
+        // Large organic scalloped petal/wave silhouette
         android.graphics.Path petal = new android.graphics.Path();
         float cx = size * 0.62f, cy = size * 0.44f;
         float baseR = size * 0.44f;

@@ -17,11 +17,11 @@ import android.view.View;
 import android.view.animation.OvershootInterpolator;
 
 /**
- * Mornye-inspired Material 3 Expressive custom Canvas widgets:
+ * Material 3 Expressive custom Canvas widgets:
  * - Signature animated squiggly WavyProgressView (mini-player top edge & Now Playing seekbar)
  * - Straight ExpressiveSliderView with vertical pill thumb & end dot (live media volume)
  * - Chunky CheckToggleView switch (sage-mint track + dark checkmark knob)
- * - ArtworkView with full-bleed / rounded clipping & cached organic Mornye fallback art
+ * - ArtworkView with full-bleed / rounded clipping & cached organic fallback art
  * - Connected corner helper for Expressive segmented button & grouped card stacks
  */
 public final class AuraWidgets {
@@ -83,7 +83,7 @@ public final class AuraWidgets {
     }
 
     /**
-     * Rounded or full-bleed artwork view using Mornye-style organic scalloped abstract art
+     * Rounded or full-bleed artwork view using organic scalloped abstract art
      * whenever a track has no embedded cover art.
      */
     public static final class ArtworkView extends View {
@@ -164,7 +164,7 @@ public final class AuraWidgets {
     }
 
     /**
-     * Signature Mornye Material 3 Expressive squiggly wavy progress bar.
+     * Animated Material 3 Expressive wavy progress bar.
      * - miniMode: ultra-slim top-edge progress line on the docked mini-player (no thumb).
      * - scrubberMode: interactive drag-to-seek bar with vertical pill thumb & end dot.
      * Ripples smoothly while playing; flattens gently to a crisp line when paused.
@@ -454,7 +454,7 @@ public final class AuraWidgets {
         }
     }
 
-    /** Mornye's chunky M3 Expressive switch (52x32dp with crisp checkmark inside knob when ON). */
+    /** M3 Expressive switch (52x32dp with crisp checkmark inside knob when ON). */
     public static final class CheckToggleView extends View {
         private boolean checked;
         private boolean dark = true;

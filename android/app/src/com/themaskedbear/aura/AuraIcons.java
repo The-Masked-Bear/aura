@@ -101,7 +101,7 @@ public final class AuraIcons {
                     c.drawRoundRect(rf, 1.5f, 1.5f, fill);
                     break;
                 case PREV:
-                    // Bar + left triangle (Mornye Material style)
+                    // Bar + left triangle (Material style)
                     rf.set(5.4f, 5.8f, 7.6f, 18.2f);
                     c.drawRoundRect(rf, 1f, 1f, fill);
                     p.moveTo(9.2f, 12f); p.lineTo(18.6f, 5.8f); p.lineTo(18.6f, 18.2f); p.close();
