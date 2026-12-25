@@ -7,20 +7,26 @@ import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.GradientDrawable;
+import android.util.LruCache;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.animation.OvershootInterpolator;
 
 /**
- * Refined glassmorphic & Apple-Music-inspired custom Canvas widgets for AURA Android.
+ * Mornye-inspired Material 3 Expressive custom Canvas widgets:
+ * - Signature animated squiggly WavyProgressView (mini-player top edge & Now Playing seekbar)
+ * - Straight ExpressiveSliderView with vertical pill thumb & end dot (live media volume)
+ * - Chunky CheckToggleView switch (sage-mint track + dark checkmark knob)
+ * - ArtworkView with full-bleed / rounded clipping & cached organic Mornye fallback art
+ * - Connected corner helper for Expressive segmented button & grouped card stacks
  */
 public final class AuraWidgets {
-    private static final OvershootInterpolator SPRING = new OvershootInterpolator(1.2f);
+    private static final OvershootInterpolator SPRING = new OvershootInterpolator(1.15f);
+    private static final LruCache<String, Bitmap> ORGANIC_CACHE = new LruCache<>(24);
 
     private AuraWidgets() {}
 
@@ -33,10 +39,13 @@ public final class AuraWidgets {
         return d;
     }
 
-    public static GradientDrawable glassGrad(int topColor, int botColor, float radiusPx, int strokeColor, int strokePx) {
-        GradientDrawable d = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM, new int[]{topColor, botColor});
-        d.setCornerRadius(radiusPx);
+    /** Asymmetric rounded corners for M3 Expressive grouped cards & connected pill pairs. */
+    public static GradientDrawable roundCorners(int fill, float tl, float tr, float br, float bl,
+                                                int strokeColor, int strokePx) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.RECTANGLE);
+        d.setCornerRadii(new float[]{tl, tl, tr, tr, br, br, bl, bl});
+        d.setColor(fill);
         if (strokePx > 0) d.setStroke(strokePx, strokeColor);
         return d;
     }
@@ -49,46 +58,64 @@ public final class AuraWidgets {
         return d;
     }
 
-    /** Silky spring scale feedback on tap (0.95 -> 1.00). */
+    /** Tactile spring press feedback on tap (0.94 -> 1.00). */
     public static void attachScalePress(View v, float pressedScale) {
         v.setOnTouchListener((view, e) -> {
             if (!view.isEnabled()) return false;
             int a = e.getActionMasked();
             if (a == MotionEvent.ACTION_DOWN) {
-                view.animate().scaleX(pressedScale).scaleY(pressedScale).setDuration(80).setInterpolator(null).start();
+                view.animate().scaleX(pressedScale).scaleY(pressedScale).setDuration(75).setInterpolator(null).start();
             } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
-                view.animate().scaleX(1f).scaleY(1f).setDuration(170).setInterpolator(SPRING).start();
+                view.animate().scaleX(1f).scaleY(1f).setDuration(180).setInterpolator(SPRING).start();
             }
             return false;
         });
     }
 
-    /** Smooth rounded cover artwork card with luminous fallback sleeve and subtle glossy rim. */
-    public static final class ArtworkCardView extends View {
+    private static Bitmap getOrganicCover(AuraTheme.TonalScheme scheme, int sizePx) {
+        int qSize = Math.max(128, Math.min(384, sizePx));
+        String key = scheme.seedA + ":" + scheme.seedB + ":" + qSize;
+        Bitmap cached = ORGANIC_CACHE.get(key);
+        if (cached != null && !cached.isRecycled()) return cached;
+        Bitmap created = AuraTheme.makeOrganicCover(scheme, qSize);
+        ORGANIC_CACHE.put(key, created);
+        return created;
+    }
+
+    /**
+     * Rounded or full-bleed artwork view using Mornye-style organic scalloped abstract art
+     * whenever a track has no embedded cover art.
+     */
+    public static final class ArtworkView extends View {
         private Bitmap art;
-        private int[] palette = {0xFF5B4BDB, 0xFF1F8A9C};
+        private AuraTheme.TonalScheme scheme = AuraTheme.deriveTonal(null, "aura");
         private float radiusPx;
-        private boolean heroMode;
-        private boolean isDsd;
+        private int fallbackSizePx;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path clip = new Path();
         private final RectF box = new RectF();
         private final Rect srcR = new Rect();
+        private boolean showRim;
 
-        public ArtworkCardView(Context ctx, float radiusDp, boolean heroMode) {
+        public ArtworkView(Context ctx, float radiusDp, int fallbackSizeDp, boolean showRim) {
             super(ctx);
             this.radiusPx = AuraTheme.dp(ctx, radiusDp);
-            this.heroMode = heroMode;
+            this.fallbackSizePx = AuraTheme.dp(ctx, fallbackSizeDp);
+            this.showRim = showRim;
             rim.setStyle(Paint.Style.STROKE);
-            rim.setColor(0x24FFFFFF);
-            rim.setStrokeWidth(Math.max(1f, ctx.getResources().getDisplayMetrics().density * 0.8f));
+            rim.setColor(0x18FFFFFF);
+            rim.setStrokeWidth(Math.max(1f, ctx.getResources().getDisplayMetrics().density * 0.7f));
         }
 
-        public void setArtwork(Bitmap bmp, int[] pal, boolean isDsd) {
+        public void setArtwork(Bitmap bmp, AuraTheme.TonalScheme scheme) {
             this.art = bmp;
-            if (pal != null && pal.length >= 2) this.palette = pal;
-            this.isDsd = isDsd;
+            if (scheme != null) this.scheme = scheme;
+            invalidate();
+        }
+
+        public void setCornerRadiusDp(float dp) {
+            this.radiusPx = AuraTheme.dp(getContext(), dp);
             invalidate();
         }
 
@@ -96,14 +123,19 @@ public final class AuraWidgets {
         protected void onDraw(Canvas c) {
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
-            box.set(0, 0, w, h);
-            clip.reset();
-            clip.addRoundRect(box, radiusPx, radiusPx, Path.Direction.CW);
-            c.save();
-            c.clipPath(clip);
 
-            if (art != null && !art.isRecycled()) {
-                int bw = art.getWidth(), bh = art.getHeight();
+            box.set(0, 0, w, h);
+            boolean clipRound = radiusPx > 0.5f;
+            if (clipRound) {
+                clip.reset();
+                clip.addRoundRect(box, radiusPx, radiusPx, Path.Direction.CW);
+                c.save();
+                c.clipPath(clip);
+            }
+
+            Bitmap drawBmp = (art != null && !art.isRecycled()) ? art : getOrganicCover(scheme, fallbackSizePx);
+            if (drawBmp != null && !drawBmp.isRecycled()) {
+                int bw = drawBmp.getWidth(), bh = drawBmp.getHeight();
                 float tr = (float) w / h;
                 float br = (float) bw / Math.max(1, bh);
                 if (br > tr) {
@@ -115,80 +147,96 @@ public final class AuraWidgets {
                     int y0 = (bh - ch) / 2;
                     srcR.set(0, y0, bw, y0 + ch);
                 }
-                c.drawBitmap(art, srcR, box, paint);
+                c.drawBitmap(drawBmp, srcR, box, paint);
             } else {
-                // Luxurious glass prism sleeve matching the track's palette
-                paint.setShader(new LinearGradient(0, 0, w, h,
-                        AuraTheme.blend(palette[0], 0xFF0E0E16, 0.22f),
-                        AuraTheme.blend(palette[1], 0xFF08080D, 0.36f),
-                        Shader.TileMode.CLAMP));
-                c.drawRect(box, paint);
-                paint.setShader(new RadialGradient(w * 0.28f, h * 0.22f, Math.max(w, h) * 0.85f,
-                        AuraTheme.withAlpha(0xFFFFFFFF, heroMode ? 48 : 38), Color.TRANSPARENT,
-                        Shader.TileMode.CLAMP));
-                c.drawRect(box, paint);
-                paint.setShader(null);
+                c.drawColor(scheme.seedA);
+            }
 
-                float cx = w / 2f, cy = h / 2f;
-                float r = Math.min(w, h) * (heroMode ? 0.33f : 0.32f);
-                Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
-                ring.setStyle(Paint.Style.STROKE);
-                ring.setStrokeWidth(heroMode ? Math.max(2f, w * 0.008f) : 1.5f);
-                ring.setColor(0x38FFFFFF);
-                c.drawCircle(cx, cy, r, ring);
-                ring.setColor(0x22FFFFFF);
-                c.drawCircle(cx, cy, r * 0.70f, ring);
-
-                // Minimalist crisp waveform / prism mark at center
-                Paint bars = new Paint(Paint.ANTI_ALIAS_FLAG);
-                bars.setStrokeCap(Paint.Cap.ROUND);
-                bars.setColor(0xF0FFFFFF);
-                float bw = Math.max(2f, Math.min(w, h) * (heroMode ? 0.024f : 0.055f));
-                bars.setStrokeWidth(bw);
-                float[] heights = isDsd ? new float[]{0.3f, 0.65f, 0.9f, 0.65f, 0.3f}
-                        : new float[]{0.28f, 0.56f, 0.88f, 0.48f, 0.72f};
-                float spacing = r * 0.34f;
-                float startX = cx - spacing * 2f;
-                for (int i = 0; i < 5; i++) {
-                    float bh = r * heights[i] * 0.72f;
-                    float x = startX + i * spacing;
-                    c.drawLine(x, cy - bh / 2f, x, cy + bh / 2f, bars);
+            if (clipRound) {
+                c.restore();
+                if (showRim) {
+                    float inset = rim.getStrokeWidth() / 2f;
+                    box.set(inset, inset, w - inset, h - inset);
+                    c.drawRoundRect(box, radiusPx, radiusPx, rim);
                 }
             }
-            c.restore();
-
-            float inset = rim.getStrokeWidth() / 2f;
-            box.set(inset, inset, w - inset, h - inset);
-            c.drawRoundRect(box, radiusPx, radiusPx, rim);
         }
     }
 
-    /** Apple-Music-style minimal translucent scrubber that expands smoothly while dragging. */
-    public static final class AppleScrubberView extends View {
+    /**
+     * Signature Mornye Material 3 Expressive squiggly wavy progress bar.
+     * - miniMode: ultra-slim top-edge progress line on the docked mini-player (no thumb).
+     * - scrubberMode: interactive drag-to-seek bar with vertical pill thumb & end dot.
+     * Ripples smoothly while playing; flattens gently to a crisp line when paused.
+     */
+    public static final class WavyProgressView extends View {
         public interface OnSeekListener {
             void onScrubPreview(float frac);
             void onSeekCommit(float frac);
         }
 
+        private final boolean interactive;
         private float progress = 0f;
+        private boolean playing = false;
         private boolean dragging = false;
-        private int trackColor = 0x38FFFFFF;
-        private int fillColor = 0xE6FFFFFF;
+        private float waveAmpFactor = 0f;
+        private float phase = 0f;
+        private long lastFrameNs = 0L;
+        private int activeColor = AuraTheme.DARK_PRIMARY;
+        private int trackColor = 0x3DFFFFFF;
         private OnSeekListener listener;
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        private final Paint activePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint thumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path wavePath = new Path();
         private final RectF rf = new RectF();
 
-        public AppleScrubberView(Context ctx) {
-            super(ctx);
-        }
+        private final Runnable ticker = new Runnable() {
+            @Override public void run() {
+                if (!isShown() || getWindowVisibility() != View.VISIBLE) {
+                    lastFrameNs = 0L;
+                    return;
+                }
+                long now = System.nanoTime();
+                float dt = lastFrameNs == 0L ? 0.016f : Math.min(0.05f, (now - lastFrameNs) / 1_000_000_000f);
+                lastFrameNs = now;
 
-        public void setColors(int trackColor, int fillColor) {
-            this.trackColor = trackColor;
-            this.fillColor = fillColor;
-            invalidate();
+                float targetAmp = (playing && !dragging) ? 1f : 0f;
+                waveAmpFactor += (targetAmp - waveAmpFactor) * Math.min(1f, dt * 8f);
+                if (Math.abs(targetAmp - waveAmpFactor) < 0.01f) waveAmpFactor = targetAmp;
+                if (waveAmpFactor > 0.01f) {
+                    phase += dt * 4.2f;
+                }
+                invalidate();
+                if (playing || waveAmpFactor > 0.01f) {
+                    postOnAnimation(this);
+                } else {
+                    lastFrameNs = 0L;
+                }
+            }
+        };
+
+        public WavyProgressView(Context ctx, boolean interactive) {
+            super(ctx);
+            this.interactive = interactive;
+            activePaint.setStyle(Paint.Style.STROKE);
+            activePaint.setStrokeCap(Paint.Cap.ROUND);
+            activePaint.setStrokeJoin(Paint.Join.ROUND);
+            activePaint.setStrokeWidth(AuraTheme.dp(ctx, interactive ? 3.5f : 2.6f));
+
+            trackPaint.setStyle(Paint.Style.STROKE);
+            trackPaint.setStrokeCap(Paint.Cap.ROUND);
+            trackPaint.setStrokeWidth(AuraTheme.dp(ctx, interactive ? 3.5f : 2.2f));
         }
 
         public void setOnSeekListener(OnSeekListener l) { this.listener = l; }
+
+        public void setColors(int active, int track) {
+            this.activeColor = active;
+            this.trackColor = track;
+            invalidate();
+        }
 
         public void setProgress(float frac) {
             if (dragging) return;
@@ -196,46 +244,115 @@ public final class AuraWidgets {
             invalidate();
         }
 
+        public void setPlaying(boolean playing) {
+            if (this.playing == playing) return;
+            this.playing = playing;
+            if (playing && isShown()) {
+                removeCallbacks(ticker);
+                lastFrameNs = 0L;
+                postOnAnimation(ticker);
+            } else {
+                postOnAnimation(ticker);
+            }
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (playing) {
+                removeCallbacks(ticker);
+                lastFrameNs = 0L;
+                postOnAnimation(ticker);
+            }
+        }
+
+        @Override
+        protected void onVisibilityChanged(View changedView, int visibility) {
+            super.onVisibilityChanged(changedView, visibility);
+            if (visibility == View.VISIBLE && playing) {
+                removeCallbacks(ticker);
+                lastFrameNs = 0L;
+                postOnAnimation(ticker);
+            }
+        }
+
         @Override
         protected void onDraw(Canvas c) {
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
-            float padX = AuraTheme.dp(getContext(), 6);
-            float trackW = Math.max(1f, w - padX * 2);
-            float barH = AuraTheme.dp(getContext(), dragging ? 9f : 4.5f);
+
+            float padX = interactive ? AuraTheme.dp(getContext(), 6) : 0f;
+            float usableW = Math.max(1f, w - padX * 2f);
             float cy = h / 2f;
-            float rad = barH / 2f;
+            float thumbX = padX + usableW * progress;
+            float thumbGap = interactive ? AuraTheme.dp(getContext(), 8) : 0f;
 
-            p.setColor(trackColor);
-            rf.set(padX, cy - barH / 2f, padX + trackW, cy + barH / 2f);
-            c.drawRoundRect(rf, rad, rad, p);
-
-            float fx = padX + trackW * progress;
-            if (progress > 0f) {
-                p.setColor(fillColor);
-                rf.set(padX, cy - barH / 2f, Math.max(padX + barH, fx), cy + barH / 2f);
-                c.drawRoundRect(rf, rad, rad, p);
+            // Unplayed flat track
+            trackPaint.setColor(trackColor);
+            float trackStart = interactive ? Math.min(padX + usableW, thumbX + thumbGap) : thumbX;
+            float trackEnd = padX + usableW;
+            if (trackEnd > trackStart + 1f) {
+                c.drawLine(trackStart, cy, trackEnd, cy, trackPaint);
+            }
+            // Tiny M3 Expressive end dot
+            if (interactive && progress < 0.985f) {
+                thumbPaint.setColor(activeColor);
+                c.drawCircle(trackEnd - AuraTheme.dp(getContext(), 1.5f), cy,
+                        AuraTheme.dp(getContext(), 2.0f), thumbPaint);
             }
 
-            if (dragging) {
-                p.setColor(0x55FFFFFF);
-                c.drawCircle(fx, cy, AuraTheme.dp(getContext(), 10), p);
-                p.setColor(Color.WHITE);
-                c.drawCircle(fx, cy, AuraTheme.dp(getContext(), 5.5f), p);
+            // Played squiggly sine wave segment
+            float waveEnd = interactive ? Math.max(padX, thumbX - thumbGap) : thumbX;
+            if (waveEnd > padX + 0.5f) {
+                activePaint.setColor(activeColor);
+                float maxAmp = AuraTheme.dp(getContext(), interactive ? 3.8f : 1.75f);
+                float amp = maxAmp * waveAmpFactor;
+                float wavelength = AuraTheme.dp(getContext(), interactive ? 26f : 18f);
+                float step = Math.max(2f, AuraTheme.dp(getContext(), 2.0f));
+                if (amp < 0.15f) {
+                    c.drawLine(padX, cy, waveEnd, cy, activePaint);
+                } else {
+                    wavePath.reset();
+                    boolean first = true;
+                    for (float x = padX; x <= waveEnd; x += step) {
+                        float edgeFade = 1f;
+                        if (waveEnd - x < 10f) edgeFade = Math.max(0f, (waveEnd - x) / 10f);
+                        float y = cy + (float) Math.sin(((x - padX) / wavelength) * Math.PI * 2.0 - phase) * amp * edgeFade;
+                        if (first) {
+                            wavePath.moveTo(x, y);
+                            first = false;
+                        } else {
+                            wavePath.lineTo(x, y);
+                        }
+                    }
+                    wavePath.lineTo(waveEnd, cy);
+                    c.drawPath(wavePath, activePaint);
+                }
+            }
+
+            // Crisp M3 Expressive vertical pill thumb
+            if (interactive) {
+                float tw = AuraTheme.dp(getContext(), dragging ? 5.2f : 4.0f);
+                float th = AuraTheme.dp(getContext(), dragging ? 26f : 21f);
+                thumbPaint.setColor(activeColor);
+                rf.set(thumbX - tw / 2f, cy - th / 2f, thumbX + tw / 2f, cy + th / 2f);
+                c.drawRoundRect(rf, tw / 2f, tw / 2f, thumbPaint);
             }
         }
 
         @Override
         public boolean onTouchEvent(MotionEvent e) {
+            if (!interactive) return false;
             int a = e.getActionMasked();
             float padX = AuraTheme.dp(getContext(), 6);
-            float trackW = Math.max(1f, getWidth() - padX * 2);
+            float usableW = Math.max(1f, getWidth() - padX * 2f);
             if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE
                     || a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 dragging = (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE);
-                float frac = Math.max(0f, Math.min(1f, (e.getX() - padX) / trackW));
+                float frac = Math.max(0f, Math.min(1f, (e.getX() - padX) / usableW));
                 progress = frac;
+                postOnAnimation(ticker);
                 invalidate();
                 if (listener != null) {
                     if (dragging) listener.onScrubPreview(frac);
@@ -247,41 +364,33 @@ public final class AuraWidgets {
         }
     }
 
-    /** Ultra-minimal borderless waveform scrubber for audiophile inspection inside Now Playing. */
-    public static final class SleekWaveformView extends View {
-        public interface OnSeekListener {
-            void onSeek(float frac);
+    /** Straight M3 Expressive slider with vertical pill thumb & end dot (for real media volume). */
+    public static final class ExpressiveSliderView extends View {
+        public interface OnValueChangeListener {
+            void onChange(float frac, boolean fromUser);
         }
 
-        private float[] peaks = new float[80];
-        private float progress = 0f;
+        private float value = 0.5f;
         private boolean dragging = false;
-        private int activeColor = Color.WHITE;
-        private int restColor = 0x3DFFFFFF;
-        private OnSeekListener listener;
+        private int activeColor = AuraTheme.DARK_PRIMARY;
+        private int trackColor = 0x33FFFFFF;
+        private OnValueChangeListener listener;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rf = new RectF();
 
-        public SleekWaveformView(Context ctx) {
-            super(ctx);
-            for (int i = 0; i < peaks.length; i++) {
-                peaks[i] = 0.2f + 0.5f * (float) Math.abs(Math.sin(i * 0.24));
-            }
+        public ExpressiveSliderView(Context ctx) { super(ctx); }
+
+        public void setOnValueChangeListener(OnValueChangeListener l) { this.listener = l; }
+
+        public void setColors(int active, int track) {
+            this.activeColor = active;
+            this.trackColor = track;
+            invalidate();
         }
 
-        public void setOnSeekListener(OnSeekListener l) { this.listener = l; }
-        public void setColors(int active, int rest) { this.activeColor = active; this.restColor = rest; invalidate(); }
-
-        public void setPeaks(float[] arr) {
-            if (arr != null && arr.length > 0) {
-                this.peaks = arr;
-                invalidate();
-            }
-        }
-
-        public void setProgress(float frac) {
+        public void setValue(float frac) {
             if (dragging) return;
-            this.progress = Math.max(0f, Math.min(1f, frac));
+            this.value = Math.max(0f, Math.min(1f, frac));
             invalidate();
         }
 
@@ -289,46 +398,141 @@ public final class AuraWidgets {
         protected void onDraw(Canvas c) {
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
-            int n = Math.min(peaks.length, 96);
-            float slot = (float) w / n;
-            float bw = Math.max(2f, slot * 0.56f);
-            float cy = h / 2f;
-            float maxH = h * 0.88f;
 
-            for (int i = 0; i < n; i++) {
-                float frac = (float) i / n;
-                int srcIdx = (i * peaks.length) / n;
-                float bh = Math.max(AuraTheme.dp(getContext(), 3), peaks[srcIdx] * maxH);
-                float x = i * slot + (slot - bw) / 2f;
-                p.setColor(frac <= progress ? activeColor : restColor);
-                rf.set(x, cy - bh / 2f, x + bw, cy + bh / 2f);
-                c.drawRoundRect(rf, bw / 2f, bw / 2f, p);
+            float padX = AuraTheme.dp(getContext(), 6);
+            float usableW = Math.max(1f, w - padX * 2f);
+            float cy = h / 2f;
+            float barH = AuraTheme.dp(getContext(), 5.5f);
+            float rad = barH / 2f;
+            float thumbX = padX + usableW * value;
+            float gap = AuraTheme.dp(getContext(), 6.5f);
+
+            // Active left bar
+            if (thumbX - gap > padX + 2f) {
+                p.setColor(activeColor);
+                rf.set(padX, cy - barH / 2f, thumbX - gap, cy + barH / 2f);
+                c.drawRoundRect(rf, rad, rad, p);
             }
+
+            // Inactive right bar
+            if (thumbX + gap < padX + usableW - 2f) {
+                p.setColor(trackColor);
+                rf.set(thumbX + gap, cy - barH / 2f, padX + usableW, cy + barH / 2f);
+                c.drawRoundRect(rf, rad, rad, p);
+            }
+
+            // End dot
+            if (value < 0.985f) {
+                p.setColor(activeColor);
+                c.drawCircle(padX + usableW - AuraTheme.dp(getContext(), 2.2f), cy,
+                        AuraTheme.dp(getContext(), 1.8f), p);
+            }
+
+            // Vertical pill thumb
+            float tw = AuraTheme.dp(getContext(), dragging ? 5f : 4f);
+            float th = AuraTheme.dp(getContext(), dragging ? 23f : 19f);
+            p.setColor(activeColor);
+            rf.set(thumbX - tw / 2f, cy - th / 2f, thumbX + tw / 2f, cy + th / 2f);
+            c.drawRoundRect(rf, tw / 2f, tw / 2f, p);
         }
 
         @Override
         public boolean onTouchEvent(MotionEvent e) {
             int a = e.getActionMasked();
+            float padX = AuraTheme.dp(getContext(), 6);
+            float usableW = Math.max(1f, getWidth() - padX * 2f);
             if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE
                     || a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 dragging = (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE);
-                progress = Math.max(0f, Math.min(1f, e.getX() / Math.max(1f, getWidth())));
+                value = Math.max(0f, Math.min(1f, (e.getX() - padX) / usableW));
                 invalidate();
-                if (a == MotionEvent.ACTION_UP && listener != null) listener.onSeek(progress);
+                if (listener != null) listener.onChange(value, true);
                 return true;
             }
             return super.onTouchEvent(e);
         }
     }
 
-    /** Ultra-thin dual-channel studio LED peak hairline meter (L / R). */
+    /** Mornye's chunky M3 Expressive switch (52x32dp with crisp checkmark inside knob when ON). */
+    public static final class CheckToggleView extends View {
+        private boolean checked;
+        private boolean dark = true;
+        private int primary = AuraTheme.DARK_PRIMARY;
+        private int onPrimary = AuraTheme.DARK_ON_PRIM;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path checkPath = new Path();
+        private final RectF rf = new RectF();
+
+        public CheckToggleView(Context ctx, boolean checked) {
+            super(ctx);
+            this.checked = checked;
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+            stroke.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        public void setState(boolean checked, boolean dark, int primary, int onPrimary) {
+            this.checked = checked;
+            this.dark = dark;
+            this.primary = primary;
+            this.onPrimary = onPrimary;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float r = h / 2f;
+            float sw = AuraTheme.dp(getContext(), 2f);
+
+            if (checked) {
+                p.setColor(primary);
+                rf.set(0, 0, w, h);
+                c.drawRoundRect(rf, r, r, p);
+
+                float kr = r - AuraTheme.dp(getContext(), 3.8f);
+                float cx = w - r;
+                p.setColor(dark ? onPrimary : Color.WHITE);
+                c.drawCircle(cx, r, kr, p);
+
+                // Crisp checkmark inside knob
+                stroke.setColor(dark ? primary : primary);
+                stroke.setStrokeWidth(AuraTheme.dp(getContext(), 2.0f));
+                checkPath.reset();
+                float s = kr * 0.56f;
+                checkPath.moveTo(cx - s * 0.85f, r + s * 0.05f);
+                checkPath.lineTo(cx - s * 0.18f, r + s * 0.68f);
+                checkPath.lineTo(cx + s * 0.88f, r - s * 0.58f);
+                c.drawPath(checkPath, stroke);
+            } else {
+                p.setColor(dark ? 0xFF282D25 : 0xFFE2E7DC);
+                rf.set(sw / 2f, sw / 2f, w - sw / 2f, h - sw / 2f);
+                c.drawRoundRect(rf, r, r, p);
+
+                stroke.setColor(dark ? AuraTheme.DARK_OUTLINE : AuraTheme.LIGHT_OUTLINE);
+                stroke.setStrokeWidth(sw);
+                c.drawRoundRect(rf, r, r, stroke);
+
+                float kr = AuraTheme.dp(getContext(), 8.0f);
+                p.setColor(dark ? 0xFF91998C : 0xFF6B7567);
+                c.drawCircle(r, r, kr, p);
+            }
+        }
+    }
+
+    /** Ultra-thin dual-channel studio peak hairline meter (L / R). */
     public static final class SleekMeterView extends View {
         private float peakL = 0f, peakR = 0f, holdL = 0f, holdR = 0f;
+        private int accent = AuraTheme.DARK_PRIMARY;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rf = new RectF();
 
         public SleekMeterView(Context ctx) { super(ctx); }
+
+        public void setAccent(int accent) { this.accent = accent; }
 
         public void setLevels(float l, float r) {
             this.peakL = Math.max(0f, Math.min(1f, l));
@@ -358,8 +562,8 @@ public final class AuraWidgets {
             float norm = v > 0.002f ? (float) Math.max(0.0, Math.min(1.0, (20.0 * Math.log10(v) + 48.0) / 48.0)) : 0f;
             if (norm > 0.01f) {
                 p.setShader(new LinearGradient(0, 0, w, 0,
-                        new int[]{0xFF34D399, 0xFF34D399, 0xFFFBBF24, 0xFFFF5E6C},
-                        new float[]{0f, 0.72f, 0.88f, 1f}, Shader.TileMode.CLAMP));
+                        new int[]{accent, accent, 0xFFFBBF24, 0xFFEF6C66},
+                        new float[]{0f, 0.72f, 0.89f, 1f}, Shader.TileMode.CLAMP));
                 rf.set(0, top, Math.max(rh, w * norm), top + rh);
                 c.drawRoundRect(rf, rad, rad, p);
                 p.setShader(null);
@@ -373,9 +577,9 @@ public final class AuraWidgets {
         }
     }
 
-    /** Crisp animated 3-bar equalizer indicator for the active row in Library. */
+    /** Crisp animated 3-bar equalizer indicator for the active track. */
     public static final class EqBarsView extends View {
-        private int color = AuraTheme.ACCENT_APPLE;
+        private int color = AuraTheme.DARK_PRIMARY;
         private boolean playing = false;
         private float phase = 0f;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -418,11 +622,11 @@ public final class AuraWidgets {
         }
     }
 
-    /** Clean rounded horizontal progress bar with soft tint. */
+    /** Rounded horizontal progress bar for batch conversion & integrity checks. */
     public static final class SleekProgressView extends View {
         private float frac = 0f;
         private int trackColor = 0x22FFFFFF;
-        private int fillColor = AuraTheme.ACCENT_EMERALD;
+        private int fillColor = AuraTheme.DARK_PRIMARY;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rf = new RectF();
 
@@ -451,43 +655,7 @@ public final class AuraWidgets {
         }
     }
 
-    /** Crisp iOS-style pill toggle switch. */
-    public static final class TogglePillView extends View {
-        private boolean checked;
-        private int onColor = AuraTheme.ACCENT_EMERALD;
-        private int offColor = 0x33FFFFFF;
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rf = new RectF();
-
-        public TogglePillView(Context ctx, boolean checked) {
-            super(ctx);
-            this.checked = checked;
-        }
-
-        public void setChecked(boolean checked, int onColor, int offColor) {
-            this.checked = checked;
-            this.onColor = onColor;
-            this.offColor = offColor;
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas c) {
-            int w = getWidth(), h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            float r = h / 2f;
-            p.setColor(checked ? onColor : offColor);
-            rf.set(0, 0, w, h);
-            c.drawRoundRect(rf, r, r, p);
-            float pad = AuraTheme.dp(getContext(), 2.5f);
-            float kr = r - pad;
-            float cx = checked ? (w - r) : r;
-            p.setColor(Color.WHITE);
-            c.drawCircle(cx, r, kr, p);
-        }
-    }
-
-    /** Refined translucent 3D spatial head-tracking radar pad. */
+    /** Refined translucent 3D spatial head-tracking radar pad tinted to the track's pastel palette. */
     public static final class SpatialPadView extends View {
         public interface OnHeadChangeListener {
             void onHeadChange(float yawDeg, float pitchDeg);
@@ -495,6 +663,7 @@ public final class AuraWidgets {
 
         private float yawDeg = 0f, pitchDeg = 0f;
         private long lastTap = 0;
+        private int accent = AuraTheme.DARK_PRIMARY;
         private OnHeadChangeListener listener;
         private final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -510,6 +679,7 @@ public final class AuraWidgets {
         }
 
         public void setOnHeadChangeListener(OnHeadChangeListener l) { this.listener = l; }
+        public void setAccent(int accent) { this.accent = accent; invalidate(); }
 
         public void setAngles(float yaw, float pitch) {
             this.yawDeg = Math.max(-180f, Math.min(180f, yaw));
@@ -523,17 +693,17 @@ public final class AuraWidgets {
             float cx = w / 2f, cy = h / 2f;
             float r = Math.min(w, h) * 0.42f;
 
-            bg.setColor(0x28FFFFFF);
+            bg.setColor(0x28000000);
             c.drawCircle(cx, cy, r, bg);
-            line.setColor(0x38FFFFFF);
+            line.setColor(0x40FFFFFF);
             c.drawCircle(cx, cy, r, line);
-            line.setColor(0x1EFFFFFF);
+            line.setColor(0x22FFFFFF);
             c.drawCircle(cx, cy, r * 0.65f, line);
             c.drawCircle(cx, cy, r * 0.32f, line);
             c.drawLine(cx - r, cy, cx + r, cy, line);
             c.drawLine(cx, cy - r, cx, cy + r, line);
 
-            txt.setColor(0x99FFFFFF);
+            txt.setColor(0xAAFFFFFF);
             c.drawText("F", cx, cy - r + AuraTheme.dp(getContext(), 12), txt);
             c.drawText("B", cx, cy + r - AuraTheme.dp(getContext(), 5), txt);
             c.drawText("L", cx - r + AuraTheme.dp(getContext(), 10), cy + AuraTheme.dp(getContext(), 3.5f), txt);
@@ -544,17 +714,17 @@ public final class AuraWidgets {
             float tx = cx + (float) Math.sin(rad) * r * scale;
             float ty = cy - (float) Math.cos(rad) * r * scale;
 
-            line.setStrokeWidth(AuraTheme.dp(getContext(), 2.2f));
-            line.setColor(AuraTheme.ACCENT_SKY);
+            line.setStrokeWidth(AuraTheme.dp(getContext(), 2.4f));
+            line.setColor(accent);
             c.drawLine(cx, cy, tx, ty, line);
             line.setStrokeWidth(Math.max(1f, getResources().getDisplayMetrics().density));
 
-            dot.setColor(0x99FFFFFF);
+            dot.setColor(0xAAFFFFFF);
             c.drawCircle(cx, cy, AuraTheme.dp(getContext(), 4.5f), dot);
-            dot.setColor(0x5538BDF8);
-            c.drawCircle(tx, ty, AuraTheme.dp(getContext(), 13), dot);
-            dot.setColor(Color.WHITE);
-            c.drawCircle(tx, ty, AuraTheme.dp(getContext(), 6.5f), dot);
+            dot.setColor(AuraTheme.withAlpha(accent, 90));
+            c.drawCircle(tx, ty, AuraTheme.dp(getContext(), 14), dot);
+            dot.setColor(accent);
+            c.drawCircle(tx, ty, AuraTheme.dp(getContext(), 6.8f), dot);
         }
 
         @Override

@@ -865,7 +865,7 @@ public class MediaPlaybackService extends Service {
                 : new Notification.Builder(this);
 
         nb.setSmallIcon(R.drawable.ic_stat_aura)
-                .setColor(0xFFFA2D48)
+                .setColor(0xFFA4DCA2)
                 .setContentTitle(title)
                 .setContentText(sub)
                 .setContentIntent(openPi)

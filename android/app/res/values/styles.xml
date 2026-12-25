@@ -4,10 +4,10 @@
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:statusBarColor">#00000000</item>
-        <item name="android:navigationBarColor">#07070A</item>
-        <item name="android:windowBackground">#07070A</item>
-        <item name="android:colorBackground">#07070A</item>
-        <item name="android:colorPrimary">#FA2D48</item>
-        <item name="android:colorAccent">#FA2D48</item>
+        <item name="android:navigationBarColor">#10130F</item>
+        <item name="android:windowBackground">#10130F</item>
+        <item name="android:colorBackground">#10130F</item>
+        <item name="android:colorPrimary">#A4DCA2</item>
+        <item name="android:colorAccent">#A4DCA2</item>
     </style>
 </resources>
