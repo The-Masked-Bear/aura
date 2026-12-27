@@ -11,7 +11,10 @@ mod win_impl {
     use std::ptr;
     use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
     use std::sync::{Arc, Mutex};
-    use windows::core::{implement, Error, Interface, Result, GUID, HRESULT, PCWSTR};
+    use windows::core::{
+        implement, Error, IUnknown, IUnknownImpl, Interface, Result, GUID, HRESULT, PCWSTR,
+        PROPVARIANT,
+    };
     use windows::Win32::Foundation::{
         BOOL, CLASS_E_CLASSNOTAVAILABLE, E_FAIL, E_INVALIDARG, E_NOTIMPL, E_POINTER, HINSTANCE,
         S_FALSE, S_OK,
@@ -33,7 +36,6 @@ mod win_impl {
         MESourceSeeked, MESourceStarted, MESourceStopped, MEStreamPaused, MEStreamSeeked,
         MEStreamStarted, MEStreamStopped, MEUpdatedStream,
     };
-    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
     use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl};
     use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
     use windows::Win32::System::Registry::{
@@ -259,9 +261,15 @@ mod win_impl {
             if flock.as_bool() {
                 LOCK_COUNT.fetch_add(1, Ordering::SeqCst);
             } else {
-                let _ = LOCK_COUNT.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| {
-                    Some(v.saturating_sub(1))
-                });
+                let mut cur = LOCK_COUNT.load(Ordering::SeqCst);
+                while let Err(next) = LOCK_COUNT.compare_exchange(
+                    cur,
+                    cur.saturating_sub(1),
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                ) {
+                    cur = next;
+                }
             }
             Ok(())
         }
@@ -294,9 +302,9 @@ mod win_impl {
             _pwszurl: &PCWSTR,
             _dwflags: u32,
             _pprops: Option<&IPropertyStore>,
-            ppiunknowncancelcookie: *mut Option<windows::core::IUnknown>,
+            ppiunknowncancelcookie: *mut Option<IUnknown>,
             pcallback: Option<&IMFAsyncCallback>,
-            punkstate: Option<&windows::core::IUnknown>,
+            punkstate: Option<&IUnknown>,
         ) -> Result<()> {
             if !ppiunknowncancelcookie.is_null() {
                 unsafe {
@@ -308,7 +316,8 @@ mod win_impl {
             let raw = unsafe { read_all_bytes(stream)? };
             let decoded = decode_bytes_for_mf(&raw).map_err(|_| Error::from(E_FAIL))?;
             let source: IMFMediaSource = AuraMediaSource::new(decoded)?.into();
-            let result = unsafe { MFCreateAsyncResult(Some(&source), cb, punkstate)? };
+            let source_unk: IUnknown = source.cast()?;
+            let result = unsafe { MFCreateAsyncResult(Some(&source_unk), cb, punkstate)? };
             unsafe {
                 MFInvokeCallback(&result)?;
             }
@@ -441,13 +450,13 @@ mod win_impl {
 
     impl IMFMediaEventGenerator_Impl for AuraMediaSource_Impl {
         fn GetEvent(&self, dwflags: MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS) -> Result<IMFMediaEvent> {
-            unsafe { self.events.GetEvent(dwflags) }
+            unsafe { self.events.GetEvent(dwflags.0) }
         }
 
         fn BeginGetEvent(
             &self,
             pcallback: Option<&IMFAsyncCallback>,
-            punkstate: Option<&windows::core::IUnknown>,
+            punkstate: Option<&IUnknown>,
         ) -> Result<()> {
             unsafe { self.events.BeginGetEvent(pcallback, punkstate) }
         }
@@ -515,7 +524,7 @@ mod win_impl {
                 existing.clone()
             } else {
                 let s: IMFMediaStream = AuraMediaStream {
-                    source: self.as_interface::<IMFMediaSource>().clone(),
+                    source: self.to_interface::<IMFMediaSource>(),
                     sd: self.sd.clone(),
                     data: self.data.clone(),
                     state: guard.stream_state.clone(),
@@ -531,8 +540,9 @@ mod win_impl {
                 } else {
                     MENewStream.0 as u32
                 };
+                let stream_unk: IUnknown = stream_obj.cast()?;
                 self.events
-                    .QueueEventParamUnk(ev_type, &GUID::zeroed(), S_OK, Some(&stream_obj))?;
+                    .QueueEventParamUnk(ev_type, &GUID::zeroed(), S_OK, Some(&stream_unk))?;
                 let src_ev = if was_started && seek_hns.is_some() {
                     MESourceSeeked.0 as u32
                 } else {
@@ -623,13 +633,13 @@ mod win_impl {
     impl IMFMediaEventGenerator_Impl for AuraMediaStream_Impl {
         fn GetEvent(&self, dwflags: MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS) -> Result<IMFMediaEvent> {
             let q = self.state.lock().unwrap().queue.clone();
-            unsafe { q.GetEvent(dwflags) }
+            unsafe { q.GetEvent(dwflags.0) }
         }
 
         fn BeginGetEvent(
             &self,
             pcallback: Option<&IMFAsyncCallback>,
-            punkstate: Option<&windows::core::IUnknown>,
+            punkstate: Option<&IUnknown>,
         ) -> Result<()> {
             let q = self.state.lock().unwrap().queue.clone();
             unsafe { q.BeginGetEvent(pcallback, punkstate) }
@@ -661,7 +671,7 @@ mod win_impl {
             Ok(self.sd.clone())
         }
 
-        fn RequestSample(&self, ptoken: Option<&windows::core::IUnknown>) -> Result<()> {
+        fn RequestSample(&self, ptoken: Option<&IUnknown>) -> Result<()> {
             let mut ss = self.state.lock().unwrap();
             if ss.shutdown {
                 return Err(Error::from(MF_E_SHUTDOWN));
@@ -713,11 +723,12 @@ mod win_impl {
                 if let Some(tok) = ptoken {
                     sample.SetUnknown(&MFSampleExtension_Token, tok)?;
                 }
+                let sample_unk: IUnknown = sample.cast()?;
                 ss.queue.QueueEventParamUnk(
                     MEMediaSample.0 as u32,
                     &GUID::zeroed(),
                     S_OK,
-                    Some(&sample),
+                    Some(&sample_unk),
                 )?;
             }
             Ok(())

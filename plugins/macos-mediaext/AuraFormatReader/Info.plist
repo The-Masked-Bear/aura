@@ -22,20 +22,22 @@
   <string>1</string>
   <key>EXAppExtensionAttributes</key>
   <dict>
+    <key>ClassImplementationID</key>
+    <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>EXExtensionPointIdentifier</key>
     <string>com.apple.mediaextension.formatreader</string>
+    <key>EXPrincipalClass</key>
+    <string>$(PRODUCT_MODULE_NAME).AuraFormatReaderAppExtension</string>
+    <key>MTFileNameExtensionArray</key>
+    <array>
+      <string>aura</string>
+    </array>
+    <key>MTUTTypeArray</key>
+    <array>
+      <string>com.themaskedbear.aura</string>
+    </array>
+    <key>ObjectName</key>
+    <string>AURA Lossless Audio Format Reader</string>
   </dict>
-  <key>MEFormatReaderClassName</key>
-  <string>AuraFormatReader.AuraFormatReaderAppExtension</string>
-  <key>MTPluginName</key>
-  <string>AURA Lossless Audio Format Reader</string>
-  <key>MTUTTypeArray</key>
-  <array>
-    <string>com.themaskedbear.aura</string>
-  </array>
-  <key>MTFileNameExtensionArray</key>
-  <array>
-    <string>aura</string>
-  </array>
 </dict>
 </plist>

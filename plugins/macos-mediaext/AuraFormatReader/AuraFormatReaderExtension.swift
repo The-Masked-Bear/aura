@@ -1,16 +1,18 @@
 import Foundation
+import AVFoundation
 import CoreMedia
 import AudioToolbox
 import MediaExtension
 import ExtensionFoundation
 
-@main
-struct AuraFormatReaderAppExtension: MEFormatReaderExtension {
-    required init() {}
+final class AuraFormatReaderAppExtension: NSObject, MEFormatReaderExtension {
+    required override init() {
+        super.init()
+    }
 
     func formatReader(
         with primaryByteSource: MEByteSource,
-        options: MEFormatReaderInstantiationOptions
+        options: MEFormatReaderInstantiationOptions?
     ) throws -> any MEFormatReader {
         return try AuraFormatReader(byteSource: primaryByteSource)
     }
@@ -27,7 +29,7 @@ final class AuraFormatReader: NSObject, MEFormatReader {
         self.byteSource = byteSource
         let fileLen = Int(byteSource.fileLength)
         guard fileLen > 8 && fileLen <= 512 * 1024 * 1024 else {
-            throw MEError(.unsupportedFeature)
+            throw MEError(.parsingFailure)
         }
         var data = Data(count: fileLen)
         let readCount: Int = try data.withUnsafeMutableBytes { rawBuf in
@@ -36,7 +38,12 @@ final class AuraFormatReader: NSObject, MEFormatReader {
             while total < fileLen {
                 let want = min(65536, fileLen - total)
                 var got = 0
-                try byteSource.readData(ofLength: want, fromOffset: Int64(total), to: base.advanced(by: total), bytesRead: &got)
+                try byteSource.readData(
+                    ofLength: want,
+                    fromOffset: Int64(total),
+                    toDestination: base.advanced(by: total),
+                    bytesRead: &got
+                )
                 if got <= 0 { break }
                 total += got
             }
@@ -71,18 +78,18 @@ final class AuraFormatReader: NSObject, MEFormatReader {
         handleLock.unlock()
     }
 
-    func loadFileInfo(completionHandler: @escaping (MEFileInfo?, (any Error)?) -> Void) {
+    func loadFileInfo(completionHandler: @escaping @Sendable (MEFileInfo?, (any Error)?) -> Void) {
         let fileInfo = MEFileInfo()
         fileInfo.duration = CMTime(value: Int64(streamInfo.total_frames), timescale: CMTimeScale(streamInfo.sample_rate))
         fileInfo.fragmentsStatus = .couldNotContainFragments
         completionHandler(fileInfo, nil)
     }
 
-    func loadMetadata(completionHandler: @escaping ([AVMetadataItem]?, (any Error)?) -> Void) {
+    func loadMetadata(completionHandler: @escaping @Sendable ([AVMetadataItem]?, (any Error)?) -> Void) {
         completionHandler([], nil)
     }
 
-    func loadTrackReaders(completionHandler: @escaping ([any METrackReader]?, (any Error)?) -> Void) {
+    func loadTrackReaders(completionHandler: @escaping @Sendable ([any METrackReader]?, (any Error)?) -> Void) {
         do {
             let reader = try AuraTrackReader(parent: self, info: streamInfo)
             completionHandler([reader], nil)
@@ -142,7 +149,7 @@ final class AuraTrackReader: NSObject, METrackReader {
         super.init()
     }
 
-    func loadTrackInfo(completionHandler: @escaping (METrackInfo?, (any Error)?) -> Void) {
+    func loadTrackInfo(completionHandler: @escaping @Sendable (METrackInfo?, (any Error)?) -> Void) {
         let trackInfo = METrackInfo(
             __mediaType: kCMMediaType_Audio,
             trackID: 1,
@@ -156,33 +163,56 @@ final class AuraTrackReader: NSObject, METrackReader {
 
     func generateSampleCursor(
         atPresentationTimeStamp presentationTimeStamp: CMTime,
-        completionHandler: @escaping ((any MESampleCursor)?, (any Error)?) -> Void
+        completionHandler: @escaping @Sendable ((any MESampleCursor)?, (any Error)?) -> Void
     ) {
-        let frame = max(0, min(Int64(info.total_frames), Int64(presentationTimeStamp.seconds * Double(info.sample_rate))))
-        let cursor = AuraSampleCursor(parent: parent, info: info, formatDesc: formatDesc, frame: UInt64(frame), chunkFrames: chunkFrames)
+        let secs = presentationTimeStamp.isNumeric ? presentationTimeStamp.seconds : (presentationTimeStamp == .positiveInfinity ? Double.greatestFiniteMagnitude : 0)
+        let rawFrame = secs >= Double(info.total_frames) / Double(max(1, info.sample_rate))
+            ? Int64(info.total_frames)
+            : max(0, Int64(secs * Double(info.sample_rate)))
+        let cursor = AuraSampleCursor(parent: parent, info: info, formatDesc: formatDesc, frame: UInt64(rawFrame), chunkFrames: chunkFrames)
         completionHandler(cursor, nil)
     }
 
-    func loadUneditedDuration(completionHandler: @escaping (CMTime, (any Error)?) -> Void) {
+    func generateSampleCursorAtFirstSampleInDecodeOrder(
+        completionHandler: @escaping @Sendable ((any MESampleCursor)?, (any Error)?) -> Void
+    ) {
+        let cursor = AuraSampleCursor(parent: parent, info: info, formatDesc: formatDesc, frame: 0, chunkFrames: chunkFrames)
+        completionHandler(cursor, nil)
+    }
+
+    func generateSampleCursorAtLastSampleInDecodeOrder(
+        completionHandler: @escaping @Sendable ((any MESampleCursor)?, (any Error)?) -> Void
+    ) {
+        let lastStart: UInt64
+        if info.total_frames == 0 {
+            lastStart = 0
+        } else {
+            lastStart = ((info.total_frames - 1) / chunkFrames) * chunkFrames
+        }
+        let cursor = AuraSampleCursor(parent: parent, info: info, formatDesc: formatDesc, frame: lastStart, chunkFrames: chunkFrames)
+        completionHandler(cursor, nil)
+    }
+
+    func loadUneditedDuration(completionHandler: @escaping @Sendable (CMTime, (any Error)?) -> Void) {
         completionHandler(CMTime(value: Int64(info.total_frames), timescale: CMTimeScale(info.sample_rate)), nil)
     }
 
-    func loadTotalSampleDataLength(completionHandler: @escaping (Int64, (any Error)?) -> Void) {
+    func loadTotalSampleDataLength(completionHandler: @escaping @Sendable (Int64, (any Error)?) -> Void) {
         let fb = Int64(info.channels) * Int64(info.bits_per_sample / 8)
         completionHandler(Int64(info.total_frames) * fb, nil)
     }
 
-    func loadEstimatedDataRate(completionHandler: @escaping (Float, (any Error)?) -> Void) {
+    func loadEstimatedDataRate(completionHandler: @escaping @Sendable (Float, (any Error)?) -> Void) {
         let bps = Float(info.sample_rate) * Float(info.channels) * Float(info.bits_per_sample)
         completionHandler(bps, nil)
     }
 
-    func loadMetadata(completionHandler: @escaping ([AVMetadataItem]?, (any Error)?) -> Void) {
+    func loadMetadata(completionHandler: @escaping @Sendable ([AVMetadataItem]?, (any Error)?) -> Void) {
         completionHandler([], nil)
     }
 }
 
-final class AuraSampleCursor: NSObject, MESampleCursor {
+final class AuraSampleCursor: NSObject, MESampleCursor, NSCopying {
     private unowned let parent: AuraFormatReader
     private let info: AuraCInfo
     private let formatDesc: CMAudioFormatDescription
@@ -209,39 +239,52 @@ final class AuraSampleCursor: NSObject, MESampleCursor {
         return CMTime(value: Int64(count), timescale: CMTimeScale(info.sample_rate))
     }
 
-    func currentSampleFormatDescription() -> CMFormatDescription? { formatDesc }
+    var currentSampleFormatDescription: CMFormatDescription? { formatDesc }
 
     func copy(with zone: NSZone? = nil) -> Any {
         AuraSampleCursor(parent: parent, info: info, formatDesc: formatDesc, frame: currentFrame, chunkFrames: chunkFrames)
     }
 
-    func stepInDecodeOrder(byStepCount stepCount: Int64, completionHandler: @escaping (Int64, (any Error)?) -> Void) {
-        let delta = stepCount * Int64(chunkFrames)
-        let target = max(0, min(Int64(info.total_frames), Int64(currentFrame) + delta))
+    func stepInDecodeOrder(by stepCount: Int64, completionHandler: @escaping @Sendable (Int64, (any Error)?) -> Void) {
+        let delta = stepCount.multipliedReportingOverflow(by: Int64(chunkFrames))
+        let target: Int64
+        if delta.overflow {
+            target = stepCount > 0 ? Int64(info.total_frames) : 0
+        } else {
+            target = max(0, min(Int64(info.total_frames), Int64(currentFrame) + delta.partialValue))
+        }
         let moved = (target - Int64(currentFrame)) / Int64(chunkFrames)
         currentFrame = UInt64(target)
         completionHandler(moved, nil)
     }
 
-    func stepInPresentationOrder(byStepCount stepCount: Int64, completionHandler: @escaping (Int64, (any Error)?) -> Void) {
-        stepInDecodeOrder(byStepCount: stepCount, completionHandler: completionHandler)
+    func stepInPresentationOrder(by stepCount: Int64, completionHandler: @escaping @Sendable (Int64, (any Error)?) -> Void) {
+        stepInDecodeOrder(by: stepCount, completionHandler: completionHandler)
     }
 
-    func stepByDecodeTime(_ deltaDecodeTime: CMTime, completionHandler: @escaping (CMTime, Bool, (any Error)?) -> Void) {
-        let deltaFrames = Int64(deltaDecodeTime.seconds * Double(info.sample_rate))
+    func stepByDecodeTime(_ deltaDecodeTime: CMTime, completionHandler: @escaping @Sendable (CMTime, Bool, (any Error)?) -> Void) {
+        let deltaFrames = deltaDecodeTime.isNumeric ? Int64(deltaDecodeTime.seconds * Double(info.sample_rate)) : 0
         let target = max(0, min(Int64(info.total_frames), Int64(currentFrame) + deltaFrames))
         let actual = target - Int64(currentFrame)
         currentFrame = UInt64(target)
         completionHandler(CMTime(value: actual, timescale: CMTimeScale(info.sample_rate)), false, nil)
     }
 
-    func stepByPresentationTime(_ deltaPresentationTime: CMTime, completionHandler: @escaping (CMTime, Bool, (any Error)?) -> Void) {
+    func stepByPresentationTime(_ deltaPresentationTime: CMTime, completionHandler: @escaping @Sendable (CMTime, Bool, (any Error)?) -> Void) {
         stepByDecodeTime(deltaPresentationTime, completionHandler: completionHandler)
+    }
+
+    func samplesWithEarlierDTSsMayHaveLaterPTSs(than cursor: any MESampleCursor) -> Bool {
+        false
+    }
+
+    func samplesWithLaterDTSsMayHaveEarlierPTSs(than cursor: any MESampleCursor) -> Bool {
+        false
     }
 
     func loadSampleBufferContainingSamples(
         to endSampleCursor: (any MESampleCursor)?,
-        completionHandler: @escaping (CMSampleBuffer?, (any Error)?) -> Void
+        completionHandler: @escaping @Sendable (CMSampleBuffer?, (any Error)?) -> Void
     ) {
         let remaining = info.total_frames > currentFrame ? info.total_frames - currentFrame : 0
         guard remaining > 0 else {

@@ -18,6 +18,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: native-plugins-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows-mf:
     name: Windows Media Foundation DLL (aura_mf.dll)

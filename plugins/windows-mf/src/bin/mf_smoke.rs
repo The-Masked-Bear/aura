@@ -15,9 +15,9 @@ fn main() {
     use windows::core::{s, w, Interface, GUID, HRESULT, PCWSTR};
     use windows::Win32::Media::MediaFoundation::{
         IMFByteStreamHandler, IMFMediaSource, IMFMediaStream, MFCreateFile, MFShutdown, MFStartup,
-        MF_ACCESSMODE_READ, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_OPENMODE_FAIL_IF_NOT_EXIST,
-        MF_PD_DURATION, MF_VERSION, MFSTARTUP_FULL, MENewStream, MESourceStarted, MEMediaSample,
-        MEStreamStarted,
+        MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS, MEMediaSample, MENewStream, MESourceStarted,
+        MEStreamStarted, MFSTARTUP_FULL, MF_ACCESSMODE_READ, MF_FILE_FLAGS,
+        MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_PD_DURATION, MF_VERSION,
     };
     use windows::Win32::System::Com::{
         CoInitializeEx, CoUninitialize, IClassFactory, COINIT_MULTITHREADED,
@@ -39,6 +39,16 @@ fn main() {
         MFStartup(MF_VERSION, MFSTARTUP_FULL).unwrap();
 
         let hmod = LoadLibraryW(PCWSTR(dll_w.as_ptr())).expect("LoadLibraryW(aura_mf.dll)");
+        for sym in [
+            s!("DllCanUnloadNow"),
+            s!("DllRegisterServer"),
+            s!("DllUnregisterServer"),
+        ] {
+            assert!(
+                GetProcAddress(hmod, sym).is_some(),
+                "missing required COM export {sym:?}"
+            );
+        }
         let proc_fn = GetProcAddress(hmod, s!("DllGetClassObject")).expect("DllGetClassObject");
         let dll_get_class_object: extern "system" fn(
             *const GUID,
@@ -56,25 +66,24 @@ fn main() {
         let byte_stream = MFCreateFile(
             MF_ACCESSMODE_READ,
             MF_OPENMODE_FAIL_IF_NOT_EXIST,
-            0,
+            MF_FILE_FLAGS(0),
             PCWSTR(aura_w.as_ptr()),
         )
         .expect("MFCreateFile");
 
-        // Synchronous wait via simple IMFAsyncCallback? Use BeginCreateObject with MFCreateAsyncResult callback!
         let max_b = bsh.GetMaxNumberOfBytesRequiredForResolution().expect("max bytes");
         assert!(max_b >= 8, "expected >= 8 bytes probe");
 
         let (tx, rx) = std::sync::mpsc::channel();
         let cb: windows::Win32::Media::MediaFoundation::IMFAsyncCallback =
             SyncCallback { tx }.into();
-        let mut cookie = None;
+        let mut cookie: Option<windows::core::IUnknown> = None;
         bsh.BeginCreateObject(
             Some(&byte_stream),
             PCWSTR(aura_w.as_ptr()),
             0,
             None,
-            &mut cookie,
+            Some(&mut cookie as *mut _),
             Some(&cb),
             None,
         )
@@ -91,22 +100,36 @@ fn main() {
         let dur_hns = pd.GetUINT64(&MF_PD_DURATION).expect("MF_PD_DURATION");
         assert!(dur_hns > 0, "duration must be > 0");
         let mut selected = windows::Win32::Foundation::BOOL(0);
-        let sd = pd.GetStreamDescriptorByIndex(0, &mut selected).expect("GetSD");
+        let mut sd_opt = None;
+        pd.GetStreamDescriptorByIndex(0, &mut selected, &mut sd_opt)
+            .expect("GetSD");
+        let sd = sd_opt.expect("stream descriptor");
         let mt = sd.GetMediaTypeHandler().unwrap().GetCurrentMediaType().unwrap();
         let sr = mt.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND).unwrap();
         println!("MF_SMOKE OK: sample_rate={sr} Hz, duration_hns={dur_hns}");
 
         source.Start(Some(&pd), ptr::null(), ptr::null()).expect("Start");
-        let ev1 = source.GetEvent(windows::Win32::Media::MediaFoundation::MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0)).expect("MENewStream");
+        let ev1 = source
+            .GetEvent(MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0))
+            .expect("MENewStream");
         assert_eq!(ev1.GetType().unwrap(), MENewStream.0 as u32);
-        let stream: IMFMediaStream = ev1.GetValue().unwrap().Anonymous.Anonymous.Anonymous.punkVal.as_ref().unwrap().cast().unwrap();
-        let ev2 = source.GetEvent(windows::Win32::Media::MediaFoundation::MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0)).expect("MESourceStarted");
+        let ev1_val = ev1.GetValue().expect("MENewStream value");
+        let stream_unk: windows::core::IUnknown =
+            (&ev1_val).try_into().expect("MENewStream IUnknown");
+        let stream: IMFMediaStream = stream_unk.cast().unwrap();
+        let ev2 = source
+            .GetEvent(MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0))
+            .expect("MESourceStarted");
         assert_eq!(ev2.GetType().unwrap(), MESourceStarted.0 as u32);
-        let ev3 = stream.GetEvent(windows::Win32::Media::MediaFoundation::MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0)).expect("MEStreamStarted");
+        let ev3 = stream
+            .GetEvent(MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0))
+            .expect("MEStreamStarted");
         assert_eq!(ev3.GetType().unwrap(), MEStreamStarted.0 as u32);
 
         stream.RequestSample(None).expect("RequestSample");
-        let ev4 = stream.GetEvent(windows::Win32::Media::MediaFoundation::MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0)).expect("MEMediaSample");
+        let ev4 = stream
+            .GetEvent(MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0))
+            .expect("MEMediaSample");
         assert_eq!(ev4.GetType().unwrap(), MEMediaSample.0 as u32);
         println!("MF_SMOKE PASS: Received decoded MEMediaSample from Windows Media Foundation!");
 
