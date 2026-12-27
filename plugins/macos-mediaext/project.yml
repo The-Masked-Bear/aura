@@ -1,0 +1,35 @@
+name: AuraMediaExtension
+options:
+  bundleIdPrefix: com.themaskedbear.aura
+  deploymentTarget:
+    macOS: "15.0"
+targets:
+  AuraMediaHost:
+    type: application
+    platform: macOS
+    sources:
+      - AuraMediaHost
+    info:
+      path: AuraMediaHost/Info.plist
+    dependencies:
+      - target: AuraFormatReader
+        embed: true
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.themaskedbear.aura.host
+      CODE_SIGN_STYLE: Automatic
+  AuraFormatReader:
+    type: extensionkit-extension
+    platform: macOS
+    sources:
+      - AuraFormatReader
+    entitlements:
+      path: AuraFormatReader/AuraFormatReader.entitlements
+    info:
+      path: AuraFormatReader/Info.plist
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.themaskedbear.aura.host.formatreader
+      SWIFT_OBJC_BRIDGING_HEADER: AuraFormatReader/AuraFormatReader-Bridging-Header.h
+      HEADER_SEARCH_PATHS: aura-c/include
+      LIBRARY_SEARCH_PATHS: aura-c/target/release
+      OTHER_LDFLAGS: -laura_c
+      CODE_SIGN_STYLE: Automatic

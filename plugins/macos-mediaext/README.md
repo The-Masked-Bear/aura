@@ -1,0 +1,25 @@
+# AURA macOS 15+ MediaExtension Format Reader (`AuraFormatReader.appex`)
+
+Uses Apple's official **macOS 15 Sequoia `MediaExtension.framework`** (`MEFormatReader`) backed by the zero-dependency pure-Rust static library `libaura_c.a`. Exposes uncompressed Linear PCM directly to **QuickTime Player, Finder Quick Look, Safari, and AVFoundation apps** (no second decoder extension required).
+
+## Honest macOS Compatibility
+- **QuickTime Player / Finder Quick Look / Safari / AVFoundation:** Supported on **macOS 15+** once signed with an Apple Developer Team ID provisioning profile and enabled in System Settings.
+- **Apple Music (`Music.app`):** Apple does **not** allow third-party `MediaExtension` format readers inside `Music.app`.
+- **Signing requirement:** Apple enforces the `com.apple.developer.mediaextension.formatreader` entitlement on an explicit App ID — CI builds and tests the Rust `libaura_c.a` static library, while building & signing the `.appex` host app requires Xcode 16+ on a Mac with your own Apple Developer Team ID.
+
+## Build & Enable on a Mac (macOS 15+ / Xcode 16+)
+```bash
+# 1. Build the zero-dependency Rust static library
+cargo build --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
+
+# 2. Generate Xcode project (install xcodegen via brew if needed)
+cd plugins/macos-mediaext && xcodegen generate
+
+# 3. Open AuraMediaExtension.xcodeproj in Xcode:
+#    - Set your Apple Developer Team on both targets
+#    - Enable the "Media Extension Format Reader" capability on AuraFormatReader
+#    - Build & Run AuraMediaHost.app
+
+# 4. Turn it ON in macOS:
+#    System Settings → General → Login Items & Extensions → Media Extensions → AURA Format Reader
+```

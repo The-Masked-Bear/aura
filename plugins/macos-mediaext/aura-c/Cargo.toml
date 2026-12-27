@@ -1,0 +1,13 @@
+[package]
+name = "aura-c"
+version = "0.2.2"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Zero-dependency C-ABI static library wrapping aura-audio for macOS MediaExtension (MEFormatReader)."
+
+[lib]
+name = "aura_c"
+crate-type = ["staticlib"]
+
+[dependencies]
+aura = { package = "aura-audio", path = "../../.." }

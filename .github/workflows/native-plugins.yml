@@ -1,0 +1,96 @@
+name: Native OS Media Plugins
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "plugins/**"
+      - "src/**"
+      - ".github/workflows/native-plugins.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "plugins/**"
+      - "src/**"
+      - ".github/workflows/native-plugins.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-mf:
+    name: Windows Media Foundation DLL (aura_mf.dll)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build aura_mf.dll and mf_smoke.exe
+        run: cargo build --release --manifest-path plugins/windows-mf/Cargo.toml
+
+      - name: Run Media Foundation smoke test against real .aura file
+        shell: pwsh
+        run: |
+          .\plugins\windows-mf\target\release\mf_smoke.exe `
+            .\plugins\windows-mf\target\release\aura_mf.dll `
+            .\docs\orbital_horizon_fec.aura
+
+      - name: Package Windows Media Foundation installer zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist\windows-mf | Out-Null
+          Copy-Item plugins\windows-mf\target\release\aura_mf.dll dist\windows-mf\
+          Copy-Item plugins\windows-mf\install-aura-windows.ps1 dist\windows-mf\
+          Copy-Item plugins\windows-mf\uninstall-aura-windows.ps1 dist\windows-mf\
+          Copy-Item plugins\windows-mf\AppxManifest.xml dist\windows-mf\
+          Copy-Item plugins\windows-mf\README.md dist\windows-mf\
+          Compress-Archive -Path dist\windows-mf\* -DestinationPath aura-windows-mf-x64.zip -Force
+
+      - name: Upload Windows Media Foundation artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aura-windows-mf-x64
+          path: aura-windows-mf-x64.zip
+
+  macos-mediaext:
+    name: macOS 15 MediaExtension Static Lib & Swift Check
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test and build libaura_c.a
+        run: |
+          cargo test --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
+          cargo build --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
+
+      - name: Type-check Swift MediaExtension Format Reader
+        run: |
+          SDK=$(xcrun --show-sdk-path --sdk macosx)
+          swiftc -typecheck -sdk "$SDK" -target arm64-apple-macos15.0 \
+            -import-objc-header plugins/macos-mediaext/AuraFormatReader/AuraFormatReader-Bridging-Header.h \
+            -I plugins/macos-mediaext/aura-c/include \
+            plugins/macos-mediaext/AuraFormatReader/AuraFormatReaderExtension.swift
+
+      - name: Package macOS MediaExtension source + libaura_c.a
+        run: |
+          mkdir -p dist/macos-mediaext/lib
+          cp plugins/macos-mediaext/aura-c/target/release/libaura_c.a dist/macos-mediaext/lib/
+          cp plugins/macos-mediaext/aura-c/include/aura_c.h dist/macos-mediaext/
+          cp -r plugins/macos-mediaext/AuraFormatReader dist/macos-mediaext/
+          cp -r plugins/macos-mediaext/AuraMediaHost dist/macos-mediaext/
+          cp plugins/macos-mediaext/project.yml plugins/macos-mediaext/README.md dist/macos-mediaext/
+          tar -czf aura-macos-mediaext-arm64.tar.gz -C dist macos-mediaext
+
+      - name: Upload macOS MediaExtension artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aura-macos-mediaext-arm64
+          path: aura-macos-mediaext-arm64.tar.gz

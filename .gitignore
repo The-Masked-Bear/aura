@@ -21,3 +21,7 @@ Thumbs.db
 *.apk
 *.keystore
 *.jks
+
+# Native plugin build outputs
+/plugins/windows-mf/target/
+/plugins/macos-mediaext/aura-c/target/

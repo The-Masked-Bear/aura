@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Reference MSIX manifest template for distributing AURA as a Windows 11 Store/sideloaded
+  Media Foundation Extension (`uap4:MediaCodec`) usable by the modern Windows 11 Media Player app.
+  Replace Publisher, Version, and signing certificate before running `makeappx pack` + `signtool`.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap4="http://schemas.microsoft.com/appx/manifest/uap/windows10/4"
+  xmlns:wincap3="http://schemas.microsoft.com/appx/manifest/foundation/windows10/windowscapabilities/3"
+  IgnorableNamespaces="uap uap4 wincap3">
+  <Identity
+    Name="TheMaskedBear.AURAMediaExtension"
+    Publisher="CN=ReplaceWithYourTrustedCert"
+    Version="0.2.2.0"
+    ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>AURA Lossless Audio Extension</DisplayName>
+    <PublisherDisplayName>The-Masked-Bear</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Applications>
+    <Application Id="AuraCodecExt" Executable="AuraHostPlaceholder.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="AURA Lossless Audio Extension"
+        Description="Lossless .aura audio container and decoder extension for Media Foundation."
+        Square150x150Logo="Assets\Logo150.png"
+        Square44x44Logo="Assets\Logo44.png"
+        BackgroundColor="#FFDE59" />
+      <Extensions>
+        <uap4:Extension Category="windows.mediaCodec">
+          <uap4:MediaCodec
+            DisplayName="AURA Lossless Audio Decoder"
+            Description="Bit-exact pure-Rust AURA lossless audio decoder."
+            Category="audioDecoder"
+            wincap3:ActivatableClassId="AuraMf.AuraByteStreamHandler">
+            <uap4:MediaEncodingProperties>
+              <uap4:InputTypes>
+                <uap4:InputType SubType="41555241-0000-0010-8000-00AA00389B71" />
+              </uap4:InputTypes>
+              <uap4:OutputTypes>
+                <uap4:OutputType SubType="00000001-0000-0010-8000-00AA00389B71" />
+                <uap4:OutputType SubType="00000003-0000-0010-8000-00AA00389B71" />
+              </uap4:OutputTypes>
+            </uap4:MediaEncodingProperties>
+          </uap4:MediaCodec>
+        </uap4:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>
