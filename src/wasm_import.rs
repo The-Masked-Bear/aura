@@ -11,9 +11,12 @@
 //! accurately identified by magic bytes so the JS host can decode them via Web Audio API and
 //! wrap them into a genuine `.aura` container tagged honestly as `aura_source_lossless=false`.
 
-use crate::container::{Artwork, Metadata};
+use crate::container::{Artwork, Chapter, LyricLine, Metadata, RawMetaBlock};
 use crate::dsd::DsdBuffer;
 use crate::format::{AudioBuffer, ChannelLayout, SampleFormat};
+use crate::metadata::{
+    extract_metadata_with_sr, parse_flac_picture, parse_vorbis_comment_all, MetadataBundle,
+};
 use crate::wav::parse_wav;
 
 /// Maximum input bytes accepted into WASM memory.
@@ -69,13 +72,20 @@ pub enum ImportedAudio {
     Pcm {
         buffer: AudioBuffer,
         metadata: Metadata,
+        chapters: Vec<Chapter>,
+        lyrics: Vec<LyricLine>,
         artwork: Option<Artwork>,
+        raw_metadata: Vec<RawMetaBlock>,
         source_format: &'static str,
         source_label: String,
     },
     Dsd {
         buffer: DsdBuffer,
         metadata: Metadata,
+        chapters: Vec<Chapter>,
+        lyrics: Vec<LyricLine>,
+        artwork: Option<Artwork>,
+        raw_metadata: Vec<RawMetaBlock>,
         source_format: &'static str,
         source_label: String,
     },
@@ -163,6 +173,7 @@ pub fn import_lossless_bytes(bytes: &[u8]) -> Result<ImportedAudio, String> {
         SniffedFormat::Aura => Err("ALREADY_AURA".into()),
         SniffedFormat::Wav => {
             let buf = parse_wav(bytes)?;
+            let bundle = extract_metadata_with_sr(bytes, buf.sample_rate);
             let label = format!(
                 "WAV/RF64 {}-bit / {} Hz ({} ch)",
                 buf.format.bits_per_sample(),
@@ -171,14 +182,17 @@ pub fn import_lossless_bytes(bytes: &[u8]) -> Result<ImportedAudio, String> {
             );
             Ok(ImportedAudio::Pcm {
                 buffer: buf,
-                metadata: Metadata::default(),
-                artwork: None,
+                metadata: bundle.metadata,
+                chapters: bundle.chapters,
+                lyrics: bundle.lyrics,
+                artwork: bundle.artwork,
+                raw_metadata: bundle.raw_metadata,
                 source_format: "WAV",
                 source_label: label,
             })
         }
         SniffedFormat::Flac => {
-            let (buf, metadata, artwork, orig_bps) = decode_flac(bytes)?;
+            let (buf, bundle, orig_bps) = decode_flac(bytes)?;
             let label = if orig_bps == buf.format.bits_per_sample() {
                 format!(
                     "FLAC {}-bit / {} Hz ({} ch)",
@@ -197,14 +211,18 @@ pub fn import_lossless_bytes(bytes: &[u8]) -> Result<ImportedAudio, String> {
             };
             Ok(ImportedAudio::Pcm {
                 buffer: buf,
-                metadata,
-                artwork,
+                metadata: bundle.metadata,
+                chapters: bundle.chapters,
+                lyrics: bundle.lyrics,
+                artwork: bundle.artwork,
+                raw_metadata: bundle.raw_metadata,
                 source_format: "FLAC",
                 source_label: label,
             })
         }
         SniffedFormat::Aiff => {
             let (buf, orig_tag) = decode_aiff(bytes)?;
+            let bundle = extract_metadata_with_sr(bytes, buf.sample_rate);
             let label = format!(
                 "AIFF ({orig_tag}) {}-bit / {} Hz ({} ch)",
                 buf.format.bits_per_sample(),
@@ -213,14 +231,18 @@ pub fn import_lossless_bytes(bytes: &[u8]) -> Result<ImportedAudio, String> {
             );
             Ok(ImportedAudio::Pcm {
                 buffer: buf,
-                metadata: Metadata::default(),
-                artwork: None,
+                metadata: bundle.metadata,
+                chapters: bundle.chapters,
+                lyrics: bundle.lyrics,
+                artwork: bundle.artwork,
+                raw_metadata: bundle.raw_metadata,
                 source_format: "AIFF",
                 source_label: label,
             })
         }
         SniffedFormat::Au => {
             let buf = decode_au(bytes)?;
+            let bundle = extract_metadata_with_sr(bytes, buf.sample_rate);
             let label = format!(
                 "AU/SND {}-bit / {} Hz ({} ch)",
                 buf.format.bits_per_sample(),
@@ -229,14 +251,18 @@ pub fn import_lossless_bytes(bytes: &[u8]) -> Result<ImportedAudio, String> {
             );
             Ok(ImportedAudio::Pcm {
                 buffer: buf,
-                metadata: Metadata::default(),
-                artwork: None,
+                metadata: bundle.metadata,
+                chapters: bundle.chapters,
+                lyrics: bundle.lyrics,
+                artwork: bundle.artwork,
+                raw_metadata: bundle.raw_metadata,
                 source_format: "AU",
                 source_label: label,
             })
         }
         SniffedFormat::Dsf => {
             let buf = parse_dsf_bytes(bytes)?;
+            let bundle = extract_metadata_with_sr(bytes, buf.sample_rate);
             let rate = buf.sample_rate / 44_100;
             let label = format!(
                 "DSF DSD{rate} ({} Hz, {} ch 1-bit)",
@@ -245,13 +271,18 @@ pub fn import_lossless_bytes(bytes: &[u8]) -> Result<ImportedAudio, String> {
             );
             Ok(ImportedAudio::Dsd {
                 buffer: buf,
-                metadata: Metadata::default(),
+                metadata: bundle.metadata,
+                chapters: bundle.chapters,
+                lyrics: bundle.lyrics,
+                artwork: bundle.artwork,
+                raw_metadata: bundle.raw_metadata,
                 source_format: "DSF",
                 source_label: label,
             })
         }
         SniffedFormat::Dff => {
             let buf = decode_dff(bytes)?;
+            let bundle = extract_metadata_with_sr(bytes, buf.sample_rate);
             let rate = buf.sample_rate / 44_100;
             let label = format!(
                 "DSDIFF DSD{rate} ({} Hz, {} ch 1-bit)",
@@ -260,7 +291,11 @@ pub fn import_lossless_bytes(bytes: &[u8]) -> Result<ImportedAudio, String> {
             );
             Ok(ImportedAudio::Dsd {
                 buffer: buf,
-                metadata: Metadata::default(),
+                metadata: bundle.metadata,
+                chapters: bundle.chapters,
+                lyrics: bundle.lyrics,
+                artwork: bundle.artwork,
+                raw_metadata: bundle.raw_metadata,
                 source_format: "DSDIFF",
                 source_label: label,
             })
@@ -400,7 +435,8 @@ impl<'a> BitReader<'a> {
     }
 }
 
-fn decode_flac(bytes: &[u8]) -> Result<(AudioBuffer, Metadata, Option<Artwork>, u16), String> {
+fn decode_flac(bytes: &[u8]) -> Result<(AudioBuffer, MetadataBundle, u16), String> {
+    let orig_bytes = bytes;
     let base = skip_id3v2_offset(bytes);
     let bytes = bytes.get(base..).ok_or("Invalid FLAC offset after ID3v2")?;
     if bytes.len() < 42 || &bytes[0..4] != b"fLaC" {
@@ -412,8 +448,7 @@ fn decode_flac(bytes: &[u8]) -> Result<(AudioBuffer, Metadata, Option<Artwork>, 
     let mut bps = 0u16;
     let mut total_samples = 0u64;
     let mut streaminfo_seen = false;
-    let mut metadata = Metadata::default();
-    let mut artwork: Option<Artwork> = None;
+    let mut fallback_bundle = MetadataBundle::default();
 
     loop {
         if pos + 4 > bytes.len() {
@@ -450,9 +485,11 @@ fn decode_flac(bytes: &[u8]) -> Result<(AudioBuffer, Metadata, Option<Artwork>, 
                     | (blk[17] as u64);
                 streaminfo_seen = true;
             }
-            4 => parse_vorbis_comment(blk, &mut metadata),
-            6 if artwork.is_none() => {
-                artwork = parse_flac_picture(blk);
+            4 => parse_vorbis_comment_all(blk, &mut fallback_bundle, sample_rate),
+            6 => {
+                if let Some((ptype, art)) = parse_flac_picture(blk) {
+                    fallback_bundle.set_artwork(art, ptype == 3);
+                }
             }
             _ => {}
         }
@@ -468,6 +505,15 @@ fn decode_flac(bytes: &[u8]) -> Result<(AudioBuffer, Metadata, Option<Artwork>, 
     {
         return Err("Unsupported or invalid FLAC STREAMINFO parameters".into());
     }
+
+    let bundle = {
+        let extracted = extract_metadata_with_sr(orig_bytes, sample_rate);
+        if extracted.is_empty() {
+            fallback_bundle
+        } else {
+            extracted
+        }
+    };
 
     let (target_fmt, shift_left) = if bps <= 16 {
         (SampleFormat::Int16, 16 - bps)
@@ -497,6 +543,13 @@ fn decode_flac(bytes: &[u8]) -> Result<(AudioBuffer, Metadata, Option<Artwork>, 
     let mut br = BitReader::new(bytes, pos);
 
     while br.byte_pos() + 2 <= bytes.len() {
+        let bp = br.byte_pos();
+        if total_samples == 0 && decoded_frames > 0 {
+            let rem = &bytes[bp..];
+            if (rem.len() == 128 && rem.starts_with(b"TAG")) || rem.starts_with(b"APETAGEX") {
+                break;
+            }
+        }
         let sync = br.read_u64(14)?;
         if sync != 0x3FFE {
             return Err(format!(
@@ -636,7 +689,7 @@ fn decode_flac(bytes: &[u8]) -> Result<(AudioBuffer, Metadata, Option<Artwork>, 
 
     let layout = ChannelLayout::infer(channels as u16);
     let buf = AudioBuffer::new(sample_rate, target_fmt, layout, planar);
-    Ok((buf, metadata, artwork, bps))
+    Ok((buf, bundle, bps))
 }
 
 fn decode_flac_subframe(
@@ -785,63 +838,6 @@ fn decode_flac_residual(
     Ok(out)
 }
 
-fn parse_vorbis_comment(blk: &[u8], meta: &mut Metadata) {
-    if blk.len() < 8 {
-        return;
-    }
-    let vlen = u32::from_le_bytes(blk[0..4].try_into().unwrap()) as usize;
-    let mut pos = match 4usize.checked_add(vlen) {
-        Some(p) if p + 4 <= blk.len() => p,
-        _ => return,
-    };
-    let count = u32::from_le_bytes(blk[pos..pos + 4].try_into().unwrap()) as usize;
-    pos += 4;
-    for _ in 0..count.min(256) {
-        if pos + 4 > blk.len() {
-            break;
-        }
-        let len = u32::from_le_bytes(blk[pos..pos + 4].try_into().unwrap()) as usize;
-        pos += 4;
-        if pos.checked_add(len).map_or(true, |e| e > blk.len()) {
-            break;
-        }
-        if let Ok(s) = std::str::from_utf8(&blk[pos..pos + len]) {
-            if let Some((k, v)) = s.split_once('=') {
-                let kl = k.to_ascii_lowercase();
-                if matches!(
-                    kl.as_str(),
-                    "title" | "artist" | "album" | "date" | "genre" | "tracknumber"
-                ) {
-                    meta.set(&kl, v);
-                }
-            }
-        }
-        pos += len;
-    }
-}
-
-fn parse_flac_picture(blk: &[u8]) -> Option<Artwork> {
-    if blk.len() < 32 {
-        return None;
-    }
-    let mut pos = 4usize;
-    let mlen = u32::from_be_bytes(blk.get(pos..pos + 4)?.try_into().ok()?) as usize;
-    pos = pos.checked_add(4)?;
-    let mime = std::str::from_utf8(blk.get(pos..pos + mlen)?)
-        .ok()?
-        .to_string();
-    pos = pos.checked_add(mlen)?;
-    let dlen = u32::from_be_bytes(blk.get(pos..pos + 4)?.try_into().ok()?) as usize;
-    pos = pos.checked_add(4)?.checked_add(dlen)?.checked_add(16)?;
-    let ilen = u32::from_be_bytes(blk.get(pos..pos + 4)?.try_into().ok()?) as usize;
-    pos = pos.checked_add(4)?;
-    if ilen == 0 || ilen > 16 * 1024 * 1024 {
-        return None;
-    }
-    let bytes = blk.get(pos..pos + ilen)?.to_vec();
-    Some(Artwork { mime, bytes })
-}
-
 fn parse_f80_be(b: &[u8]) -> f64 {
     let sign = if (b[0] & 0x80) != 0 { -1.0 } else { 1.0 };
     let exp = (((b[0] & 0x7F) as i32) << 8) | (b[1] as i32);
@@ -912,9 +908,9 @@ fn decode_aiff(bytes: &[u8]) -> Result<(AudioBuffer, String), String> {
     }
     let data = ssnd.ok_or("AIFF missing SSND audio chunk")?;
     let (fmt, be) = match (&comp, bits) {
-        (b"NONE", 16) => (SampleFormat::Int16, true),
-        (b"NONE", 24) => (SampleFormat::Int24, true),
-        (b"NONE", 32) => (SampleFormat::Int32, true),
+        (b"NONE", 16) | (b"twos", 16) => (SampleFormat::Int16, true),
+        (b"NONE", 24) | (b"twos", 24) => (SampleFormat::Int24, true),
+        (b"NONE", 32) | (b"twos", 32) => (SampleFormat::Int32, true),
         (b"sowt", 16) => (SampleFormat::Int16, false),
         (b"sowt", 24) => (SampleFormat::Int24, false),
         (b"sowt", 32) => (SampleFormat::Int32, false),
@@ -1012,10 +1008,13 @@ fn decode_au(bytes: &[u8]) -> Result<AudioBuffer, String> {
     let end = if data_size == 0xFFFF_FFFF {
         bytes.len()
     } else {
-        data_offset
+        let e = data_offset
             .checked_add(data_size)
-            .ok_or("AU size overflow")?
-            .min(bytes.len())
+            .ok_or("AU size overflow")?;
+        if e > bytes.len() {
+            return Err("Truncated AU audio payload".into());
+        }
+        e
     };
     let data = &bytes[data_offset..end];
     let bps = fmt.bytes_per_sample();
@@ -1062,10 +1061,19 @@ fn parse_dsf_bytes(bytes: &[u8]) -> Result<DsdBuffer, String> {
     if bytes.len() < 92 || &bytes[0..4] != b"DSD " || &bytes[28..32] != b"fmt " {
         return Err("Invalid DSF header".into());
     }
+    let dsd_chunk_size = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
+    let total_file_size = u64::from_le_bytes(bytes[12..20].try_into().unwrap());
+    if dsd_chunk_size != 28 {
+        return Err("Invalid DSF DSD chunk size (expected 28)".into());
+    }
+    if total_file_size > bytes.len() as u64 {
+        return Err("Truncated DSF file".into());
+    }
+    let fmt_size_u64 = u64::from_le_bytes(bytes[32..40].try_into().unwrap());
     let fmt_ver = u32::from_le_bytes(bytes[40..44].try_into().unwrap());
     let fmt_id = u32::from_le_bytes(bytes[44..48].try_into().unwrap());
-    if fmt_ver != 1 || fmt_id != 0 {
-        return Err("Unsupported DSF format version".into());
+    if fmt_size_u64 != 52 || fmt_ver != 1 || fmt_id != 0 {
+        return Err("Unsupported or malformed DSF fmt chunk".into());
     }
     let ch_count = u32::from_le_bytes(bytes[52..56].try_into().unwrap()) as usize;
     let sample_rate = u32::from_le_bytes(bytes[56..60].try_into().unwrap());
@@ -1080,13 +1088,15 @@ fn parse_dsf_bytes(bytes: &[u8]) -> Result<DsdBuffer, String> {
     {
         return Err("Invalid DSF fmt parameters".into());
     }
-    let fmt_size = u64::from_le_bytes(bytes[32..40].try_into().unwrap()) as usize;
-    let d_off = 28usize.checked_add(fmt_size).ok_or("DSF offset overflow")?;
+    let d_off = 28usize + 52usize;
     if d_off + 12 > bytes.len() || &bytes[d_off..d_off + 4] != b"data" {
         return Err("Missing DSF data chunk".into());
     }
-    let data_bytes = u64::from_le_bytes(bytes[d_off + 4..d_off + 12].try_into().unwrap())
-        .saturating_sub(12) as usize;
+    let data_chunk_bytes = u64::from_le_bytes(bytes[d_off + 4..d_off + 12].try_into().unwrap());
+    if data_chunk_bytes < 12 {
+        return Err("Invalid DSF data chunk size (< 12)".into());
+    }
+    let data_bytes = usize::try_from(data_chunk_bytes - 12).map_err(|_| "DSF data overflow")?;
     let audio_start = d_off + 12;
     if audio_start
         .checked_add(data_bytes)
@@ -1094,7 +1104,7 @@ fn parse_dsf_bytes(bytes: &[u8]) -> Result<DsdBuffer, String> {
     {
         return Err("Truncated DSF audio data".into());
     }
-    let ch_len = total_bits.div_ceil(8) as usize;
+    let ch_len = usize::try_from(total_bits.div_ceil(8)).map_err(|_| "DSF length overflow")?;
     let out_bytes = ch_count.checked_mul(ch_len).ok_or("DSF output overflow")?;
     if out_bytes > MAX_DECODED_BYTES {
         return Err("DSF exceeds memory limit".into());
@@ -1102,7 +1112,16 @@ fn parse_dsf_bytes(bytes: &[u8]) -> Result<DsdBuffer, String> {
     let stride = block_size
         .checked_mul(ch_count)
         .ok_or("DSF block stride overflow")?;
+    if data_bytes % stride != 0 {
+        return Err("Truncated or misaligned DSF final channel block".into());
+    }
     let blocks = data_bytes / stride;
+    let max_ch_bytes = blocks
+        .checked_mul(block_size)
+        .ok_or("DSF channel length overflow")?;
+    if ch_len > max_ch_bytes {
+        return Err("DSF sample count exceeds available data blocks".into());
+    }
     let mut channels = vec![vec![0u8; ch_len]; ch_count];
     for b in 0..blocks {
         for (c, ch_buf) in channels.iter_mut().enumerate().take(ch_count) {

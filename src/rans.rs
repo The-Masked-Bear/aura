@@ -415,7 +415,8 @@ pub fn decode_residuals(data: &[u8], count: usize) -> Result<Vec<i64>, &'static 
 
     match mode {
         ENTROPY_RAW_LE => {
-            if body.len() != count * 8 {
+            let expected = count.checked_mul(8).ok_or("raw residual size overflow")?;
+            if body.len() != expected {
                 return Err("raw residual length mismatch");
             }
             let mut out = Vec::with_capacity(count);
@@ -439,7 +440,12 @@ pub fn decode_residuals(data: &[u8], count: usize) -> Result<Vec<i64>, &'static 
 
             let mut tables = Vec::with_capacity(num_ctx);
             for _ in 0..num_ctx {
-                let present = read_varint(body, &mut pos)? as usize;
+                let present_u64 = read_varint(body, &mut pos)?;
+                let present =
+                    usize::try_from(present_u64).map_err(|_| "rANS symbol count overflow")?;
+                if present > MAX_SYMS {
+                    return Err("rANS symbol count exceeds alphabet size");
+                }
                 let mut freqs = [0u16; MAX_SYMS];
                 let mut cum = [0u16; MAX_SYMS];
                 if present == 0 {
@@ -470,14 +476,20 @@ pub fn decode_residuals(data: &[u8], count: usize) -> Result<Vec<i64>, &'static 
                     let mut acc: u32 = 0;
                     let mut slot_to_sym = vec![0u8; PROB_SCALE as usize];
                     for _ in 0..present {
-                        let delta = read_varint(body, &mut pos)? as usize;
+                        let delta_u64 = read_varint(body, &mut pos)?;
+                        let delta =
+                            usize::try_from(delta_u64).map_err(|_| "rANS sym delta overflow")?;
                         let freq_m1 = read_varint(body, &mut pos)?;
                         sym_idx = sym_idx.checked_add(delta).ok_or("rANS sym overflow")?;
                         if sym_idx >= MAX_SYMS {
                             return Err("rANS symbol out of range");
                         }
-                        let freq = (freq_m1 + 1) as u32;
-                        if freq == 0 || acc + freq > PROB_SCALE {
+                        let freq_u64 = freq_m1.checked_add(1).ok_or("rANS frequency overflow")?;
+                        if freq_u64 == 0 || freq_u64 > PROB_SCALE as u64 {
+                            return Err("invalid rANS frequency value");
+                        }
+                        let freq = freq_u64 as u32;
+                        if acc + freq > PROB_SCALE {
                             return Err("invalid rANS frequency sum");
                         }
                         freqs[sym_idx] = freq as u16;
@@ -500,18 +512,26 @@ pub fn decode_residuals(data: &[u8], count: usize) -> Result<Vec<i64>, &'static 
                 }
             }
 
-            let rans_len = read_varint(body, &mut pos)? as usize;
-            if rans_len < 4 || pos + rans_len > body.len() {
+            let rans_len = usize::try_from(read_varint(body, &mut pos)?)
+                .map_err(|_| "rANS length overflow")?;
+            let rans_end = pos
+                .checked_add(rans_len)
+                .ok_or("rANS stream offset overflow")?;
+            if rans_len < 4 || rans_end > body.len() {
                 return Err("truncated rANS stream");
             }
-            let rans_data = &body[pos..pos + rans_len];
-            pos += rans_len;
+            let rans_data = &body[pos..rans_end];
+            pos = rans_end;
 
-            let raw_len = read_varint(body, &mut pos)? as usize;
-            if pos + raw_len > body.len() {
+            let raw_len = usize::try_from(read_varint(body, &mut pos)?)
+                .map_err(|_| "rANS raw bypass length overflow")?;
+            let raw_end = pos
+                .checked_add(raw_len)
+                .ok_or("rANS raw bypass offset overflow")?;
+            if raw_end > body.len() {
                 return Err("truncated rANS raw bypass lane");
             }
-            let raw_data = &body[pos..pos + raw_len];
+            let raw_data = &body[pos..raw_end];
             let mut raw_br = BitReader::new(raw_data);
 
             let mut rpos = 0usize;
@@ -579,7 +599,11 @@ pub fn decode_residuals(data: &[u8], count: usize) -> Result<Vec<i64>, &'static 
                     for _ in 0..plen {
                         let q = br.read_unary_zeros()?;
                         let r = if k > 0 { br.read_bits(k)? } else { 0 };
-                        let u = (q << k) | r;
+                        let shifted = q.checked_shl(k).ok_or("Rice quotient shift overflow")?;
+                        if (shifted >> k) != q {
+                            return Err("Rice quotient overflow");
+                        }
+                        let u = shifted | r;
                         out.push(zigzag_decode(u));
                     }
                 } else {

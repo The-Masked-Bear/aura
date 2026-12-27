@@ -3,6 +3,25 @@
 All notable changes to AURA are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] — 2026-12-27
+
+Zero-loss metadata preservation (`XMET`), deep audit bug fixes across Rust/WASM/website/extension, and full codec decoder hardening:
+
+### Added
+- **Zero-dependency lossless metadata engine (`src/metadata.rs`):** Extracts structured `META` tags (all keys, multi-value join `" / "`, no 256-comment/6-key caps), cover art (`ARTW`, preferring Front Cover `type == 3`), chapters (`CHAP`), synced lyrics (`LYRC`), and verbatim original raw metadata container blocks (`XMET` schema v1) across **WAV/RF64** (`LIST INFO`/`adtl`, `bext`, `iXML`, `axml`, `cue `, `id3 `, `WAVE_FORMAT_EXTENSIBLE` channel mask/valid bits, and unknown chunks), **FLAC** (`ID3v2`, `VORBIS_COMMENT`, all `PICTURE` blocks, `CUESHEET`, `APPLICATION`, unknown blocks, trailing `ID3v1`/`APEv2`), **AIFF/AIFC** (`NAME`/`AUTH`/`(c) `/`ANNO`/`COMT`/`MARK`/`ID3 `), **AU/SND** annotation, **DSF** (`ID3v2`), **DSDIFF `.dff`** (`COMT`/`DIIN`/`ID3 `), **MP3** (`ID3v2.2/2.3/2.4`, `ID3v1/v1.1`, `APEv2`), **MP4/M4A/ALAC** (`moov/udta/meta/ilst`, `----`, `covr`, `chpl`), **Ogg** (multi-page `OpusTags`, `VorbisComment`, `OggFLAC`, `METADATA_BLOCK_PICTURE`), **WebM/Matroska** (`Info`, `Tags`, `Attachments`, `Chapters`), and **WMA/ASF** (`ContentDescription`, `ExtendedContentDescription`, `WM/Picture`).
+- **`XMET` chunk & `DSD1` full metadata support (`src/container.rs`, `docs/SPEC.md`):** Added `RawMetaBlock`, `encode_raw_metadata`/`decode_raw_metadata` (capped at `1024` blocks and `64 MiB` WASM / `128 MiB` native), `DsdExtras`, `encode_dsd_aura_full`, and `decode_dsd_aura_full` (preserving `META`, `CHAP`, `LYRC`, `ARTW`, and `XMET` in `DSD1` containers).
+- **WASM, CLI, website & extension metadata inspector (`src/wasm.rs`, `src/main.rs`, `docs/`, `extension/`):** Added `aura_extract_metadata_bundle`, `aura_encode_pcm_f32_with_meta`, and `aura_extract_raw_meta_block` exports (keeps peak WASM RAM minimal by extracting metadata before Web Audio PCM allocation); updated `aura_inspect_json` (PCM & DSD1) to expose `tags`, `rawMetadata`, `rawMetadataBytes`, and `artworkBytes`; added cover art, full `META` tag table, chapters, synced lyrics, and one-click **Download Raw** `XMET` buttons in both the website (`#wb-play`) and MV3 extension (`v1.1.0`, `player.html`). CLI `aura encode` and `aura dsd-encode` now preserve original WAV/DSF metadata automatically; `aura info` displays `Artwork` and `XMET` blocks.
+- **DSD1 cryptographic signing & re-signing:** Enabled `ASIG` ECDSA-P256 signing and re-signing on `DSD1` containers (no `SEEK` chunk).
+
+### Fixed
+- **Embedded tag overwrite bug (`docs/aura-engine.js`):** Stopped passing filename-parsed `title`/`artist` (including `"Unknown"`) as overrides that wiped real embedded FLAC/WAV/MP3 tags.
+- **Decoder hardening (`src/rans.rs`, `src/float_lift.rs`, `src/fec.rs`, `src/wasm_import.rs`):** Added checked arithmetic and allocation bounds across `unlift_f32`/`unlift_f64`, `decode_residuals` (raw length, Rice shift overflow, hybrid frequencies), and `FecStripe::decode` (trailing byte rejection); fixed `decode_flac` trailing `ID3v1`/`APEv2` when `total_samples == 0`, strict `parse_dsf_bytes` chunk/stride/block checks, AIFF `twos` support, and AU EOF truncation validation.
+- **Signature & WASM fixes (`src/wasm.rs`, `docs/aura-crypto.js`):** `scan_asig_and_payload_hash` now selects the first `ASIG` chunk; `aura_attach_signature` allows re-signing `DSD1` containers; `aura_decode_spatial_f32` checks `u32::try_from(frames)`; `verifySignature` verifies `sampleRate`, `totalFrames`, and `sourceFormat` against inspected container fields (keeping `v: 1` canonical JSON backwards-compatible).
+- **Website & extension bugs (`docs/index.html`, `docs/sw.js`, `extension/player.js`):** Isolated `#wb-play` from top procedural studio `PEAKS`/`DURATION`; fixed `wasmPauseOffset` in `tick()`; clamped `< 0.01s` start offset in playback; cleared stale UI/state on errors; used `BigInt` chunk-size bounds in `detectFparCount`/`wasmCorruptBtn` and disabled `wbVerRepair`/`btnRepairVer` when no `FPAR` chunk exists; refreshed `wsChunks`/`wsRatio` after signing; stripped only known audio extensions when renaming to `.aura`; wrapped `decodeCurrentAudio` and `chrome.runtime.sendMessage({ type: "NOTIFY" })` in `try/catch`; guarded `playMode`/`btnResetHead`/`btnSignCurrent` on `verified`; bumped `docs/sw.js` to `aura-pwa-v2`.
+
+### Tests
+- `20/20` unit tests (including 4 new `src/metadata.rs` parser/round-trip tests) and `33/33` integration tests (including `v03_` `XMET` PCM/`FPAR` repair/stream verify, `DSD1` full extras, hardening regressions, and `MetadataBundle` WAV tests), plus end-to-end Node.js smoke tests against the compiled `625,842`-byte (`611 KB`) `docs/aura_decoder.wasm`.
+
 ## [0.2.2] — 2026-12-23
 
 Hard-recheck remediation release closing all 10 findings (`R-01`–`R-10`) from the v0.2.1 full hard recheck:

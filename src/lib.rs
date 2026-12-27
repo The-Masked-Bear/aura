@@ -11,6 +11,7 @@ pub mod fec;
 pub mod float_lift;
 pub mod format;
 pub mod hrtf;
+pub mod metadata;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod osc;
 pub mod rans;

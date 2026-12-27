@@ -1,12 +1,14 @@
-//! AURA v0.2 CLI — multi-threaded lossless encode, streaming I/O, Reed-Solomon self-healing,
-//! DSD1-bit packing, FFT HRIR + OSC head-tracked 3D rendering, playback, and FLAC/WavPack benchmarks.
+//! AURA CLI — multi-threaded lossless encode, streaming I/O, Reed-Solomon self-healing,
+//! DSD1-bit packing, lossless metadata preservation, FFT HRIR + OSC head-tracked 3D rendering,
+//! playback, and FLAC/WavPack benchmarks.
 
 use aura::blake3;
 use aura::codec::CompressionLevel;
 use aura::container::{
-    decode_aura, decode_dsd_aura, encode_dsd_aura, encode_wav_to_aura_stream_with_meta,
-    read_aura_file, read_seek_slice, repair_aura_bytes, validate_block_size, verify_aura_stream,
-    write_aura_file_opts, AuraDocument, EncodeOptions, Metadata,
+    decode_aura, decode_dsd_aura, encode_dsd_aura, encode_dsd_aura_full,
+    encode_wav_to_aura_stream_with_meta, read_aura_file, read_seek_slice, repair_aura_bytes,
+    validate_block_size, verify_aura_stream, write_aura_file_opts, AuraDocument, DsdExtras,
+    EncodeOptions, Metadata,
 };
 use aura::demo::{
     generate_float32_hot_master, generate_immersive_demo_scene, generate_music_stereo,
@@ -16,9 +18,10 @@ use aura::dsd::{generate_demo_dsd64, read_dsf, write_dsf};
 use aura::fec::parse_parity_spec;
 use aura::format::{AudioBuffer, SampleFormat};
 use aura::hrtf::HrirBank;
+use aura::metadata::extract_metadata_with_sr;
 use aura::osc::{HeadPose, OscTracker};
 use aura::spatial::{render_document, render_document_live, RenderOptions, RenderTarget};
-use aura::wav::{encode_wav_header, read_wav, write_wav};
+use aura::wav::{encode_wav_header, parse_wav, write_wav};
 use std::collections::HashMap;
 use std::env;
 use std::fs;
@@ -30,7 +33,7 @@ use std::time::Instant;
 
 fn print_usage() {
     eprintln!(
-        r#"AURA v0.2.2 (Bitstream v1.1) — Zero-Compromise Pure Lossless Audio Codec & 3D Container
+        r#"AURA v{} (Bitstream v1.1) — Zero-Compromise Pure Lossless Audio Codec & 3D Container
 
 USAGE:
   aura encode <in.wav> <out.aura> [--level fast|default|max] [--block-size N] [--threads N]
@@ -51,7 +54,8 @@ USAGE:
             [--fft-hrtf] [--hrtf path.ahri] [--head-pose yaw,pitch,roll]
             [--osc-bind 127.0.0.1:9000] [--stdout]
   aura bench [--duration SECS] [--level default|max] [--block-size N]
-"#
+"#,
+        env!("CARGO_PKG_VERSION")
     );
 }
 
@@ -153,7 +157,13 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
-    let buf = read_wav(input)?;
+    let raw_file =
+        fs::read(input).map_err(|e| format!("failed to read {}: {e}", input.display()))?;
+    let buf = parse_wav(&raw_file)?;
+    let mut bundle = extract_metadata_with_sr(&raw_file, buf.sample_rate);
+    for (k, v) in meta.tags {
+        bundle.metadata.set(k, v);
+    }
     let raw_bytes = buf.raw_pcm_bytes_len();
     let sr = buf.sample_rate;
     let fmt = buf.format;
@@ -162,7 +172,11 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
     let dur = buf.duration_secs();
 
     let mut doc = AuraDocument::from_single_buffer(buf, block_size);
-    doc.metadata = meta;
+    doc.metadata = bundle.metadata;
+    doc.chapters = bundle.chapters;
+    doc.lyrics = bundle.lyrics;
+    doc.artwork = bundle.artwork;
+    doc.raw_metadata = bundle.raw_metadata;
     let out_bytes = write_aura_file_opts(output, &mut doc, &opts)?;
     let dt = t0.elapsed().as_secs_f64();
     let ratio = (out_bytes as f64 / raw_bytes.max(1) as f64) * 100.0;
@@ -485,6 +499,20 @@ fn cmd_info(args: &[String]) -> Result<(), String> {
             );
         }
     }
+    if let Some(ref art) = idx.artwork {
+        println!("\nArtwork: {} ({} bytes)", art.mime, art.bytes.len());
+    }
+    if !idx.raw_metadata.is_empty() {
+        let total: usize = idx.raw_metadata.iter().map(|b| b.bytes.len()).sum();
+        println!(
+            "\nPreserved Raw Metadata Blocks (XMET: {} blocks, {} bytes):",
+            idx.raw_metadata.len(),
+            total
+        );
+        for b in &idx.raw_metadata {
+            println!("  - {} ({} bytes)", b.kind, b.bytes.len());
+        }
+    }
     if let Some(ref peaks) = idx.peaks {
         println!(
             "\nWaveform Peaks: {} bins ({} samples/bin)",
@@ -523,20 +551,33 @@ fn cmd_dsd_encode(args: &[String]) -> Result<(), String> {
     if args.len() < 2 {
         return Err("usage: aura dsd-encode <in.dsf> <out.aura>".into());
     }
-    let dsd = read_dsf(Path::new(&args[0]))?;
+    let in_path = Path::new(&args[0]);
+    let dsd = read_dsf(in_path)?;
+    let mut bundle = fs::read(in_path)
+        .ok()
+        .map(|b| extract_metadata_with_sr(&b, dsd.sample_rate))
+        .unwrap_or_default();
+    bundle.metadata.set("format", dsd.name());
     let raw = dsd.raw_bytes_len();
-    let mut meta = Metadata::default();
-    meta.set("format", dsd.name());
-    let enc = encode_dsd_aura(&dsd, &meta);
+    let extras = DsdExtras {
+        metadata: bundle.metadata,
+        chapters: bundle.chapters,
+        lyrics: bundle.lyrics,
+        artwork: bundle.artwork,
+        raw_metadata: bundle.raw_metadata,
+    };
+    let enc = encode_dsd_aura_full(&dsd, &extras);
     fs::write(&args[1], &enc).map_err(|e| e.to_string())?;
     println!(
-        "Packed {} {} -> {} ({} raw -> {} bytes, {:.2}%)",
+        "Packed {} {} -> {} ({} raw -> {} bytes, {:.2}%, {} tags, {} XMET blocks)",
         dsd.name(),
         args[0],
         args[1],
         raw,
         enc.len(),
-        (enc.len() as f64 / raw.max(1) as f64) * 100.0
+        (enc.len() as f64 / raw.max(1) as f64) * 100.0,
+        extras.metadata.tags.len(),
+        extras.raw_metadata.len()
     );
     Ok(())
 }

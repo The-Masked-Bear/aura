@@ -79,13 +79,20 @@
     return withInput(ex, u8, fn);
   }
 
+  const KNOWN_AUDIO_EXT_RE =
+    /\.(aura|flac|wav|rf64|aiff?|aifc|au|snd|dsf|dff|mp3|m4a|m4b|mp4|aac|ogg|oga|opus|webm|mkv|wma|asf|alac)$/i;
+
+  function stripAudioExt(filename) {
+    const base = String(filename || "track").replace(/^.*[\\/]/, "");
+    return base.replace(KNOWN_AUDIO_EXT_RE, "") || "track";
+  }
+
   function parseTitleArtistFromName(filename) {
-    let base = String(filename || "Untitled").replace(/^.*[\\/]/, "");
-    base = base.replace(/\.(aura|flac|wav|rf64|aiff?|aifc|au|snd|dsf|dff|mp3|m4a|aac|ogg|opus|webm|wma)$/i, "");
+    let base = stripAudioExt(filename);
     base = base.replace(/[_]+/g, " ").trim() || "Untitled";
     const m = base.match(/^(.+?)\s+-\s+(.+)$/);
     if (m) return { artist: m[1].trim(), title: m[2].trim() };
-    return { artist: "Unknown", title: base };
+    return { artist: "", title: base };
   }
 
   async function sniff(bytes, wasmUrl) {
@@ -118,6 +125,20 @@
     const mime = dec.decode(raw.subarray(4, 4 + mimeLen)) || "image/jpeg";
     const imgBytes = raw.subarray(4 + mimeLen);
     return new Blob([imgBytes], { type: mime });
+  }
+
+  async function extractRawMetaBlock(bytes, index, wasmUrl) {
+    const ex = (await ensureWasm(wasmUrl)).exports;
+    const raw = withInput(ex, bytes, (p, l) =>
+      unpackBytes(ex, ex.aura_extract_raw_meta_block(p, l, index >>> 0))
+    );
+    if (!raw || raw.length < 4) return null;
+    const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+    const kindLen = dv.getUint32(0, true);
+    if (4 + kindLen > raw.length) return null;
+    const kind = dec.decode(raw.subarray(4, 4 + kindLen)) || "meta";
+    const payload = raw.subarray(4 + kindLen);
+    return { kind, bytes: payload };
   }
 
   async function attachSignature(auraBytes, sigObj, wasmUrl) {
@@ -159,8 +180,8 @@
 
   /**
    * Convert ANY supported music file (lossless bit-exact in Rust WASM, or lossy via Web Audio)
-   * into a genuine `.aura` container, optionally adding `FPAR` Reed-Solomon self-healing parity
-   * and an embedded ECDSA-P256 cryptographic `ASIG` authenticity signature.
+   * into a genuine `.aura` container while preserving ALL embedded metadata, artwork, chapters,
+   * lyrics, and verbatim original metadata blocks (`XMET`).
    */
   async function convertToAura(inputBytes, opts = {}) {
     const wasmUrl = opts.wasmUrl;
@@ -184,9 +205,9 @@
       };
     }
 
-    const parsed = parseTitleArtistFromName(opts.fileName);
-    const title = (opts.title !== undefined && opts.title !== "" ? opts.title : parsed.title).trim();
-    const artist = (opts.artist !== undefined && opts.artist !== "" ? opts.artist : parsed.artist).trim();
+    // Only pass explicit user overrides into WASM so embedded title/artist tags are NEVER overwritten.
+    const explicitTitle = opts.title !== undefined ? String(opts.title).trim() : "";
+    const explicitArtist = opts.artist !== undefined ? String(opts.artist).trim() : "";
     const levelCode = Number.isInteger(opts.levelCode) ? opts.levelCode : 1;
     const withFec = opts.withFec ? 1 : 0;
     const origin = opts.origin || "direct-encode";
@@ -198,8 +219,8 @@
     if (sniffed.isNativeLossless) {
       sourceLossless = true;
       auraBytes = withInput(ex, u8, (p, l) =>
-        withStr(ex, title, (tp, tl) =>
-          withStr(ex, artist, (ap, al) =>
+        withStr(ex, explicitTitle, (tp, tl) =>
+          withStr(ex, explicitArtist, (ap, al) =>
             withStr(ex, origin, (op, ol) =>
               unpackBytes(ex, ex.aura_convert_lossless(p, l, tp, tl, ap, al, levelCode, withFec, op, ol))
             )
@@ -210,7 +231,7 @@
         throw new Error(readLastError(ex));
       }
     } else {
-      // Decode MP3/AAC/M4A/OGG/Opus/WebM via Web Audio API and wrap losslessly into Float32 AURA.
+      // Decode MP3/AAC/M4A/OGG/Opus/WebM/WMA via Web Audio API, preserving ALL original tags/art/XMET.
       const ctx = getAudioContext();
       const copyBuf = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
       let audioBuf;
@@ -221,32 +242,41 @@
           `Cannot decode "${sniffed.format}" audio in this browser (${err && err.message ? err.message : err}).`
         );
       }
+      // Extract the complete MetadataBundle from the original bytes with decoded sample rate
+      // BEFORE allocating the f32 PCM buffer in WASM memory, keeping peak WASM RAM minimal.
+      const metaBundle = withInput(ex, u8, (p, l) =>
+        unpackBytes(ex, ex.aura_extract_metadata_bundle(p, l, audioBuf.sampleRate >>> 0))
+      );
       const interleaved = interleaveAudioBuffer(audioBuf);
       sourceFormat = sniffed.format === "UNKNOWN" ? "AUDIO" : sniffed.format;
       sourceLossless = false;
       auraBytes = withInput(ex, interleaved.bytes, (pp, pl) =>
-        withStr(ex, title, (tp, tl) =>
-          withStr(ex, artist, (ap, al) =>
-            withStr(ex, sourceFormat, (sfp, sfl) =>
-              withStr(ex, origin, (op, ol) =>
-                unpackBytes(
-                  ex,
-                  ex.aura_encode_pcm_f32(
-                    pp,
-                    pl,
-                    interleaved.sampleRate,
-                    interleaved.channels,
-                    tp,
-                    tl,
-                    ap,
-                    al,
-                    sfp,
-                    sfl,
-                    0,
-                    levelCode,
-                    withFec,
-                    op,
-                    ol
+        withInput(ex, metaBundle || new Uint8Array(0), (mp, ml) =>
+          withStr(ex, explicitTitle, (tp, tl) =>
+            withStr(ex, explicitArtist, (ap, al) =>
+              withStr(ex, sourceFormat, (sfp, sfl) =>
+                withStr(ex, origin, (op, ol) =>
+                  unpackBytes(
+                    ex,
+                    ex.aura_encode_pcm_f32_with_meta(
+                      pp,
+                      pl,
+                      interleaved.sampleRate,
+                      interleaved.channels,
+                      tp,
+                      tl,
+                      ap,
+                      al,
+                      sfp,
+                      sfl,
+                      0,
+                      levelCode,
+                      withFec,
+                      op,
+                      ol,
+                      metaBundle && metaBundle.length ? mp : 0,
+                      metaBundle ? ml : 0
+                    )
                   )
                 )
               )
@@ -257,9 +287,11 @@
       if (!auraBytes) throw new Error(readLastError(ex));
     }
 
-    // Attach real ECDSA-P256 cryptographic signature bound to masterBlake3 + payloadBlake3.
     let info = await inspect(auraBytes, wasmUrl);
-    if (opts.sign !== false && root.AuraCrypto && !info.isDsd) {
+
+    // Attach real ECDSA-P256 cryptographic signature bound to masterBlake3 + payloadBlake3
+    // (works for both PCM/spatial and DSD1 containers).
+    if (opts.sign !== false && root.AuraCrypto && info.verified) {
       const sigObj = await root.AuraCrypto.createSignatureRecord(info, {
         signerName: opts.signerName,
         sourceFormat: info.sourceFormat || sourceFormat,
@@ -323,12 +355,11 @@
   }
 
   /**
-   * Sign an existing unsigned or re-signed genuine `.aura` file with this device's ECDSA key.
+   * Sign an existing unsigned or re-signed genuine `.aura` file (PCM or DSD1) with this device's ECDSA key.
    */
   async function signAuraBytes(auraBytes, opts = {}) {
     const info = await inspect(auraBytes, opts.wasmUrl);
     if (!info.verified) throw new Error("Refusing to sign a corrupted AURA container.");
-    if (info.isDsd) throw new Error("DSD1 container signing is not enabled in browser WASM yet.");
     const sigObj = await root.AuraCrypto.createSignatureRecord(info, {
       signerName: opts.signerName,
       origin: opts.origin || info.origin || "signed-by-creator",
@@ -431,6 +462,24 @@
     return `${m}:${String(rem).padStart(2, "0")}`;
   }
 
+  function metadataSummary(info) {
+    if (!info) return "";
+    const tagCount = info.tags ? Object.keys(info.tags).length : 0;
+    const rawCount = Array.isArray(info.rawMetadata) ? info.rawMetadata.length : 0;
+    const parts = [`${tagCount} tag${tagCount === 1 ? "" : "s"}`];
+    if (info.hasArtwork) parts.push(`cover art (${formatBytes(info.artworkBytes || 0)})`);
+    if (Array.isArray(info.chapters) && info.chapters.length) {
+      parts.push(`${info.chapters.length} chapter${info.chapters.length === 1 ? "" : "s"}`);
+    }
+    if (Array.isArray(info.lyrics) && info.lyrics.length) {
+      parts.push(`${info.lyrics.length} synced lyric line${info.lyrics.length === 1 ? "" : "s"}`);
+    }
+    if (rawCount > 0) {
+      parts.push(`${rawCount} raw XMET block${rawCount === 1 ? "" : "s"} (${formatBytes(info.rawMetadataBytes || 0)})`);
+    }
+    return parts.join(" · ");
+  }
+
   function triggerDownload(bytes, filename, mime = "application/octet-stream") {
     const blob = new Blob([bytes], { type: mime });
     const url = URL.createObjectURL(blob);
@@ -450,13 +499,16 @@
     blake3Hex,
     inspect,
     extractArtworkBlob,
+    extractRawMetaBlock,
     attachSignature,
     repair,
     convertToAura,
     decodeToAudioBuffer,
     signAuraBytes,
     scanAndConvertDirectory,
+    stripAudioExt,
     parseTitleArtistFromName,
+    metadataSummary,
     formatBytes,
     formatTime,
     triggerDownload,

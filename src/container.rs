@@ -225,7 +225,7 @@ impl Metadata {
         self.tags.get(key).map(String::as_str)
     }
 
-    fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         write_varint(&mut out, self.tags.len() as u64);
         for (k, v) in &self.tags {
@@ -235,7 +235,7 @@ impl Metadata {
         out
     }
 
-    fn decode(data: &[u8]) -> Result<Self, &'static str> {
+    pub(crate) fn decode(data: &[u8]) -> Result<Self, &'static str> {
         let mut pos = 0;
         let raw_count = read_varint(data, &mut pos)?;
         let count = checked_count(raw_count, data.len() - pos, 2, MAX_ITEMS)?;
@@ -430,10 +430,104 @@ pub struct LyricLine {
     pub text: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Artwork {
     pub mime: String,
     pub bytes: Vec<u8>,
+}
+
+/// Verbatim raw metadata container block preserved inside an `XMET` chunk
+/// (e.g. `ID3v2`, `ID3v1`, `APEv2`, `FLAC:VORBIS_COMMENT`, `FLAC:PICTURE`, `FLAC:CUESHEET`,
+/// `WAV:bext`, `WAV:iXML`, `WAV:LIST`, `AIFF:COMT`, `MP4:meta`, `OGG:OpusTags`, etc.).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawMetaBlock {
+    pub kind: String,
+    pub bytes: Vec<u8>,
+}
+
+pub const MAX_RAW_META_BLOCKS: usize = 1024;
+pub const MAX_RAW_META_TOTAL_BYTES: usize = if cfg!(target_arch = "wasm32") {
+    64 * 1024 * 1024
+} else {
+    128 * 1024 * 1024
+};
+
+pub(crate) fn encode_raw_metadata(blocks: &[RawMetaBlock]) -> Vec<u8> {
+    let total: usize = blocks
+        .iter()
+        .map(|b| b.kind.len() + b.bytes.len() + 10)
+        .sum();
+    let mut out = Vec::with_capacity(6 + total);
+    out.push(1); // XMET schema version 1
+    write_varint(&mut out, blocks.len() as u64);
+    for b in blocks {
+        write_string(&mut out, &b.kind);
+        write_varint(&mut out, b.bytes.len() as u64);
+        out.extend_from_slice(&b.bytes);
+    }
+    out
+}
+
+pub(crate) fn decode_raw_metadata(data: &[u8]) -> Result<Vec<RawMetaBlock>, &'static str> {
+    if data.is_empty() {
+        return Err("empty XMET chunk");
+    }
+    let mut pos = 0usize;
+    let ver = read_bytes(data, &mut pos, 1)?[0];
+    if ver != 1 {
+        return Err("unsupported XMET schema version");
+    }
+    let count = checked_count(
+        read_varint(data, &mut pos)?,
+        data.len() - pos,
+        2,
+        MAX_RAW_META_BLOCKS,
+    )?;
+    let mut out = Vec::with_capacity(count);
+    let mut total_bytes = 0usize;
+    for _ in 0..count {
+        let kind = read_string(data, &mut pos)?;
+        let len_u64 = read_varint(data, &mut pos)?;
+        let len = usize::try_from(len_u64).map_err(|_| "XMET block length overflow")?;
+        total_bytes = total_bytes
+            .checked_add(len)
+            .ok_or("XMET total byte length overflow")?;
+        if total_bytes > MAX_RAW_META_TOTAL_BYTES {
+            return Err("XMET total metadata exceeds resource limit");
+        }
+        let payload = read_bytes(data, &mut pos, len).map_err(|_| "XMET truncated block bytes")?;
+        out.push(RawMetaBlock {
+            kind,
+            bytes: payload.to_vec(),
+        });
+    }
+    if pos != data.len() {
+        return Err("trailing bytes in XMET chunk");
+    }
+    Ok(out)
+}
+
+pub(crate) fn encode_artwork(art: &Artwork) -> Vec<u8> {
+    let mut ap = Vec::with_capacity(art.mime.len() + art.bytes.len() + 8);
+    write_string(&mut ap, &art.mime);
+    write_varint(&mut ap, art.bytes.len() as u64);
+    ap.extend_from_slice(&art.bytes);
+    ap
+}
+
+pub(crate) fn decode_artwork(payload: &[u8]) -> Result<Artwork, &'static str> {
+    let mut ap = 0usize;
+    let mime = read_string(payload, &mut ap)?;
+    let blen_u64 = read_varint(payload, &mut ap)?;
+    let blen = usize::try_from(blen_u64).map_err(|_| "ARTW image length overflow")?;
+    if blen > MAX_ARTWORK_BYTES {
+        return Err("ARTW image exceeds resource limit");
+    }
+    let img = read_bytes(payload, &mut ap, blen).map_err(|_| "ARTW truncated image bytes")?;
+    Ok(Artwork {
+        mime,
+        bytes: img.to_vec(),
+    })
 }
 
 /// Precomputed min/max waveform peaks (i16 normalized [-32767..32767]).
@@ -536,6 +630,8 @@ pub struct AuraDocument {
     pub lyrics: Vec<LyricLine>,
     pub peaks: Option<WaveformPeaks>,
     pub artwork: Option<Artwork>,
+    /// Verbatim raw metadata container blocks (`XMET` chunk) for zero-loss preservation.
+    pub raw_metadata: Vec<RawMetaBlock>,
     /// All audio tracks keyed by `track_id` (`0` = primary bed/master).
     pub tracks_audio: BTreeMap<u32, AudioBuffer>,
 }
@@ -587,6 +683,7 @@ impl AuraDocument {
             lyrics: Vec::new(),
             peaks: Some(peaks),
             artwork: None,
+            raw_metadata: Vec::new(),
             tracks_audio,
         }
     }
@@ -653,6 +750,7 @@ pub struct AuraIndex {
     pub lyrics: Vec<LyricLine>,
     pub peaks: Option<WaveformPeaks>,
     pub artwork: Option<Artwork>,
+    pub raw_metadata: Vec<RawMetaBlock>,
     pub seek_table: Vec<SeekEntry>,
     pub file_size: u64,
     pub chunk_count: u64,
@@ -974,7 +1072,7 @@ fn decode_drc(data: &[u8]) -> Result<Vec<DrcProfile>, &'static str> {
     Ok(out)
 }
 
-fn encode_chapters(ch: &[Chapter]) -> Vec<u8> {
+pub(crate) fn encode_chapters(ch: &[Chapter]) -> Vec<u8> {
     let mut out = Vec::new();
     write_varint(&mut out, ch.len() as u64);
     for c in ch {
@@ -984,7 +1082,7 @@ fn encode_chapters(ch: &[Chapter]) -> Vec<u8> {
     out
 }
 
-fn decode_chapters(data: &[u8]) -> Result<Vec<Chapter>, &'static str> {
+pub(crate) fn decode_chapters(data: &[u8]) -> Result<Vec<Chapter>, &'static str> {
     let mut pos = 0;
     let count = checked_count(read_varint(data, &mut pos)?, data.len() - pos, 9, MAX_ITEMS)?;
     let mut out = Vec::with_capacity(count);
@@ -997,7 +1095,7 @@ fn decode_chapters(data: &[u8]) -> Result<Vec<Chapter>, &'static str> {
     Ok(out)
 }
 
-fn encode_lyrics(ly: &[LyricLine]) -> Vec<u8> {
+pub(crate) fn encode_lyrics(ly: &[LyricLine]) -> Vec<u8> {
     let mut out = Vec::new();
     write_varint(&mut out, ly.len() as u64);
     for l in ly {
@@ -1008,7 +1106,7 @@ fn encode_lyrics(ly: &[LyricLine]) -> Vec<u8> {
     out
 }
 
-fn decode_lyrics(data: &[u8]) -> Result<Vec<LyricLine>, &'static str> {
+pub(crate) fn decode_lyrics(data: &[u8]) -> Result<Vec<LyricLine>, &'static str> {
     let mut pos = 0;
     let count = checked_count(
         read_varint(data, &mut pos)?,
@@ -1141,11 +1239,11 @@ pub fn encode_aura_with_options(
         chunk_count += 1;
     }
     if let Some(ref art) = doc.artwork {
-        let mut ap = Vec::with_capacity(art.mime.len() + art.bytes.len() + 8);
-        write_string(&mut ap, &art.mime);
-        write_varint(&mut ap, art.bytes.len() as u64);
-        ap.extend_from_slice(&art.bytes);
-        write_chunk(&mut out, b"ARTW", &ap);
+        write_chunk(&mut out, b"ARTW", &encode_artwork(art));
+        chunk_count += 1;
+    }
+    if !doc.raw_metadata.is_empty() {
+        write_chunk(&mut out, b"XMET", &encode_raw_metadata(&doc.raw_metadata));
         chunk_count += 1;
     }
 
@@ -1346,6 +1444,7 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
     let mut lyrics = Vec::new();
     let mut peaks = None;
     let mut artwork = None;
+    let mut raw_metadata = Vec::new();
     let mut seek_table = Vec::new();
     let mut tracks_audio: BTreeMap<u32, Vec<Vec<i64>>> = BTreeMap::new();
     let mut chunk_count = 0u64;
@@ -1419,19 +1518,26 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
                 chunk_count += 1;
             }
             b"ARTW" => {
-                let mut ap = 0;
-                let mime = read_string(payload, &mut ap).map_err(|e| format!("ARTW: {e}"))?;
-                let blen_u64 = read_varint(payload, &mut ap).map_err(|e| format!("ARTW: {e}"))?;
-                let blen = usize::try_from(blen_u64).map_err(|_| "ARTW image length overflow")?;
-                if blen > MAX_ARTWORK_BYTES {
-                    return Err("ARTW image exceeds resource limit".into());
+                artwork = Some(decode_artwork(payload).map_err(|e| format!("ARTW: {e}"))?);
+                chunk_count += 1;
+            }
+            b"XMET" => {
+                let mut blocks = decode_raw_metadata(payload).map_err(|e| format!("XMET: {e}"))?;
+                if raw_metadata.len().saturating_add(blocks.len()) > MAX_RAW_META_BLOCKS {
+                    return Err("XMET: too many raw metadata blocks".into());
                 }
-                let img =
-                    read_bytes(payload, &mut ap, blen).map_err(|_| "ARTW truncated image bytes")?;
-                artwork = Some(Artwork {
-                    mime,
-                    bytes: img.to_vec(),
-                });
+                let cur_bytes: usize = raw_metadata
+                    .iter()
+                    .map(|b: &RawMetaBlock| b.bytes.len())
+                    .sum();
+                let new_bytes: usize = blocks.iter().map(|b: &RawMetaBlock| b.bytes.len()).sum();
+                if cur_bytes
+                    .checked_add(new_bytes)
+                    .map_or(true, |t| t > MAX_RAW_META_TOTAL_BYTES)
+                {
+                    return Err("XMET: total raw metadata exceeds resource limit".into());
+                }
+                raw_metadata.append(&mut blocks);
                 chunk_count += 1;
             }
             b"AFRM" => {
@@ -1614,6 +1720,7 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
         lyrics: lyrics.clone(),
         peaks: peaks.clone(),
         artwork: artwork.clone(),
+        raw_metadata: raw_metadata.clone(),
         seek_table,
         file_size: bytes.len() as u64,
         chunk_count,
@@ -1632,6 +1739,7 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
         lyrics,
         peaks,
         artwork,
+        raw_metadata,
         tracks_audio: final_tracks,
     };
 
@@ -1970,8 +2078,19 @@ pub fn repair_aura_bytes(bytes: &[u8]) -> Result<(Vec<u8>, RepairReport), String
     ))
 }
 
-/// Package a lossless 1-bit DSD64–DSD512 stream into a self-verifying `.aura` container (`DSD1` chunk).
-pub fn encode_dsd_aura(dsd: &DsdBuffer, metadata: &Metadata) -> Vec<u8> {
+/// Full metadata bundle preserved alongside a lossless `DSD1` 1-bit stream.
+#[derive(Debug, Clone, Default)]
+pub struct DsdExtras {
+    pub metadata: Metadata,
+    pub chapters: Vec<Chapter>,
+    pub lyrics: Vec<LyricLine>,
+    pub artwork: Option<Artwork>,
+    pub raw_metadata: Vec<RawMetaBlock>,
+}
+
+/// Package a lossless 1-bit DSD64–DSD512 stream with full metadata, artwork, chapters, lyrics,
+/// and verbatim raw metadata blocks (`XMET`).
+pub fn encode_dsd_aura_full(dsd: &DsdBuffer, extras: &DsdExtras) -> Vec<u8> {
     let mut out = Vec::new();
     let mut chunk_count = 0u64;
     out.extend_from_slice(MAGIC);
@@ -1995,8 +2114,28 @@ pub fn encode_dsd_aura(dsd: &DsdBuffer, metadata: &Metadata) -> Vec<u8> {
     };
     write_chunk(&mut out, b"AHDR", &encode_header(&hdr));
     chunk_count += 1;
-    if !metadata.tags.is_empty() {
-        write_chunk(&mut out, b"META", &metadata.encode());
+    if !extras.metadata.tags.is_empty() {
+        write_chunk(&mut out, b"META", &extras.metadata.encode());
+        chunk_count += 1;
+    }
+    if !extras.chapters.is_empty() {
+        write_chunk(&mut out, b"CHAP", &encode_chapters(&extras.chapters));
+        chunk_count += 1;
+    }
+    if !extras.lyrics.is_empty() {
+        write_chunk(&mut out, b"LYRC", &encode_lyrics(&extras.lyrics));
+        chunk_count += 1;
+    }
+    if let Some(ref art) = extras.artwork {
+        write_chunk(&mut out, b"ARTW", &encode_artwork(art));
+        chunk_count += 1;
+    }
+    if !extras.raw_metadata.is_empty() {
+        write_chunk(
+            &mut out,
+            b"XMET",
+            &encode_raw_metadata(&extras.raw_metadata),
+        );
         chunk_count += 1;
     }
     write_chunk(&mut out, b"DSD1", &payload);
@@ -2015,13 +2154,26 @@ pub fn encode_dsd_aura(dsd: &DsdBuffer, metadata: &Metadata) -> Vec<u8> {
     out
 }
 
-/// Extract and BLAKE3-verify a `DSD1` 1-bit stream from an `.aura` container.
-pub fn decode_dsd_aura(bytes: &[u8]) -> Result<(DsdBuffer, Metadata), String> {
+/// Package a lossless 1-bit DSD64–DSD512 stream into a self-verifying `.aura` container (`DSD1` chunk).
+pub fn encode_dsd_aura(dsd: &DsdBuffer, metadata: &Metadata) -> Vec<u8> {
+    encode_dsd_aura_full(
+        dsd,
+        &DsdExtras {
+            metadata: metadata.clone(),
+            ..DsdExtras::default()
+        },
+    )
+}
+
+/// Extract and BLAKE3-verify a `DSD1` 1-bit stream together with all metadata, artwork, chapters,
+/// lyrics, and verbatim `XMET` raw metadata blocks.
+pub fn decode_dsd_aura_full(bytes: &[u8]) -> Result<(DsdBuffer, DsdExtras), String> {
     if bytes.len() < 8 || &bytes[0..8] != MAGIC {
         return Err("bad AURA magic".into());
     }
     let mut pos = 8usize;
-    let mut meta = Metadata::default();
+    let mut hdr: Option<StreamHeader> = None;
+    let mut extras = DsdExtras::default();
     let mut dsd_out = None;
     let mut end_valid = false;
     while pos + 12 <= bytes.len() {
@@ -2037,7 +2189,31 @@ pub fn decode_dsd_aura(bytes: &[u8]) -> Result<(DsdBuffer, Metadata), String> {
         let payload = &bytes[pos..end];
         pos = end;
         match fourcc {
-            b"META" => meta = Metadata::decode(payload).map_err(|e| e.to_string())?,
+            b"AHDR" => {
+                if hdr.is_some() {
+                    return Err("duplicate AHDR in DSD AURA".into());
+                }
+                hdr = Some(decode_header(payload).map_err(|e| format!("AHDR: {e}"))?);
+            }
+            b"META" => extras.metadata = Metadata::decode(payload).map_err(|e| e.to_string())?,
+            b"CHAP" => extras.chapters = decode_chapters(payload).map_err(|e| e.to_string())?,
+            b"LYRC" => extras.lyrics = decode_lyrics(payload).map_err(|e| e.to_string())?,
+            b"ARTW" => extras.artwork = Some(decode_artwork(payload).map_err(|e| e.to_string())?),
+            b"XMET" => {
+                let mut blocks = decode_raw_metadata(payload).map_err(|e| e.to_string())?;
+                if extras.raw_metadata.len().saturating_add(blocks.len()) > MAX_RAW_META_BLOCKS {
+                    return Err("XMET: too many raw metadata blocks".into());
+                }
+                let cur_bytes: usize = extras.raw_metadata.iter().map(|b| b.bytes.len()).sum();
+                let new_bytes: usize = blocks.iter().map(|b| b.bytes.len()).sum();
+                if cur_bytes
+                    .checked_add(new_bytes)
+                    .map_or(true, |t| t > MAX_RAW_META_TOTAL_BYTES)
+                {
+                    return Err("XMET: total raw metadata exceeds resource limit".into());
+                }
+                extras.raw_metadata.append(&mut blocks);
+            }
             b"DSD1" => dsd_out = Some(decode_dsd_chunk(payload).map_err(|e| e.to_string())?),
             b"END!" => {
                 if payload.len() != 48 {
@@ -2057,7 +2233,22 @@ pub fn decode_dsd_aura(bytes: &[u8]) -> Result<(DsdBuffer, Metadata), String> {
     if !end_valid {
         return Err("DSD AURA footer digest invalid".into());
     }
-    Ok((dsd_out.ok_or("no DSD1 chunk found")?, meta))
+    let dsd = dsd_out.ok_or("no DSD1 chunk found")?;
+    if let Some(h) = hdr {
+        if (h.flags & 1) == 0
+            || h.sample_rate != dsd.sample_rate
+            || h.bed_channels as usize != dsd.num_channels()
+        {
+            return Err("DSD AURA AHDR disagrees with DSD1 stream header".into());
+        }
+    }
+    Ok((dsd, extras))
+}
+
+/// Extract and BLAKE3-verify a `DSD1` 1-bit stream from an `.aura` container.
+pub fn decode_dsd_aura(bytes: &[u8]) -> Result<(DsdBuffer, Metadata), String> {
+    let (dsd, extras) = decode_dsd_aura_full(bytes)?;
+    Ok((dsd, extras.metadata))
 }
 
 /// Bounded-memory streaming verifier for multi-GB `.aura` archives.

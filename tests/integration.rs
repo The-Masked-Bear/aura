@@ -1317,3 +1317,196 @@ fn r09_metadata_rejects_nan_inf_and_out_of_range_values() {
     let b4 = encode_aura(&mut d4, CompressionLevel::Fast).unwrap();
     assert!(decode_aura(&b4).is_err());
 }
+
+#[test]
+fn v03_xmet_pcm_fpar_repair_and_stream_verify_roundtrip() {
+    use aura::container::{Artwork, Chapter, LyricLine, RawMetaBlock};
+
+    let buf = generate_music_stereo(48_000, 0.15, SampleFormat::Int24, 909);
+    let mut doc = AuraDocument::from_single_buffer(buf.clone(), 1024);
+    doc.metadata.set("title", "Zero Loss Symphony");
+    doc.metadata.set("artist", "AURA Lab");
+    doc.metadata.set("custom_tag", "preserved-100%");
+    doc.metadata.set("replaygain_track_gain", "-6.4 dB");
+    doc.chapters.push(Chapter {
+        start_frame: 0,
+        title: "Movement I".into(),
+    });
+    doc.lyrics.push(LyricLine {
+        start_frame: 0,
+        end_frame: 2400,
+        text: "Bit-exact metadata line".into(),
+    });
+    doc.artwork = Some(Artwork {
+        mime: "image/png".into(),
+        bytes: vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4],
+    });
+    let raw_id3 = b"ID3\x03\x00\x00\x00\x00\x00\x0A0123456789".to_vec();
+    let raw_ixml = b"<BWFXML><TAKE>7</TAKE></BWFXML>".to_vec();
+    doc.raw_metadata = vec![
+        RawMetaBlock {
+            kind: "ID3v2".into(),
+            bytes: raw_id3.clone(),
+        },
+        RawMetaBlock {
+            kind: "WAV:iXML".into(),
+            bytes: raw_ixml.clone(),
+        },
+    ];
+
+    let mut encoded = encode_aura_with_options(
+        &mut doc,
+        &EncodeOptions {
+            level: CompressionLevel::Default,
+            parity: Some((4, 2)),
+            threads: 1,
+        },
+    )
+    .unwrap();
+
+    // Full decode preserves META, CHAP, LYRC, ARTW, and verbatim XMET blocks.
+    let (dec_doc, idx) = decode_aura(&encoded).unwrap();
+    assert_eq!(idx.metadata.get("custom_tag"), Some("preserved-100%"));
+    assert_eq!(idx.chapters.len(), 1);
+    assert_eq!(idx.lyrics.len(), 1);
+    assert_eq!(idx.artwork, doc.artwork);
+    assert_eq!(idx.raw_metadata.len(), 2);
+    assert_eq!(idx.raw_metadata[0].kind, "ID3v2");
+    assert_eq!(idx.raw_metadata[0].bytes, raw_id3);
+    assert_eq!(idx.raw_metadata[1].kind, "WAV:iXML");
+    assert_eq!(idx.raw_metadata[1].bytes, raw_ixml);
+    assert_eq!(
+        dec_doc
+            .tracks_audio
+            .get(&0)
+            .unwrap()
+            .to_canonical_le_bytes(),
+        buf.to_canonical_le_bytes()
+    );
+
+    // verify_aura_stream accepts XMET chunks seamlessly.
+    let p_stream = PathBuf::from("/tmp/aura_v03_xmet_stream.aura");
+    fs::write(&p_stream, &encoded).unwrap();
+    let (_chunks, _frames, stripes, hash) = verify_aura_stream(&p_stream).unwrap();
+    assert!(stripes > 0);
+    assert_eq!(hash, idx.header.master_blake3);
+    let _ = fs::remove_file(&p_stream);
+
+    // Corrupt 1 AFRM frame, self-heal with FPAR, confirm XMET + ARTW + PCM survive verbatim.
+    let (afrm_pos, afrm_len) = find_chunk(&encoded, b"AFRM").unwrap();
+    assert!(afrm_len > 36);
+    encoded[afrm_pos + 12 + 34] ^= 0xFF;
+    assert!(decode_aura(&encoded).is_err());
+
+    let (healed, report) = repair_aura_bytes(&encoded).unwrap();
+    assert_eq!(report.frames_repaired, 1);
+    assert!(report.master_blake3_valid);
+    let (_, healed_idx) = decode_aura(&healed).unwrap();
+    assert_eq!(healed_idx.raw_metadata, doc.raw_metadata);
+    assert_eq!(healed_idx.artwork, doc.artwork);
+    assert_eq!(
+        healed_idx.metadata.get("custom_tag"),
+        Some("preserved-100%")
+    );
+}
+
+#[test]
+fn v03_dsd1_full_metadata_artwork_chapters_lyrics_and_xmet_roundtrip() {
+    use aura::container::{
+        decode_dsd_aura_full, encode_dsd_aura_full, Artwork, Chapter, DsdExtras, LyricLine,
+        RawMetaBlock,
+    };
+
+    let dsd = generate_demo_dsd64(0.01);
+    let mut extras = DsdExtras::default();
+    extras.metadata.set("title", "DSD64 Complete");
+    extras.metadata.set("artist", "Master Tape");
+    extras.metadata.set("album", "Reference Vol. 3");
+    extras.chapters.push(Chapter {
+        start_frame: 0,
+        title: "Side A".into(),
+    });
+    extras.lyrics.push(LyricLine {
+        start_frame: 0,
+        end_frame: 28_224,
+        text: "One-bit sigma-delta".into(),
+    });
+    extras.artwork = Some(Artwork {
+        mime: "image/jpeg".into(),
+        bytes: vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F', b'I', b'F', 0],
+    });
+    extras.raw_metadata.push(RawMetaBlock {
+        kind: "DSF:ID3v2".into(),
+        bytes: b"ID3\x04\x00\x00\x00\x00\x00\x04ABCD".to_vec(),
+    });
+
+    let enc = encode_dsd_aura_full(&dsd, &extras);
+    let (dec_dsd, dec_extras) = decode_dsd_aura_full(&enc).unwrap();
+    assert_eq!(dec_dsd, dsd);
+    assert_eq!(dec_extras.metadata.get("title"), Some("DSD64 Complete"));
+    assert_eq!(dec_extras.chapters.len(), 1);
+    assert_eq!(dec_extras.lyrics.len(), 1);
+    assert_eq!(dec_extras.artwork, extras.artwork);
+    assert_eq!(dec_extras.raw_metadata, extras.raw_metadata);
+}
+
+#[test]
+fn v03_hardening_rejects_malformed_rans_float_lift_and_fec_inputs() {
+    // rANS raw length mismatch / overflow
+    assert!(aura::rans::decode_residuals(&[1, 0, 0, 0], 10).is_err());
+    // rANS hybrid truncated frequency table
+    assert!(aura::rans::decode_residuals(&[2, 5, 0xFF, 0xFF], 4).is_err());
+    // float_lift truncated / invalid spec_count
+    assert!(aura::float_lift::unlift_f32(&[], &[0xFF, 0xFF, 0xFF, 0xFF]).is_err());
+    assert!(aura::float_lift::unlift_f64(&[], &[0xFF, 0xFF, 0xFF, 0xFF]).is_err());
+    // FecStripe trailing garbage rejected
+    let mut stripe = FecStripe::build(0, 0, &[vec![1u8, 2, 3, 4], vec![5, 6, 7, 8]], 1)
+        .unwrap()
+        .encode();
+    stripe.push(0xAA);
+    assert!(FecStripe::decode(&stripe).is_err());
+}
+
+#[test]
+fn v03_metadata_bundle_roundtrip_handles_wav_with_info_and_ixml() {
+    use aura::metadata::{extract_metadata_with_sr, MetadataBundle};
+
+    let mut info = Vec::from(&b"INFO"[..]);
+    info.extend_from_slice(b"INAM");
+    info.extend_from_slice(&12u32.to_le_bytes());
+    info.extend_from_slice(b"Master Cut\0\0");
+    info.extend_from_slice(b"IART");
+    info.extend_from_slice(&10u32.to_le_bytes());
+    info.extend_from_slice(b"Studio X\0\0");
+    info.extend_from_slice(b"CUSTOM"); // non-standard fourcc (truncated to 4 bytes below)
+    info.truncate(info.len() - 6);
+    info.extend_from_slice(b"IENG");
+    info.extend_from_slice(&8u32.to_le_bytes());
+    info.extend_from_slice(b"Alex E\0\0");
+
+    let mut wav = Vec::from(&b"RIFF\x00\x00\x00\x00WAVE"[..]);
+    wav.extend_from_slice(b"LIST");
+    wav.extend_from_slice(&(info.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&info);
+    let ixml = b"<BWFXML><SCENE>12</SCENE></BWFXML>";
+    wav.extend_from_slice(b"iXML");
+    wav.extend_from_slice(&(ixml.len() as u32).to_le_bytes());
+    wav.extend_from_slice(ixml);
+    let sz = (wav.len() - 8) as u32;
+    wav[4..8].copy_from_slice(&sz.to_le_bytes());
+
+    let bundle = extract_metadata_with_sr(&wav, 48_000);
+    assert_eq!(bundle.metadata.get("title"), Some("Master Cut"));
+    assert_eq!(bundle.metadata.get("artist"), Some("Studio X"));
+    assert_eq!(bundle.metadata.get("engineer"), Some("Alex E"));
+    assert!(bundle
+        .raw_metadata
+        .iter()
+        .any(|b| b.kind == "WAV:LIST:INFO"));
+    assert!(bundle.raw_metadata.iter().any(|b| b.kind == "WAV:iXML"));
+
+    let enc = bundle.encode();
+    let dec = MetadataBundle::decode(&enc).unwrap();
+    assert_eq!(dec.metadata.tags, bundle.metadata.tags);
+    assert_eq!(dec.raw_metadata, bundle.raw_metadata);
+}

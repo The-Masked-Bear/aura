@@ -135,7 +135,8 @@ async function startPlaybackFrom(offsetSec) {
   const ctx = AuraEngine.getAudioContext();
   if (ctx.state === "suspended") await ctx.resume();
   stopPlayback(false);
-  const clamped = Math.max(0, Math.min(state.audioBuf.duration - 0.01, offsetSec));
+  const maxStart = Math.max(0, state.audioBuf.duration - 0.01);
+  const clamped = Math.max(0, Math.min(maxStart, offsetSec));
   const src = ctx.createBufferSource();
   src.buffer = state.audioBuf;
   src.connect(ctx.destination);
@@ -168,36 +169,155 @@ async function decodeCurrentAudio(autoPlay = false) {
   const wasPlaying = state.playing;
   const keepPos = currentPosSec();
 
-  setStatus(statusEl, mode === "spatial" ? "Rendering 3D spatial FFT-HRIR in Rust WASM..." : "Decoding full-quality direct stream in Rust WASM...");
-  const buf = await AuraEngine.decodeToAudioBuffer(state.auraBytes, {
-    wasmUrl: WASM_URL,
-    mode,
-    drcCode,
-    useFftHrtf: true,
-    yaw,
-    pitch,
-    roll,
-    normalizePeak: mode === "spatial"
-  });
-  state.audioBuf = buf;
-  document.getElementById("btnPlayPause").disabled = false;
-  document.getElementById("btnStop").disabled = false;
-  document.getElementById("btnApplyHead").disabled = mode !== "spatial";
+  try {
+    setStatus(statusEl, mode === "spatial" ? "Rendering 3D spatial FFT-HRIR in Rust WASM..." : "Decoding full-quality direct stream in Rust WASM...");
+    const buf = await AuraEngine.decodeToAudioBuffer(state.auraBytes, {
+      wasmUrl: WASM_URL,
+      mode,
+      drcCode,
+      useFftHrtf: true,
+      yaw,
+      pitch,
+      roll,
+      normalizePeak: mode === "spatial"
+    });
+    state.audioBuf = buf;
+    document.getElementById("btnPlayPause").disabled = false;
+    document.getElementById("btnStop").disabled = false;
+    document.getElementById("btnApplyHead").disabled = mode !== "spatial";
+    drawWaveform();
+    setStatus(
+      statusEl,
+      `Ready: ${state.info.format} · ${buf.sampleRate} Hz · ${mode === "spatial" ? `3D Binaural FFT-HRIR (yaw ${yaw}° pitch ${pitch}° roll ${roll}°)` : "Full-Quality Direct (untouched)"}`
+    );
+    if (autoPlay || wasPlaying) {
+      await startPlaybackFrom(wasPlaying ? keepPos : 0);
+    }
+  } catch (err) {
+    setStatus(statusEl, "Decode failed: " + (err && err.message ? err.message : err), "err");
+  }
+}
+
+function clearLoadedTrackUI() {
+  state.auraBytes = null;
+  state.info = null;
+  state.sigReport = null;
+  state.audioBuf = null;
+  if (state.artUrl) {
+    URL.revokeObjectURL(state.artUrl);
+    state.artUrl = null;
+  }
+  document.getElementById("trackTitle").textContent = "No track loaded";
+  document.getElementById("trackArtist").textContent = "Drop or pick an audio file above";
+  document.getElementById("stFmt").textContent = "—";
+  document.getElementById("stSrc").textContent = "—";
+  document.getElementById("stSize").textContent = "—";
+  document.getElementById("stHash").textContent = "—";
+  document.getElementById("trackBadges").replaceChildren();
+  document.getElementById("artBox").textContent = "AU";
+  document.getElementById("btnDownloadCurrent").disabled = true;
+  document.getElementById("btnSignCurrent").disabled = true;
+  document.getElementById("btnPlayPause").disabled = true;
+  document.getElementById("btnStop").disabled = true;
+  document.getElementById("btnApplyHead").disabled = true;
+  document.getElementById("metaInspectorBox").classList.add("hidden");
   drawWaveform();
-  setStatus(
-    statusEl,
-    `Ready: ${state.info.format} · ${buf.sampleRate} Hz · ${mode === "spatial" ? `3D Binaural FFT-HRIR (yaw ${yaw}° pitch ${pitch}° roll ${roll}°)` : "Full-Quality Direct (untouched)"}`
-  );
-  if (autoPlay || wasPlaying) {
-    await startPlaybackFrom(wasPlaying ? keepPos : 0);
+}
+
+function renderMetadataInspector(info, auraBytes, fileName) {
+  const box = document.getElementById("metaInspectorBox");
+  const summaryEl = document.getElementById("metaSummaryText");
+  const tagsEl = document.getElementById("metaTagsTable");
+  const xmetEl = document.getElementById("xmetBlocksList");
+  const clBox = document.getElementById("chaptersLyricsBox");
+  const chapEl = document.getElementById("chaptersList");
+  const lyrcEl = document.getElementById("lyricsList");
+
+  tagsEl.replaceChildren();
+  xmetEl.replaceChildren();
+  chapEl.replaceChildren();
+  lyrcEl.replaceChildren();
+
+  const entries = info.tags ? Object.entries(info.tags) : [];
+  const rawBlocks = Array.isArray(info.rawMetadata) ? info.rawMetadata : [];
+  const chapters = Array.isArray(info.chapters) ? info.chapters : [];
+  const lyrics = Array.isArray(info.lyrics) ? info.lyrics : [];
+
+  if (!entries.length && !rawBlocks.length && !chapters.length && !lyrics.length && !info.hasArtwork) {
+    box.classList.add("hidden");
+    return;
+  }
+  box.classList.remove("hidden");
+  summaryEl.textContent = "Preserved: " + AuraEngine.metadataSummary(info);
+
+  for (const [k, v] of entries) {
+    const card = document.createElement("div");
+    card.className = "stat";
+    const lbl = document.createElement("span");
+    lbl.textContent = k;
+    const val = document.createElement("strong");
+    val.style.wordBreak = "break-word";
+    val.style.fontSize = "0.78rem";
+    val.textContent = String(v);
+    card.appendChild(lbl);
+    card.appendChild(val);
+    tagsEl.appendChild(card);
+  }
+
+  rawBlocks.forEach((blk, idx) => {
+    const row = document.createElement("div");
+    row.className = "queue-item";
+    const left = document.createElement("div");
+    const strong = document.createElement("strong");
+    strong.textContent = blk.kind;
+    const sz = document.createElement("div");
+    sz.style.fontSize = "0.72rem";
+    sz.style.color = "#a6abb8";
+    sz.textContent = `Verbatim raw metadata block · ${AuraEngine.formatBytes(blk.size)}`;
+    left.appendChild(strong);
+    left.appendChild(sz);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-surface";
+    btn.textContent = "Download Raw";
+    btn.addEventListener("click", async () => {
+      const out = await AuraEngine.extractRawMetaBlock(auraBytes, idx, WASM_URL);
+      if (out) {
+        const safeKind = out.kind.replace(/[^a-z0-9_.-]+/gi, "_");
+        AuraEngine.triggerDownload(
+          out.bytes,
+          `${AuraEngine.stripAudioExt(fileName)}.${safeKind}.bin`,
+          "application/octet-stream"
+        );
+      }
+    });
+    row.appendChild(left);
+    row.appendChild(btn);
+    xmetEl.appendChild(row);
+  });
+
+  if (chapters.length || lyrics.length) {
+    clBox.classList.remove("hidden");
+    chapEl.textContent = chapters.length
+      ? chapters.map((c) => `${AuraEngine.formatTime(c.t)} — ${c.title}`).join("\n")
+      : "None";
+    chapEl.style.whiteSpace = "pre-wrap";
+    lyrcEl.textContent = lyrics.length
+      ? lyrics.map((l) => `[${AuraEngine.formatTime(l.start)}] ${l.text}`).join("\n")
+      : "None";
+    lyrcEl.style.whiteSpace = "pre-wrap";
+  } else {
+    clBox.classList.add("hidden");
   }
 }
 
 async function renderLoadedTrackUI() {
   const info = state.info;
   const sig = state.sigReport;
-  document.getElementById("trackTitle").textContent = info.title || state.fileName;
-  document.getElementById("trackArtist").textContent = info.artist || "Unknown";
+  const displayTitle = (info.tags && info.tags.title) || info.title || state.fileName;
+  document.getElementById("trackTitle").textContent = displayTitle;
+  document.getElementById("trackArtist").textContent = (info.tags && info.tags.artist) || info.artist || "Unknown";
   document.getElementById("stFmt").textContent = `${info.format} · ${info.sampleRate} Hz`;
   document.getElementById("stSrc").textContent = info.sourceLossless ? `${info.sourceFormat} (Lossless)` : `${info.sourceFormat} (Lossy src)`;
   document.getElementById("stSize").textContent = AuraEngine.formatBytes(info.fileSize || state.auraBytes.length);
@@ -209,6 +329,9 @@ async function renderLoadedTrackUI() {
   badges.appendChild(makeBadge(info.sourceLossless ? "LOSSLESS SOURCE" : `LOSSY SRC (${info.sourceFormat})`, info.sourceLossless ? "mint" : "warn"));
   if (info.hasSpatial) badges.appendChild(makeBadge(`${info.objects.length} 3D OBJECTS`, "cyan"));
   if (info.fecStripes > 0) badges.appendChild(makeBadge(`FPAR ×${info.fecStripes}`, "cyan"));
+  if (Array.isArray(info.rawMetadata) && info.rawMetadata.length > 0) {
+    badges.appendChild(makeBadge(`XMET ×${info.rawMetadata.length}`, "mint"));
+  }
   if (sig) badges.appendChild(makeBadge(sig.badge, sig.tone));
 
   const artBox = document.getElementById("artBox");
@@ -232,8 +355,10 @@ async function renderLoadedTrackUI() {
     artBox.textContent = "AU";
   }
 
+  renderMetadataInspector(info, state.auraBytes, state.fileName);
+
   document.getElementById("btnDownloadCurrent").disabled = false;
-  document.getElementById("btnSignCurrent").disabled = info.isDsd || !info.verified;
+  document.getElementById("btnSignCurrent").disabled = !info.verified;
 }
 
 async function handlePlayBytes(rawBytes, fileName, autoPlay = true) {
@@ -247,6 +372,7 @@ async function handlePlayBytes(rawBytes, fileName, autoPlay = true) {
 
     if (!sniffed.isAura) {
       if (!state.settings.autoConvertRenamed) {
+        clearLoadedTrackUI();
         setStatus(
           statusEl,
           `Detected renamed ${sniffed.format} file (not genuine AURA). Enable auto-convert or use the Convert tab.`,
@@ -254,7 +380,7 @@ async function handlePlayBytes(rawBytes, fileName, autoPlay = true) {
         );
         return;
       }
-      setStatus(statusEl, `Detected ${sniffed.format} bytes — auto-converting into real signed .aura container...`, "warn");
+      setStatus(statusEl, `Detected ${sniffed.format} bytes — auto-converting into real signed .aura container (preserving all metadata)...`, "warn");
       const conv = await AuraEngine.convertToAura(rawBytes, {
         wasmUrl: WASM_URL,
         fileName,
@@ -265,13 +391,15 @@ async function handlePlayBytes(rawBytes, fileName, autoPlay = true) {
         origin: "auto-converted-rename"
       });
       outBytes = conv.auraBytes;
-      state.fileName = fileName.replace(/\.[^.]+$/, "") + ".aura";
-      convertedMsg = `Converted ${conv.sourceFormat} -> genuine AURA (${AuraEngine.formatBytes(outBytes.length)}). `;
-      await chrome.runtime.sendMessage({
-        type: "NOTIFY",
-        title: "Converted to Genuine .aura",
-        message: `${state.fileName} (${conv.sourceLossless ? "bit-exact lossless" : "wrapped lossy source"})`
-      });
+      state.fileName = AuraEngine.stripAudioExt(fileName) + ".aura";
+      convertedMsg = `Converted ${conv.sourceFormat} -> genuine AURA (${AuraEngine.formatBytes(outBytes.length)}, ${AuraEngine.metadataSummary(conv.info)}). `;
+      try {
+        await chrome.runtime.sendMessage({
+          type: "NOTIFY",
+          title: "Converted to Genuine .aura",
+          message: `${state.fileName} (${conv.sourceLossless ? "bit-exact lossless" : "wrapped lossy source"})`
+        });
+      } catch {}
     } else {
       state.fileName = fileName;
     }
@@ -284,7 +412,10 @@ async function handlePlayBytes(rawBytes, fileName, autoPlay = true) {
     await renderLoadedTrackUI();
 
     if (info.isDsd) {
-      setStatus(statusEl, `${convertedMsg}Loaded verified DSD1 container (${info.format}). Browser Web Audio cannot play raw 1-bit PDM directly; file is saved/verified.`, "warn");
+      document.getElementById("btnPlayPause").disabled = true;
+      document.getElementById("btnStop").disabled = true;
+      document.getElementById("btnApplyHead").disabled = true;
+      setStatus(statusEl, `${convertedMsg}Loaded verified DSD1 container (${info.format}). Browser Web Audio cannot play raw 1-bit PDM directly; file is saved/verified with metadata intact.`, "warn");
       return;
     }
     await decodeCurrentAudio(autoPlay);
@@ -292,6 +423,7 @@ async function handlePlayBytes(rawBytes, fileName, autoPlay = true) {
       setStatus(statusEl, convertedMsg + statusEl.textContent, info.sourceLossless ? "" : "warn");
     }
   } catch (err) {
+    clearLoadedTrackUI();
     setStatus(statusEl, "Error: " + (err && err.message ? err.message : err), "err");
   }
 }
@@ -307,7 +439,7 @@ async function handleConvertFiles(files) {
 
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
-    setStatus(statusEl, `[${i + 1}/${files.length}] Converting "${f.name}"...`);
+    setStatus(statusEl, `[${i + 1}/${files.length}] Converting "${f.name}" (preserving all original metadata)...`);
     try {
       const bytes = new Uint8Array(await f.arrayBuffer());
       const res = await AuraEngine.convertToAura(bytes, {
@@ -321,7 +453,7 @@ async function handleConvertFiles(files) {
         signerName: state.settings.signerName,
         origin: "direct-encode"
       });
-      const outName = f.name.replace(/\.[^.]+$/, "") + ".aura";
+      const outName = AuraEngine.stripAudioExt(f.name) + ".aura";
       const row = document.createElement("div");
       row.className = "queue-item";
       const left = document.createElement("div");
@@ -330,7 +462,7 @@ async function handleConvertFiles(files) {
       const meta = document.createElement("div");
       meta.style.fontSize = "0.74rem";
       meta.style.color = "#a6abb8";
-      meta.textContent = `${res.sourceFormat} (${res.sourceLossless ? "bit-exact lossless" : "lossy src"}) · ${AuraEngine.formatBytes(res.auraBytes.length)} · ${res.sigReport ? res.sigReport.badge : ""}`;
+      meta.textContent = `${res.sourceFormat} (${res.sourceLossless ? "bit-exact lossless" : "lossy src"}) · ${AuraEngine.formatBytes(res.auraBytes.length)} · ${AuraEngine.metadataSummary(res.info)} · ${res.sigReport ? res.sigReport.badge : ""}`;
       left.appendChild(strong);
       left.appendChild(meta);
 
@@ -355,11 +487,24 @@ async function handleConvertFiles(files) {
       row.appendChild(left);
       row.appendChild(btns);
       listEl.prepend(row);
-      setStatus(statusEl, `Converted "${outName}" (${AuraEngine.formatBytes(res.auraBytes.length)}) — ${res.sourceLossless ? "100% bit-exact lossless" : "honestly tagged lossy source"}.`);
+      setStatus(statusEl, `Converted "${outName}" (${AuraEngine.formatBytes(res.auraBytes.length)}, ${AuraEngine.metadataSummary(res.info)}) — ${res.sourceLossless ? "100% bit-exact lossless" : "honestly tagged lossy source"}.`);
     } catch (err) {
       setStatus(statusEl, `Failed "${f.name}": ${err && err.message ? err.message : err}`, "err");
     }
   }
+}
+
+function hasFparChunk(u8) {
+  let pos = 8;
+  while (pos + 12 <= u8.length) {
+    const id = String.fromCharCode(u8[pos], u8[pos + 1], u8[pos + 2], u8[pos + 3]);
+    const dv = new DataView(u8.buffer, u8.byteOffset + pos + 4, 8);
+    const plenBig = dv.getBigUint64(0, true);
+    if (plenBig > BigInt(u8.length - pos - 12)) break;
+    if (id === "FPAR") return true;
+    pos += 12 + Number(plenBig);
+  }
+  return false;
 }
 
 async function handleVerifyBytes(rawBytes, fileName) {
@@ -372,6 +517,9 @@ async function handleVerifyBytes(rawBytes, fileName) {
   state.verSigReport = null;
   document.getElementById("btnRepairVer").disabled = true;
   document.getElementById("btnPinCurrent").disabled = true;
+  ["vContainer", "vSource", "vSigner", "vFp", "vMaster", "vPayload"].forEach((id) => {
+    document.getElementById(id).textContent = "—";
+  });
 
   try {
     const sniffed = await AuraEngine.sniff(rawBytes, WASM_URL);
@@ -379,9 +527,6 @@ async function handleVerifyBytes(rawBytes, fileName) {
       document.getElementById("vContainer").textContent = `NOT AURA (${sniffed.format})`;
       document.getElementById("vSource").textContent = "Renamed non-AURA file";
       document.getElementById("vSigner").textContent = "None";
-      document.getElementById("vFp").textContent = "—";
-      document.getElementById("vMaster").textContent = "—";
-      document.getElementById("vPayload").textContent = "—";
       badgesEl.appendChild(makeBadge(`IMPOSTOR · REALLY ${sniffed.format}`, "err"));
       setStatus(statusEl, `"${fileName}" is NOT a genuine .aura container — its magic bytes are ${sniffed.format}. Drop it in Play or Convert to convert it for real.`, "err");
       return;
@@ -391,10 +536,15 @@ async function handleVerifyBytes(rawBytes, fileName) {
     try {
       info = await AuraEngine.inspect(rawBytes, WASM_URL);
     } catch (inspectErr) {
+      const canRepair = hasFparChunk(rawBytes);
       document.getElementById("vContainer").textContent = "CORRUPTED / BIT-ROT";
-      document.getElementById("btnRepairVer").disabled = false;
+      document.getElementById("btnRepairVer").disabled = !canRepair;
       badgesEl.appendChild(makeBadge("INTEGRITY FAILED", "err"));
-      setStatus(statusEl, `Container failed verification: ${inspectErr.message}. If it has FPAR parity, click Self-Heal.`, "err");
+      setStatus(
+        statusEl,
+        `Container failed verification: ${inspectErr.message}.${canRepair ? " Click Self-Heal to recover via FPAR RS parity." : " No FPAR parity chunks found in this file."}`,
+        "err"
+      );
       return;
     }
 
@@ -413,8 +563,11 @@ async function handleVerifyBytes(rawBytes, fileName) {
     badgesEl.appendChild(makeBadge(sigReport.badge, sigReport.tone));
     badgesEl.appendChild(makeBadge(info.sourceLossless ? "LOSSLESS PROVENANCE" : "LOSSY ORIGIN", info.sourceLossless ? "mint" : "warn"));
     if (info.fecStripes > 0) badgesEl.appendChild(makeBadge(`FPAR ×${info.fecStripes}`, "cyan"));
+    if (Array.isArray(info.rawMetadata) && info.rawMetadata.length > 0) {
+      badgesEl.appendChild(makeBadge(`XMET ×${info.rawMetadata.length}`, "mint"));
+    }
     if (sigReport.signerFingerprint) document.getElementById("btnPinCurrent").disabled = false;
-    setStatus(statusEl, sigReport.detail, sigReport.tone === "err" ? "err" : sigReport.tone === "warn" ? "warn" : "");
+    setStatus(statusEl, sigReport.detail + ` · ${AuraEngine.metadataSummary(info)}`, sigReport.tone === "err" ? "err" : sigReport.tone === "warn" ? "warn" : "");
   } catch (err) {
     setStatus(statusEl, "Verification error: " + (err && err.message ? err.message : err), "err");
   }
@@ -513,7 +666,7 @@ async function init() {
     document.getElementById("yawVal").textContent = "0°";
     document.getElementById("pitchVal").textContent = "0°";
     document.getElementById("rollVal").textContent = "0°";
-    if (state.auraBytes && document.getElementById("playMode").value === "spatial") {
+    if (state.auraBytes && state.info && state.info.verified && !state.info.isDsd && document.getElementById("playMode").value === "spatial") {
       decodeCurrentAudio(false);
     }
   });
@@ -522,7 +675,7 @@ async function init() {
     if (state.auraBytes) AuraEngine.triggerDownload(state.auraBytes, state.fileName);
   });
   document.getElementById("btnSignCurrent").addEventListener("click", async () => {
-    if (!state.auraBytes) return;
+    if (!state.auraBytes || !state.info || !state.info.verified) return;
     try {
       const signed = await AuraEngine.signAuraBytes(state.auraBytes, {
         wasmUrl: WASM_URL,

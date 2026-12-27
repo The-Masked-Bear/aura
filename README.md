@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="AURA v0.2.2 — Zero-Compromise Pure Lossless Audio Codec &amp; 3D Spatial Container" width="100%" />
+  <img src="assets/banner.svg" alt="AURA v0.3.0 — Zero-Compromise Pure Lossless Audio Codec &amp; 3D Spatial Container" width="100%" />
 </p>
 
 <p align="center">
   <a href="https://github.com/The-Masked-Bear/aura/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/The-Masked-Bear/aura/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <img src="https://img.shields.io/badge/Rust-1.78%2B%20%7C%200%20deps-8CFFFB?style=flat-square&labelColor=111111" alt="Zero-dependency Pure Rust" />
-  <img src="https://img.shields.io/badge/WASM-276%20KB-FFDE59?style=flat-square&labelColor=111111" alt="WASM Decoder" />
+  <img src="https://img.shields.io/badge/WASM-611%20KB-FFDE59?style=flat-square&labelColor=111111" alt="WASM Decoder" />
   <img src="https://img.shields.io/badge/Lossless-100%25%20Bit--Exact-B2FF9E?style=flat-square&labelColor=111111" alt="100% Bit-Exact Lossless" />
   <img src="https://img.shields.io/badge/License-MIT%20%7C%20Apache--2.0-FF90E8?style=flat-square&labelColor=111111" alt="MIT OR Apache-2.0 License" />
 </p>
@@ -27,17 +27,14 @@ Built around one non-negotiable rule: **no lossy layers, no psychoacoustic disca
 
 ---
 
-## What's New in v0.2.2 (Hard-Recheck Remediation Release)
+## What's New in v0.3.0 (Zero-Loss Metadata Preservation & Hardening Release)
 
-Closes all 10 findings (`R-01`–`R-10`) from the v0.2.1 hard recheck:
+- **Zero-Loss Metadata Engine (`src/metadata.rs` + `XMET` chunk):** Converting any supported audio file via the website, MV3 extension (`v1.1.0`), or CLI now preserves **all** structured tags (including custom & multi-value tags), cover artwork (`ARTW`, preferring Front Cover), chapters (`CHAP`), synced lyrics (`LYRC`), and **verbatim raw metadata container blocks** (`XMET`) across WAV/RF64 (`LIST INFO`/`adtl`, `bext`, `iXML`, `axml`, `cue `, `id3 `), FLAC (`VORBIS_COMMENT`, all `PICTURE` blocks, `CUESHEET`, `APPLICATION`, `ID3v2`/`v1`/`APEv2`), AIFF/AIFC, AU/SND, DSF, DSDIFF, MP3, MP4/M4A/ALAC, Ogg (`OpusTags`, `VorbisComment`, `OggFLAC`), WebM/Matroska, and WMA/ASF.
+- **Metadata Inspector & Raw Block Downloads:** Both the website (`#wb-play`) and MV3 extension (`player.html`) now display embedded cover art, every `META` tag, chapters, synced lyrics, and one-click **Download Raw** buttons for each preserved `XMET` block, plus preserved-metadata summaries in conversion history.
+- **DSD1 Full Metadata & ECDSA Signing:** `DSD1` containers now carry `META`, `CHAP`, `LYRC`, `ARTW`, `XMET`, and re-signable `ASIG` ECDSA-P256 authenticity signatures.
+- **Deep Audit Bug Fixes & Hardening:** Stopped filename tags from overwriting real embedded tags during conversion; hardened `src/rans.rs`, `src/float_lift.rs`, `src/fec.rs`, and `src/wasm_import.rs` (AIFF `twos`, AU EOF checks, strict DSF bounds, FLAC trailing tags); tightened `verifySignature` stream-header checks; fixed website/extension UI state, `PEAKS`/`DURATION` isolation, `< 0.01s` seek clamp, `BigInt` chunk-size scans, and `FPAR` repair button gating; bumped `docs/sw.js` to `aura-pwa-v2`.
 
-- **Bounded DSD1 & Overflow-Safe FEC (`R-01`, `R-02`):** `decode_dsd_chunk` bounds `ch_count` (`1..=64`), ties `ch_len` to `ceil(total_bits / 8)`, caps expanded output (`MAX_DSD_OUTPUT_BYTES`), and rejects trailing payload bytes; `validate_parity_params` checks `k > 255 - p` with zero addition and caps stripe RAM (`MAX_STRIPE_BYTES`) across all parity parsers and encoders.
-- **Unified Container, EOF, Spool & RF64 Rules (`R-03`–`R-07`):** `decode_aura` verifies final track frame coverage and master/track-0 agreement; all parsers require exact 48-byte `END!` at EOF; streaming encode uses exclusive `create_new` unique spool files; `validate_block_size` (`16..=65536`) covers public API, streaming, CLI, and `bench`; both `parse_wav` and streaming encode share strict `ds64` validation for RF64.
-- **Live Headroom Limiter & Metadata Validation (`R-08`, `R-09`):** `render_document_live` applies a linked peak limiter capped at `opts.normalize_peak_db`; `STEM`/`OBJD`/`OBJM`/`DRCP` reject `NaN`/`Inf` and out-of-range control values and keyframes past the track timeline.
-- **Website Accessibility (`R-10`):** JS sparks, parallax `rAF`, card tilt, cursor trail, touch sway, and phone-motion listeners now honor OS `prefers-reduced-motion: reduce`.
-- **Integrity vs Authenticity & Memory Model:** Stored `BLAKE3` digests are unkeyed hashes for accidental **bit-rot / integrity checking**, not cryptographic authenticity against an adversary who can rewrite the file. For multi-GB or untrusted archives, run `aura verify --stream` (bounded RAM); `read_aura_file` reads the full archive into memory before decode.
-
-## Core Capabilities (v0.2.x / Bitstream v1.1)
+## Core Capabilities (v0.3.x / Bitstream v1.1)
 
 - **Self-Healing Cauchy Reed-Solomon FEC (`FPAR`):** `--parity K:P` protects stripes of `K` frames with `P` parity shards over `GF(2^8)`. `aura repair` (and the live browser button) reconstructs wiped/corrupted frames byte-for-byte and re-signs `END!`.
 - **Lossless 1-Bit DSD64–DSD512 (`DSD1`):** Order-10 adaptive binary arithmetic coding + stereo `L ^ R` XOR with native Sony `.dsf` encode/decode (`dsd-encode` / `dsd-decode`).
@@ -50,7 +47,7 @@ Closes all 10 findings (`R-01`–`R-10`) from the v0.2.1 hard recheck:
 
 ## Why AURA Exists
 
-| Capability | WAV / RF64 | FLAC 1.4 | WavPack 5.6 | Streaming Atmos (`E-AC-3 JOC`) | **AURA v0.2.2** |
+| Capability | WAV / RF64 | FLAC 1.4 | WavPack 5.6 | Streaming Atmos (`E-AC-3 JOC`) | **AURA v0.3.0** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **100% Bit-Exact Lossless** | Yes | Yes | Yes | No | **Yes** |
 | **IEEE 32/64-bit Float (`>0 dBFS`)** | Yes | No | 32f | No | **Yes (`f32` & `f64` `to_bits()`)** |

@@ -217,7 +217,8 @@ impl FecStripe {
 
         let mut orig_lens = Vec::with_capacity(k);
         for _ in 0..k {
-            let l = read_varint(body, &mut pos)? as u32;
+            let l_u64 = read_varint(body, &mut pos)?;
+            let l = u32::try_from(l_u64).map_err(|_| "FPAR orig_len overflow")?;
             if l as usize > slen {
                 return Err("FPAR orig_len exceeds shard_len");
             }
@@ -225,21 +226,26 @@ impl FecStripe {
         }
         let mut shard_hashes = Vec::with_capacity(k);
         for _ in 0..k {
-            if pos + 16 > body.len() {
+            let end = pos.checked_add(16).ok_or("FPAR hash offset overflow")?;
+            if end > body.len() {
                 return Err("truncated FPAR shard hashes");
             }
             let mut h = [0u8; 16];
-            h.copy_from_slice(&body[pos..pos + 16]);
-            pos += 16;
+            h.copy_from_slice(&body[pos..end]);
+            pos = end;
             shard_hashes.push(h);
         }
         let mut parities = Vec::with_capacity(p);
         for _ in 0..p {
-            if pos + slen > body.len() {
+            let end = pos.checked_add(slen).ok_or("FPAR parity offset overflow")?;
+            if end > body.len() {
                 return Err("truncated FPAR parity data");
             }
-            parities.push(body[pos..pos + slen].to_vec());
-            pos += slen;
+            parities.push(body[pos..end].to_vec());
+            pos = end;
+        }
+        if pos != body.len() {
+            return Err("trailing bytes in FPAR payload");
         }
         Ok(Self {
             stripe_id,

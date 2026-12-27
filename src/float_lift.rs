@@ -128,23 +128,32 @@ pub fn unlift_f32(grid: &[i64], sideband: &[u8]) -> Result<Vec<i64>, &'static st
     let has_low = (flags & 1) != 0;
 
     let low_bytes = if has_low {
-        let len = read_varint(sideband, &mut pos)? as usize;
-        if pos + len > sideband.len() {
+        let len_u64 = read_varint(sideband, &mut pos)?;
+        let len = usize::try_from(len_u64).map_err(|_| "float32 low-bits length overflow")?;
+        let end = pos
+            .checked_add(len)
+            .ok_or("float32 low-bits offset overflow")?;
+        if end > sideband.len() {
             return Err("truncated float32 low-bits lane");
         }
-        let slice = &sideband[pos..pos + len];
-        pos += len;
+        let slice = &sideband[pos..end];
+        pos = end;
         slice
     } else {
         &[]
     };
     let mut low_br = BitReader::new(low_bytes);
 
-    let spec_count = read_varint(sideband, &mut pos)? as usize;
+    let spec_u64 = read_varint(sideband, &mut pos)?;
+    let spec_count = usize::try_from(spec_u64).map_err(|_| "float32 exception count overflow")?;
+    if spec_count > (sideband.len() - pos) / 5 {
+        return Err("float32 exception count exceeds sideband size");
+    }
     let mut specials = Vec::with_capacity(spec_count);
     let mut idx_acc = 0usize;
     for _ in 0..spec_count {
-        let delta = read_varint(sideband, &mut pos)? as usize;
+        let delta_u64 = read_varint(sideband, &mut pos)?;
+        let delta = usize::try_from(delta_u64).map_err(|_| "float32 exception delta overflow")?;
         let bits = read_u32_le(sideband, &mut pos)?;
         idx_acc = idx_acc
             .checked_add(delta)
@@ -307,23 +316,32 @@ pub fn unlift_f64(grid: &[i64], sideband: &[u8]) -> Result<Vec<i64>, &'static st
     let has_low = (flags & 1) != 0;
 
     let low_bytes = if has_low {
-        let len = read_varint(sideband, &mut pos)? as usize;
-        if pos + len > sideband.len() {
+        let len_u64 = read_varint(sideband, &mut pos)?;
+        let len = usize::try_from(len_u64).map_err(|_| "float64 low-bits length overflow")?;
+        let end = pos
+            .checked_add(len)
+            .ok_or("float64 low-bits offset overflow")?;
+        if end > sideband.len() {
             return Err("truncated float64 low-bits lane");
         }
-        let slice = &sideband[pos..pos + len];
-        pos += len;
+        let slice = &sideband[pos..end];
+        pos = end;
         slice
     } else {
         &[]
     };
     let mut low_br = BitReader::new(low_bytes);
 
-    let spec_count = read_varint(sideband, &mut pos)? as usize;
+    let spec_u64 = read_varint(sideband, &mut pos)?;
+    let spec_count = usize::try_from(spec_u64).map_err(|_| "float64 exception count overflow")?;
+    if spec_count > (sideband.len() - pos) / 9 {
+        return Err("float64 exception count exceeds sideband size");
+    }
     let mut specials = Vec::with_capacity(spec_count);
     let mut idx_acc = 0usize;
     for _ in 0..spec_count {
-        let delta = read_varint(sideband, &mut pos)? as usize;
+        let delta_u64 = read_varint(sideband, &mut pos)?;
+        let delta = usize::try_from(delta_u64).map_err(|_| "float64 exception delta overflow")?;
         let bits = read_u64_le(sideband, &mut pos)?;
         idx_acc = idx_acc
             .checked_add(delta)

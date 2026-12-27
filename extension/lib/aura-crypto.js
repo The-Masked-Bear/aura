@@ -354,6 +354,23 @@
         signerName: sig.signerName,
       };
     }
+    if (
+      (sig.sampleRate !== undefined && Number(sig.sampleRate) !== Number(info.sampleRate)) ||
+      (sig.totalFrames !== undefined && Number(sig.totalFrames) !== Number(info.totalFrames)) ||
+      (sig.sourceFormat !== undefined &&
+        String(sig.sourceFormat) !== String(info.sourceFormat || "AURA"))
+    ) {
+      return {
+        status: "mismatch-stream-params",
+        badge: "TAMPERED · STREAM HEADER MISMATCH",
+        tone: "err",
+        detail:
+          "Signed sample rate, frame count, or source format disagrees with the inspected container.",
+        signed: true,
+        signerFingerprint: sig.signerFingerprint,
+        signerName: sig.signerName,
+      };
+    }
 
     // 2. Verify public key fingerprint & ECDSA P-256 signature.
     let spkiBytes;
