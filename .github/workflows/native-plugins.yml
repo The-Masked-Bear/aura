@@ -62,8 +62,9 @@ jobs:
           path: aura-windows-mf-x64.zip
 
   macos-mediaext:
-    name: macOS 15 MediaExtension Static Lib & Swift Check
-    runs-on: macos-15
+    name: macOS 15+ MediaExtension Static Lib & Swift Check
+    runs-on: macos-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -98,3 +99,61 @@ jobs:
         with:
           name: aura-macos-mediaext-arm64
           path: aura-macos-mediaext-arm64.tar.gz
+
+  linux-vlc-ffmpeg:
+    name: Linux VLC Plugin & FFmpeg Demuxer
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install VLC & FFmpeg development headers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libvlc-dev libvlccore-dev vlc-bin vlc-plugin-base \
+            libavformat-dev libavcodec-dev libavutil-dev pkg-config
+
+      - name: Test and build shared libaura_c.a
+        run: |
+          cargo test --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
+          cargo build --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
+
+      - name: Build and smoke-test FFmpeg libavformat demuxer
+        run: make -C plugins/ffmpeg test
+
+      - name: Build and smoke-test VLC 3.x demux plugin
+        run: |
+          make -C plugins/vlc all
+          mkdir -p /tmp/vlc-aura/demux
+          cp plugins/vlc/build/libaura_plugin.so /tmp/vlc-aura/demux/
+          VLC_PLUGIN_PATH=/tmp/vlc-aura cvlc -I dummy --no-video \
+            --aout=afile --audiofile-file=/tmp/vlc-aura/out.wav --audiofile-format=s16 \
+            --play-and-exit docs/orbital_horizon_fec.aura
+          test -s /tmp/vlc-aura/out.wav
+          python3 -c 'import wave; w=wave.open("/tmp/vlc-aura/out.wav","rb"); assert w.getframerate()==48000 and w.getnchannels()==2 and w.getnframes()>300000, (w.getnchannels(), w.getframerate(), w.getnframes()); print("VLC_SMOKE_OK", w.getnchannels(), w.getframerate(), w.getnframes())'
+
+      - name: Package VLC & FFmpeg artifacts
+        run: |
+          mkdir -p dist/vlc-linux-x64 dist/ffmpeg-linux-x64/lib
+          cp plugins/vlc/build/libaura_plugin.so plugins/vlc/install-vlc-plugin.sh plugins/vlc/README.md dist/vlc-linux-x64/
+          tar -czf aura-vlc-linux-x64.tar.gz -C dist vlc-linux-x64
+          cp plugins/ffmpeg/auradec.c plugins/ffmpeg/aura-ffmpeg.patch plugins/ffmpeg/aura_ffmpeg_smoke.c plugins/ffmpeg/Makefile plugins/ffmpeg/README.md dist/ffmpeg-linux-x64/
+          cp plugins/macos-mediaext/aura-c/include/aura_c.h dist/ffmpeg-linux-x64/
+          cp plugins/macos-mediaext/aura-c/target/release/libaura_c.a dist/ffmpeg-linux-x64/lib/
+          tar -czf aura-ffmpeg-linux-x64.tar.gz -C dist ffmpeg-linux-x64
+
+      - name: Upload VLC Linux plugin artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aura-vlc-linux-x64
+          path: aura-vlc-linux-x64.tar.gz
+
+      - name: Upload FFmpeg demuxer bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aura-ffmpeg-linux-x64
+          path: aura-ffmpeg-linux-x64.tar.gz

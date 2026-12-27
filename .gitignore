@@ -14,14 +14,11 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Android build outputs & signing keys
-/android/build/
-/android/aura-jni/target/
+# Packaged outputs
 /dist/
-*.apk
-*.keystore
-*.jks
 
 # Native plugin build outputs
 /plugins/windows-mf/target/
 /plugins/macos-mediaext/aura-c/target/
+/plugins/vlc/build/
+/plugins/ffmpeg/build/

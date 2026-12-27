@@ -1,0 +1,31 @@
+diff --git a/configure b/configure
+--- a/configure
++++ b/configure
+@@ -248,6 +248,7 @@ External library support:
+   --enable-libass          enable libass subtitles reading,
+                            needed for subtitles and ass filter [no]
++  --enable-libaura         enable AURA lossless & 3D spatial audio demuxer [no]
+   --enable-libbluray       enable BluRay reading using libbluray [no]
+@@ -1840,6 +1841,7 @@ EXTERNAL_LIBRARY_LIST="
+     libaom
+     libass
++    libaura
+     libbluray
+@@ -3550,6 +3552,7 @@ audiotoolbox_outdev_deps="audiotoolbox"
++aura_demuxer_deps="libaura"
+ av1_demuxer_select="av1_frame_merge_bsf av1_parser"
+@@ -6680,6 +6683,7 @@ enabled libass            && require_pkg_config libass libass "ass/ass.h" ass_li
++enabled libaura           && require libaura aura_c.h aura_c_open -laura_c
+ enabled libbluray         && require_pkg_config libbluray libbluray "libbluray/bluray.h" bd_open
+diff --git a/libavformat/Makefile b/libavformat/Makefile
+--- a/libavformat/Makefile
++++ b/libavformat/Makefile
+@@ -120,6 +120,7 @@ OBJS-$(CONFIG_AU_DEMUXER)                += au.o pcm.o
++OBJS-$(CONFIG_AURA_DEMUXER)              += auradec.o
+ OBJS-$(CONFIG_AV1_DEMUXER)               += av1dec.o
+diff --git a/libavformat/allformats.c b/libavformat/allformats.c
+--- a/libavformat/allformats.c
++++ b/libavformat/allformats.c
+@@ -78,6 +78,7 @@ extern const FFInputFormat  ff_au_demuxer;
++extern const FFInputFormat  ff_aura_demuxer;
+ extern const FFInputFormat  ff_av1_demuxer;
