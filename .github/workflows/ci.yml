@@ -54,3 +54,36 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq flac wavpack
           cargo run --release -- bench --duration 2 --level default --block-size 4096
+
+      - name: Build & test macOS 15 MediaExtension static library (libaura_c.a)
+        if: matrix.os == 'macos-15'
+        run: |
+          cargo test --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
+          cargo build --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
+
+      - name: Type-check Swift MediaExtension Format Reader (macOS 15)
+        if: matrix.os == 'macos-15'
+        run: |
+          SDK=$(xcrun --show-sdk-path --sdk macosx)
+          swiftc -typecheck -sdk "$SDK" -target arm64-apple-macos15.0 \
+            -import-objc-header plugins/macos-mediaext/AuraFormatReader/AuraFormatReader-Bridging-Header.h \
+            -I plugins/macos-mediaext/aura-c/include \
+            plugins/macos-mediaext/AuraFormatReader/AuraFormatReaderExtension.swift
+
+      - name: Package & upload macOS MediaExtension artifact
+        if: matrix.os == 'macos-15'
+        run: |
+          mkdir -p dist/macos-mediaext/lib
+          cp plugins/macos-mediaext/aura-c/target/release/libaura_c.a dist/macos-mediaext/lib/
+          cp plugins/macos-mediaext/aura-c/include/aura_c.h dist/macos-mediaext/
+          cp -r plugins/macos-mediaext/AuraFormatReader dist/macos-mediaext/
+          cp -r plugins/macos-mediaext/AuraMediaHost dist/macos-mediaext/
+          cp plugins/macos-mediaext/project.yml plugins/macos-mediaext/README.md dist/macos-mediaext/
+          tar -czf aura-macos-mediaext-arm64.tar.gz -C dist macos-mediaext
+
+      - name: Upload macOS MediaExtension artifact
+        if: matrix.os == 'macos-15'
+        uses: actions/upload-artifact@v4
+        with:
+          name: aura-macos-mediaext-arm64
+          path: aura-macos-mediaext-arm64.tar.gz

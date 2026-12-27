@@ -31,25 +31,30 @@ final class AuraFormatReader: NSObject, MEFormatReader {
         guard fileLen > 8 && fileLen <= 512 * 1024 * 1024 else {
             throw MEError(.parsingFailure)
         }
-        var data = Data(count: fileLen)
-        let readCount: Int = try data.withUnsafeMutableBytes { rawBuf in
-            guard let base = rawBuf.baseAddress else { return 0 }
-            var total = 0
-            while total < fileLen {
-                let want = min(65536, fileLen - total)
-                var got = 0
-                try byteSource.readData(
-                    ofLength: want,
-                    fromOffset: Int64(total),
-                    toDestination: base.advanced(by: total),
-                    bytesRead: &got
-                )
-                if got <= 0 { break }
-                total += got
+        var data = Data()
+        data.reserveCapacity(fileLen)
+        var total = 0
+        while total < fileLen {
+            let want = min(65536, fileLen - total)
+            let sem = DispatchSemaphore(value: 0)
+            var chunkData: Data?
+            var readErr: (any Error)?
+            byteSource.read(length: want, from: Int64(total)) { chunk, err in
+                chunkData = chunk
+                readErr = err
+                sem.signal()
             }
-            return total
+            sem.wait()
+            if let err = readErr {
+                throw err
+            }
+            guard let chunk = chunkData, !chunk.isEmpty else {
+                break
+            }
+            data.append(chunk)
+            total += chunk.count
         }
-        guard readCount == fileLen else {
+        guard total == fileLen else {
             throw MEError(.parsingFailure)
         }
 
@@ -157,7 +162,6 @@ final class AuraTrackReader: NSObject, METrackReader {
         )
         trackInfo.isEnabled = true
         trackInfo.naturalTimescale = CMTimeScale(info.sample_rate)
-        trackInfo.trackEdits = []
         completionHandler(trackInfo, nil)
     }
 

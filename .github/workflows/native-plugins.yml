@@ -61,45 +61,6 @@ jobs:
           name: aura-windows-mf-x64
           path: aura-windows-mf-x64.zip
 
-  macos-mediaext:
-    name: macOS 15+ MediaExtension Static Lib & Swift Check
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Test and build libaura_c.a
-        run: |
-          cargo test --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
-          cargo build --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
-
-      - name: Type-check Swift MediaExtension Format Reader
-        run: |
-          SDK=$(xcrun --show-sdk-path --sdk macosx)
-          swiftc -typecheck -sdk "$SDK" -target arm64-apple-macos15.0 \
-            -import-objc-header plugins/macos-mediaext/AuraFormatReader/AuraFormatReader-Bridging-Header.h \
-            -I plugins/macos-mediaext/aura-c/include \
-            plugins/macos-mediaext/AuraFormatReader/AuraFormatReaderExtension.swift
-
-      - name: Package macOS MediaExtension source + libaura_c.a
-        run: |
-          mkdir -p dist/macos-mediaext/lib
-          cp plugins/macos-mediaext/aura-c/target/release/libaura_c.a dist/macos-mediaext/lib/
-          cp plugins/macos-mediaext/aura-c/include/aura_c.h dist/macos-mediaext/
-          cp -r plugins/macos-mediaext/AuraFormatReader dist/macos-mediaext/
-          cp -r plugins/macos-mediaext/AuraMediaHost dist/macos-mediaext/
-          cp plugins/macos-mediaext/project.yml plugins/macos-mediaext/README.md dist/macos-mediaext/
-          tar -czf aura-macos-mediaext-arm64.tar.gz -C dist macos-mediaext
-
-      - name: Upload macOS MediaExtension artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: aura-macos-mediaext-arm64
-          path: aura-macos-mediaext-arm64.tar.gz
-
   linux-vlc-ffmpeg:
     name: Linux VLC Plugin & FFmpeg Demuxer
     runs-on: ubuntu-latest

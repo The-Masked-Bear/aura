@@ -6,6 +6,11 @@
  * Because decoded PCM is emitted directly as standard PCM codec IDs, ffmpeg, ffprobe,
  * ffplay, mpv, and any libavformat-based player get native support without a second codec.
  *
+ * Compatible with FFmpeg 5.x, 6.x, 7.x, and 8.x:
+ *   - Define `AURA_FFMPEG_IN_TREE` inside an FFmpeg source tree (`FFInputFormat`).
+ *   - Without `AURA_FFMPEG_IN_TREE`, exposes portable `aura_ff_*` entry points for
+ *     standalone linking and smoke-testing across any libavformat major version.
+ *
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
@@ -220,16 +225,13 @@ const FFInputFormat ff_aura_demuxer = {
     .read_close     = aura_read_close,
 };
 #else
-const AVInputFormat ff_aura_demuxer = {
-    .name           = "aura",
-    .long_name      = "AURA lossless & 3D spatial audio",
-    .extensions     = "aura",
-    .flags          = AVFMT_GENERIC_INDEX,
-    .priv_data_size = sizeof(AuraDemuxContext),
-    .read_probe     = aura_probe,
-    .read_header    = aura_read_header,
-    .read_packet    = aura_read_packet,
-    .read_seek      = aura_read_seek,
-    .read_close     = aura_read_close,
-};
+/* Portable standalone entry points for FFmpeg 5/6/7/8+ where FFInputFormat is private. */
+size_t aura_ff_priv_data_size(void)                { return sizeof(AuraDemuxContext); }
+int    aura_ff_probe(const AVProbeData *p)         { return aura_probe(p); }
+int    aura_ff_read_header(AVFormatContext *s)     { return aura_read_header(s); }
+int    aura_ff_read_packet(AVFormatContext *s, AVPacket *pkt) { return aura_read_packet(s, pkt); }
+int    aura_ff_read_seek(AVFormatContext *s, int stream_index, int64_t ts, int flags) {
+    return aura_read_seek(s, stream_index, ts, flags);
+}
+int    aura_ff_read_close(AVFormatContext *s)      { return aura_read_close(s); }
 #endif
