@@ -5,9 +5,9 @@ Uses Apple's official **macOS 15 Sequoia `MediaExtension.framework`** (`MEFormat
 ## Honest macOS Compatibility
 - **QuickTime Player / Finder Quick Look / Safari / AVFoundation:** Supported on **macOS 15+** once signed with an Apple Developer Team ID provisioning profile and enabled in System Settings.
 - **Apple Music (`Music.app`):** Apple does **not** allow third-party `MediaExtension` format readers inside `Music.app`.
-- **Signing requirement:** Apple enforces the `com.apple.developer.mediaextension.formatreader` entitlement on an explicit App ID — CI builds and tests the Rust `libaura_c.a` static library, while building & signing the `.appex` host app requires Xcode 16+ on a Mac with your own Apple Developer Team ID.
+- **Signing requirement:** Apple enforces the `com.apple.developer.mediaextension.formatreader` entitlement on an explicit App ID — CI builds and tests the Rust `libaura_c.a` static library and type-checks the Swift extension (`-target arm64-apple-macos15.0` on Xcode 26 / `macos-latest`), while building & signing the `.appex` host app requires Xcode on a Mac with your own Apple Developer Team ID. (Note: Xcode 16.4 / `MacOSX15.5.sdk` exhibits a Swift compiler diagnostic on `NS_SWIFT_ASYNC_NAME(getter:...)` protocol requirements in `MEFormatReader.h`; use Xcode 26+ when compiling the Swift target targeting macOS 15.0+.)
 
-## Build & Enable on a Mac (macOS 15+ / Xcode 16+)
+## Build & Enable on a Mac (macOS 15+ / Xcode 26+)
 ```bash
 # 1. Build the zero-dependency Rust static library
 cargo build --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml

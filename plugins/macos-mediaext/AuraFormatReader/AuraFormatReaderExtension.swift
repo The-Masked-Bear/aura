@@ -83,22 +83,23 @@ final class AuraFormatReader: NSObject, MEFormatReader {
         handleLock.unlock()
     }
 
-    var fileInfo: MEFileInfo {
-        get async throws {
-            let info = MEFileInfo()
-            info.duration = CMTime(value: Int64(streamInfo.total_frames), timescale: CMTimeScale(streamInfo.sample_rate))
-            info.fragmentsStatus = .couldNotContainFragments
-            return info
-        }
+    func loadFileInfo(completionHandler: @escaping (MEFileInfo?, (any Error)?) -> Void) {
+        let fileInfo = MEFileInfo()
+        fileInfo.duration = CMTime(value: Int64(streamInfo.total_frames), timescale: CMTimeScale(streamInfo.sample_rate))
+        fileInfo.fragmentsStatus = .couldNotContainFragments
+        completionHandler(fileInfo, nil)
     }
 
-    var metadata: [AVMetadataItem] {
-        get async throws { [] }
+    func loadMetadata(completionHandler: @escaping ([AVMetadataItem]?, (any Error)?) -> Void) {
+        completionHandler([], nil)
     }
 
-    var trackReaders: [any METrackReader] {
-        get async throws {
-            [try AuraTrackReader(parent: self, info: streamInfo)]
+    func loadTrackReaders(completionHandler: @escaping ([any METrackReader]?, (any Error)?) -> Void) {
+        do {
+            let reader = try AuraTrackReader(parent: self, info: streamInfo)
+            completionHandler([reader], nil)
+        } catch {
+            completionHandler(nil, error)
         }
     }
 
@@ -153,17 +154,15 @@ final class AuraTrackReader: NSObject, METrackReader {
         super.init()
     }
 
-    var trackInfo: METrackInfo {
-        get async throws {
-            let info = METrackInfo(
-                __mediaType: kCMMediaType_Audio,
-                trackID: 1,
-                formatDescriptions: [formatDesc]
-            )
-            info.isEnabled = true
-            info.naturalTimescale = CMTimeScale(self.info.sample_rate)
-            return info
-        }
+    func loadTrackInfo(completionHandler: @escaping (METrackInfo?, (any Error)?) -> Void) {
+        let trackInfo = METrackInfo(
+            __mediaType: kCMMediaType_Audio,
+            trackID: 1,
+            formatDescriptions: [formatDesc]
+        )
+        trackInfo.isEnabled = true
+        trackInfo.naturalTimescale = CMTimeScale(info.sample_rate)
+        completionHandler(trackInfo, nil)
     }
 
     func generateSampleCursor(
@@ -178,45 +177,42 @@ final class AuraTrackReader: NSObject, METrackReader {
         completionHandler(cursor, nil)
     }
 
-    var sampleCursorAtFirstSampleInDecodeOrder: any MESampleCursor {
-        get async throws {
-            AuraSampleCursor(parent: parent, info: info, formatDesc: formatDesc, frame: 0, chunkFrames: chunkFrames)
-        }
+    func generateSampleCursorAtFirstSampleInDecodeOrder(
+        completionHandler: @escaping ((any MESampleCursor)?, (any Error)?) -> Void
+    ) {
+        let cursor = AuraSampleCursor(parent: parent, info: info, formatDesc: formatDesc, frame: 0, chunkFrames: chunkFrames)
+        completionHandler(cursor, nil)
     }
 
-    var sampleCursorAtLastSampleInDecodeOrder: any MESampleCursor {
-        get async throws {
-            let lastStart: UInt64
-            if info.total_frames == 0 {
-                lastStart = 0
-            } else {
-                lastStart = ((info.total_frames - 1) / chunkFrames) * chunkFrames
-            }
-            return AuraSampleCursor(parent: parent, info: info, formatDesc: formatDesc, frame: lastStart, chunkFrames: chunkFrames)
+    func generateSampleCursorAtLastSampleInDecodeOrder(
+        completionHandler: @escaping ((any MESampleCursor)?, (any Error)?) -> Void
+    ) {
+        let lastStart: UInt64
+        if info.total_frames == 0 {
+            lastStart = 0
+        } else {
+            lastStart = ((info.total_frames - 1) / chunkFrames) * chunkFrames
         }
+        let cursor = AuraSampleCursor(parent: parent, info: info, formatDesc: formatDesc, frame: lastStart, chunkFrames: chunkFrames)
+        completionHandler(cursor, nil)
     }
 
-    var uneditedDuration: CMTime {
-        get async throws {
-            CMTime(value: Int64(info.total_frames), timescale: CMTimeScale(info.sample_rate))
-        }
+    func loadUneditedDuration(completionHandler: @escaping (CMTime, (any Error)?) -> Void) {
+        completionHandler(CMTime(value: Int64(info.total_frames), timescale: CMTimeScale(info.sample_rate)), nil)
     }
 
-    var totalSampleDataLength: Int64 {
-        get async throws {
-            let fb = Int64(info.channels) * Int64(info.bits_per_sample / 8)
-            return Int64(info.total_frames) * fb
-        }
+    func loadTotalSampleDataLength(completionHandler: @escaping (Int64, (any Error)?) -> Void) {
+        let fb = Int64(info.channels) * Int64(info.bits_per_sample / 8)
+        completionHandler(Int64(info.total_frames) * fb, nil)
     }
 
-    var estimatedDataRate: Float {
-        get async throws {
-            Float(info.sample_rate) * Float(info.channels) * Float(info.bits_per_sample)
-        }
+    func loadEstimatedDataRate(completionHandler: @escaping (Float, (any Error)?) -> Void) {
+        let bps = Float(info.sample_rate) * Float(info.channels) * Float(info.bits_per_sample)
+        completionHandler(bps, nil)
     }
 
-    var metadata: [AVMetadataItem] {
-        get async throws { [] }
+    func loadMetadata(completionHandler: @escaping ([AVMetadataItem]?, (any Error)?) -> Void) {
+        completionHandler([], nil)
     }
 }
 

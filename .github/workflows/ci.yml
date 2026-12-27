@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15]
+        os: [ubuntu-latest, macos-latest]
 
     steps:
       - uses: actions/checkout@v4
@@ -56,13 +56,13 @@ jobs:
           cargo run --release -- bench --duration 2 --level default --block-size 4096
 
       - name: Build & test macOS 15 MediaExtension static library (libaura_c.a)
-        if: matrix.os == 'macos-15'
+        if: matrix.os == 'macos-latest'
         run: |
           cargo test --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
           cargo build --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
 
       - name: Type-check Swift MediaExtension Format Reader (macOS 15)
-        if: matrix.os == 'macos-15'
+        if: matrix.os == 'macos-latest'
         run: |
           SDK=$(xcrun --show-sdk-path --sdk macosx)
           swiftc -typecheck -sdk "$SDK" -target arm64-apple-macos15.0 \
@@ -71,7 +71,7 @@ jobs:
             plugins/macos-mediaext/AuraFormatReader/AuraFormatReaderExtension.swift
 
       - name: Package & upload macOS MediaExtension artifact
-        if: matrix.os == 'macos-15'
+        if: matrix.os == 'macos-latest'
         run: |
           mkdir -p dist/macos-mediaext/lib
           cp plugins/macos-mediaext/aura-c/target/release/libaura_c.a dist/macos-mediaext/lib/
@@ -82,7 +82,7 @@ jobs:
           tar -czf aura-macos-mediaext-arm64.tar.gz -C dist macos-mediaext
 
       - name: Upload macOS MediaExtension artifact
-        if: matrix.os == 'macos-15'
+        if: matrix.os == 'macos-latest'
         uses: actions/upload-artifact@v4
         with:
           name: aura-macos-mediaext-arm64
