@@ -506,7 +506,8 @@ mod win_impl {
             }
 
             let mut guard = self.state.lock().unwrap();
-            let mut ss = guard.stream_state.lock().unwrap();
+            let stream_state = guard.stream_state.clone();
+            let mut ss = stream_state.lock().unwrap();
             let start_frame = if let Some(hns) = seek_hns {
                 let f = ((hns.max(0) as u128 * self.data.sample_rate as u128) / 10_000_000u128)
                     as u64;
@@ -527,7 +528,7 @@ mod win_impl {
                     source: self.to_interface::<IMFMediaSource>(),
                     sd: self.sd.clone(),
                     data: self.data.clone(),
-                    state: guard.stream_state.clone(),
+                    state: stream_state.clone(),
                 }
                 .into();
                 guard.stream = Some(s.clone());
