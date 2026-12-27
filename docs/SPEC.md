@@ -39,7 +39,8 @@ Followed by self-describing chunks:
 | `FPAR` | Optional `v1.1` systematic Cauchy Reed-Solomon parity stripe (`stripe_id`, `first_frame_idx`, `k`, `p`, original frame lengths, `p` parity shards over `GF(2^8)`) |
 | `DSD1` | Optional `v1.1` lossless 1-bit DSD64–DSD512 stream (Order-10 adaptive binary arithmetic coding + stereo `L ^ R` XOR) |
 | `SEEK` | O(log N) random-access index (`track_id`, `sample_offset`, `frame_count`, `byte_offset`, `chunk_total_len`) |
-| `END!` | Footer (`48` bytes): `seek_offset: u64`, `seek_len: u64`, and whole-file `BLAKE3-256` digest (`32` bytes) |
+| `ASIG` | Optional UTF-8 JSON authenticity signature chunk (placed after `SEEK` and before `END!`): `ECDSA-P256-SHA256` signature binding `masterBlake3`, `payloadBlake3` (all bytes prior to `ASIG`), `sourceFormat`, `sourceLossless`, `origin`, `signerName`, `signerFingerprint`, and embedded SPKI public key. Covered by `END!` whole-file digest; safely skipped by older decoders. |
+| `END!` | Footer (`48` bytes): `chunk_count: u64`, `seek_offset: u64`, and whole-file `BLAKE3-256` digest (`32` bytes) |
 
 ## Safety Bounds & Streaming Guarantees (`v0.2.1`)
 - `AHDR` enforces `block_size` in `16..=65536`, non-zero `sample_rate`, `<= 64` bed channels, `<= 256` tracks, unique `track_id`s, and forbids duplicate `AHDR` chunks.

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AURA Player</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="popup-body">
+  <header class="popup-head">
+    <img src="icons/icon-48.png" width="32" height="32" alt="AURA icon" class="popup-logo">
+    <div>
+      <h1>AURA</h1>
+      <p>Lossless &amp; 3D Spatial Extension</p>
+    </div>
+  </header>
+
+  <main class="popup-main">
+    <button id="btnOpenPlay" class="btn btn-mint" type="button">▶ Open Player &amp; Spatial Lab</button>
+    <button id="btnOpenConvert" class="btn btn-yellow" type="button">⇄ Convert Any File to .aura</button>
+    <button id="btnOpenVerify" class="btn btn-cyan" type="button">✓ Verify .aura Authenticity</button>
+    <a class="btn btn-surface" href="https://the-masked-bear.github.io/aura/#wasm-lab" target="_blank" rel="noopener">↗ Official Verification Site</a>
+
+    <section class="popup-opts">
+      <label class="toggle-row">
+        <input type="checkbox" id="optIntercept">
+        <span>Auto-open local <code>file:///*.aura</code></span>
+      </label>
+      <label class="toggle-row">
+        <input type="checkbox" id="optAutoConvert">
+        <span>Auto-convert renamed files to real <code>.aura</code></span>
+      </label>
+      <label class="toggle-row">
+        <input type="checkbox" id="optAutoSign">
+        <span>Sign converted files (ECDSA P-256)</span>
+      </label>
+    </section>
+
+    <div class="popup-key">
+      <span>Device Signer Key</span>
+      <code id="popupFp">Loading...</code>
+    </div>
+    <p class="popup-tip">Tip: Enable <strong>"Allow access to file URLs"</strong> in extension settings to double-click local <code>.aura</code> files directly.</p>
+  </main>
+
+  <script src="lib/aura-crypto.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

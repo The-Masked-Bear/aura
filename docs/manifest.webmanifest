@@ -1,0 +1,50 @@
+{
+  "name": "AURA — Lossless & Spatial Audio Studio",
+  "short_name": "AURA Player",
+  "description": "Play, convert, and cryptographically verify genuine .aura lossless and 3D spatial audio files offline on Windows, macOS, iOS, and Android.",
+  "start_url": "./#wasm-lab",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#09090D",
+  "theme_color": "#FFDE59",
+  "categories": ["music", "multimedia", "utilities"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "file_handlers": [
+    {
+      "action": "./#wasm-lab",
+      "name": "AURA Lossless Audio File",
+      "accept": {
+        "application/octet-stream": [".aura"],
+        "audio/x-aura": [".aura"]
+      },
+      "icons": [
+        {
+          "src": "./icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ],
+      "launch_type": "single-client"
+    }
+  ]
+}

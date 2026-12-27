@@ -1,16 +1,32 @@
-//! Zero-dependency WebAssembly (`wasm32-unknown-unknown`) decoder & verifier bindings.
+//! Zero-dependency WebAssembly (`wasm32-unknown-unknown`) codec, verifier, converter & spatial engine.
 //!
-//! Exports clean C-ABI functions so browsers can drag and drop real `.aura` files,
-//! verify every frame's `BLAKE3-128` + master `BLAKE3-256` hash, self-heal damaged files
-//! with `FPAR` Reed-Solomon parity, and decode/render real lossless audio directly in JS.
+//! Exports clean C-ABI functions so browsers and extensions can:
+//! - Sniff magic bytes to tell genuine `.aura` files apart from renamed FLAC/WAV/MP3/etc. files.
+//! - Convert lossless formats (`WAV`/`RF64`, `FLAC`, `AIFF`/`AIFC`, `AU`, `DSF`, `DFF`) bit-exactly
+//!   with zero resampling, or wrap Web-Audio-decoded `f32` PCM (`MP3`, `M4A`/`AAC`, `OGG`/`Opus`,
+//!   `WebM`) into genuine `.aura` containers tagged honestly with source provenance.
+//! - Attach and inspect `ASIG` cryptographic authenticity signature chunks right before `END!`,
+//!   preserving `SEEK` offsets and recomputing the whole-file `BLAKE3-256` footer digest.
+//! - Verify every frame's `BLAKE3-128`, master `BLAKE3-256`, and self-heal damaged files via `FPAR`
+//!   Cauchy Reed-Solomon parity.
+//! - Decode full-quality direct audio or render 3D spatial binaural FFT-HRIR audio with live head
+//!   tracking (`yaw`, `pitch`, `roll`).
 
 use crate::blake3;
-use crate::container::{decode_aura, repair_aura_bytes};
-use crate::format::SampleFormat;
+use crate::codec::CompressionLevel;
+use crate::container::{
+    decode_aura, decode_dsd_aura, encode_aura_with_options, encode_dsd_aura, repair_aura_bytes,
+    AuraDocument, EncodeOptions, Metadata, MAGIC,
+};
+use crate::format::{AudioBuffer, ChannelLayout, SampleFormat};
 use crate::spatial::{render_document, RenderOptions, RenderTarget};
+use crate::wasm_import::{import_lossless_bytes, sniff_format, ImportedAudio};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::slice;
+
+const MAX_ASIG_BYTES: usize = 64 * 1024;
+const MAX_WASM_CH_BYTES: usize = 256 * 1024 * 1024;
 
 thread_local! {
     static LAST_ERR: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -47,7 +63,71 @@ fn pack_vec(v: Vec<u8>) -> u64 {
     (ptr << 32) | len
 }
 
-/// Allocate `len` bytes in linear WASM memory for JS to copy `.aura` input bytes into.
+unsafe fn read_utf8_arg(ptr: *const u8, len: usize) -> String {
+    if ptr.is_null() || len == 0 {
+        return String::new();
+    }
+    String::from_utf8_lossy(slice::from_raw_parts(ptr, len)).into_owned()
+}
+
+fn write_chunk(out: &mut Vec<u8>, fourcc: &[u8; 4], payload: &[u8]) {
+    out.extend_from_slice(fourcc);
+    out.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    out.extend_from_slice(payload);
+}
+
+fn level_from_code(code: u32) -> CompressionLevel {
+    match code {
+        0 => CompressionLevel::Fast,
+        2 => CompressionLevel::Max,
+        _ => CompressionLevel::Default,
+    }
+}
+
+/// Scan a validated `.aura` container for an `ASIG` chunk and compute the canonical
+/// `payload_blake3` digest (covering everything prior to `ASIG`, or prior to `END!` if unsigned).
+fn scan_asig_and_payload_hash(bytes: &[u8]) -> (Option<String>, [u8; 32]) {
+    if bytes.len() < 8 || &bytes[0..8] != MAGIC {
+        return (None, [0u8; 32]);
+    }
+    let mut pos = 8usize;
+    let mut sig_json: Option<String> = None;
+    let mut sig_start: Option<usize> = None;
+    let mut end_start: Option<usize> = None;
+
+    while pos + 12 <= bytes.len() {
+        let chunk_start = pos;
+        let fourcc = &bytes[pos..pos + 4];
+        let payload_len = u64::from_le_bytes(bytes[pos + 4..pos + 12].try_into().unwrap());
+        let Ok(plen) = usize::try_from(payload_len) else {
+            break;
+        };
+        let Some(pstart) = pos.checked_add(12) else {
+            break;
+        };
+        let Some(pend) = pstart.checked_add(plen) else {
+            break;
+        };
+        if pend > bytes.len() {
+            break;
+        }
+        if fourcc == b"ASIG" && plen <= MAX_ASIG_BYTES {
+            if let Ok(s) = std::str::from_utf8(&bytes[pstart..pend]) {
+                sig_json = Some(s.to_string());
+                sig_start = Some(chunk_start);
+            }
+        } else if fourcc == b"END!" {
+            end_start = Some(chunk_start);
+            break;
+        }
+        pos = pend;
+    }
+
+    let cut = sig_start.or(end_start).unwrap_or(bytes.len());
+    (sig_json, blake3::hash(&bytes[..cut]))
+}
+
+/// Allocate `len` bytes in linear WASM memory for JS to copy input bytes into.
 #[no_mangle]
 pub extern "C" fn aura_alloc(len: usize) -> *mut u8 {
     let mut buf = vec![0u8; len.max(1)].into_boxed_slice();
@@ -74,20 +154,94 @@ pub extern "C" fn aura_last_error() -> u64 {
     LAST_ERR.with(|e| pack_vec(e.borrow().clone()))
 }
 
-/// Verify and inspect an `.aura` file buffer inside WASM. Returns packed UTF-8 JSON `(ptr<<32)|len`, or `0` on error.
+/// Return packed UTF-8 hex `BLAKE3-256` digest of an arbitrary buffer.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn aura_blake3_hex(ptr: *const u8, len: usize) -> u64 {
+    let input = if ptr.is_null() || len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(ptr, len)
+    };
+    let hex = blake3::to_hex(&blake3::hash(input));
+    pack_vec(hex.into_bytes())
+}
+
+/// Detect the real container format by magic bytes (never trusting file extensions).
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn aura_sniff_json(ptr: *const u8, len: usize) -> u64 {
+    let input = if ptr.is_null() || len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(ptr, len)
+    };
+    let fmt = sniff_format(input);
+    let is_aura = fmt == crate::wasm_import::SniffedFormat::Aura;
+    let is_native = fmt.is_native_lossless();
+    let needs_web_audio = !is_aura && !is_native;
+    let json = format!(
+        "{{\"format\":\"{}\",\"isAura\":{is_aura},\"isNativeLossless\":{is_native},\"needsWebAudio\":{needs_web_audio}}}",
+        json_escape(fmt.label())
+    );
+    pack_vec(json.into_bytes())
+}
+
+/// Verify and inspect an `.aura` file buffer (PCM/spatial OR `DSD1`).
+/// Returns packed UTF-8 JSON `(ptr<<32)|len`, or `0` on error.
 ///
 /// # Safety
 /// `ptr` must point to `len` readable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
     let input = slice::from_raw_parts(ptr, len);
+    let (sig_json, payload_blake3) = scan_asig_and_payload_hash(input);
+    let sig_field = sig_json
+        .as_deref()
+        .filter(|s| s.trim_start().starts_with('{'))
+        .unwrap_or("null");
+
+    // Check DSD1 container if standard PCM decode fails with missing AHDR
     let (doc, idx) = match decode_aura(input) {
         Ok(res) => res,
-        Err(e) => {
-            set_err(e);
+        Err(pcm_err) => {
+            if let Ok((dsd, meta)) = decode_dsd_aura(input) {
+                let dur = if dsd.sample_rate > 0 {
+                    dsd.total_bits as f64 / dsd.sample_rate as f64
+                } else {
+                    0.0
+                };
+                let master_hex = blake3::to_hex(&blake3::hash(&dsd.to_canonical_bytes()));
+                let src_fmt = meta.get("aura_source_format").unwrap_or("DSD");
+                let src_lossless = meta.get("aura_source_lossless").unwrap_or("true") == "true";
+                let origin = meta.get("aura_origin").unwrap_or("direct-encode");
+                let note = meta.get("aura_conversion_note").unwrap_or("");
+                let json = format!(
+                    "{{\"isDsd\":true,\"version\":\"1.1\",\"sampleRate\":{},\"format\":\"{}\",\"layout\":\"{} ch DSD\",\"totalFrames\":{},\"duration\":{dur:.4},\"blockSize\":0,\"fileSize\":{},\"rawPcmBytes\":{},\"chunks\":0,\"frames\":0,\"fecStripes\":0,\"verified\":true,\"blake3\":\"{master_hex}\",\"payloadBlake3\":\"{}\",\"title\":\"{}\",\"artist\":\"{}\",\"sourceFormat\":\"{}\",\"sourceLossless\":{src_lossless},\"origin\":\"{}\",\"conversionNote\":\"{}\",\"hasArtwork\":false,\"artworkMime\":\"\",\"hasSpatial\":false,\"tracks\":[],\"objects\":[],\"chapters\":[],\"lyrics\":[],\"peaks\":[],\"signature\":{sig_field}}}",
+                    dsd.sample_rate,
+                    json_escape(dsd.name()),
+                    dsd.num_channels(),
+                    dsd.total_bits,
+                    input.len(),
+                    dsd.raw_bytes_len(),
+                    blake3::to_hex(&payload_blake3),
+                    json_escape(meta.get("title").unwrap_or("Untitled DSD AURA")),
+                    json_escape(meta.get("artist").unwrap_or("Unknown")),
+                    json_escape(src_fmt),
+                    json_escape(origin),
+                    json_escape(note),
+                );
+                return pack_vec(json.into_bytes());
+            }
+            set_err(pcm_err);
             return 0;
         }
     };
+
     let h = &idx.header;
     let dur = if h.sample_rate > 0 {
         h.total_frames as f64 / h.sample_rate as f64
@@ -99,8 +253,20 @@ pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
         .values()
         .map(|b| b.raw_pcm_bytes_len())
         .sum();
+    let src_fmt = idx.metadata.get("aura_source_format").unwrap_or("AURA");
+    let src_lossless = idx
+        .metadata
+        .get("aura_source_lossless")
+        .map_or(true, |v| v == "true");
+    let origin = idx.metadata.get("aura_origin").unwrap_or("direct-encode");
+    let note = idx.metadata.get("aura_conversion_note").unwrap_or("");
+    let has_artwork = idx.artwork.is_some();
+    let art_mime = idx.artwork.as_ref().map(|a| a.mime.as_str()).unwrap_or("");
+    let has_spatial = !idx.objects.is_empty() || h.bed_channels > 2;
+
     let mut json = String::with_capacity(4096);
     json.push('{');
+    json.push_str("\"isDsd\":false,");
     json.push_str(&format!(
         "\"version\":\"{}.{}\",",
         h.version_major, h.version_minor
@@ -115,7 +281,7 @@ pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
     json.push_str(&format!("\"duration\":{dur:.4},"));
     json.push_str(&format!("\"blockSize\":{},", h.block_size));
     json.push_str(&format!("\"fileSize\":{},", idx.file_size));
-    json.push_str(&format!("\"rawPcmBytes\":{},", raw_total));
+    json.push_str(&format!("\"rawPcmBytes\":{raw_total},"));
     json.push_str(&format!("\"chunks\":{},", idx.chunk_count));
     json.push_str(&format!("\"frames\":{},", idx.seek_table.len()));
     json.push_str(&format!("\"fecStripes\":{},", idx.fec_stripes));
@@ -125,6 +291,10 @@ pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
         blake3::to_hex(&h.master_blake3)
     ));
     json.push_str(&format!(
+        "\"payloadBlake3\":\"{}\",",
+        blake3::to_hex(&payload_blake3)
+    ));
+    json.push_str(&format!(
         "\"title\":\"{}\",",
         json_escape(idx.metadata.get("title").unwrap_or("Untitled AURA"))
     ));
@@ -132,8 +302,14 @@ pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
         "\"artist\":\"{}\",",
         json_escape(idx.metadata.get("artist").unwrap_or("Unknown"))
     ));
+    json.push_str(&format!("\"sourceFormat\":\"{}\",", json_escape(src_fmt)));
+    json.push_str(&format!("\"sourceLossless\":{src_lossless},"));
+    json.push_str(&format!("\"origin\":\"{}\",", json_escape(origin)));
+    json.push_str(&format!("\"conversionNote\":\"{}\",", json_escape(note)));
+    json.push_str(&format!("\"hasArtwork\":{has_artwork},"));
+    json.push_str(&format!("\"artworkMime\":\"{}\",", json_escape(art_mime)));
+    json.push_str(&format!("\"hasSpatial\":{has_spatial},"));
 
-    // Tracks
     json.push_str("\"tracks\":[");
     for (i, t) in h.tracks.iter().enumerate() {
         if i > 0 {
@@ -149,7 +325,6 @@ pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
     }
     json.push_str("],");
 
-    // Objects
     json.push_str("\"objects\":[");
     for (i, o) in idx.objects.iter().enumerate() {
         if i > 0 {
@@ -166,7 +341,6 @@ pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
     }
     json.push_str("],");
 
-    // Chapters
     json.push_str("\"chapters\":[");
     for (i, c) in idx.chapters.iter().enumerate() {
         if i > 0 {
@@ -180,7 +354,6 @@ pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
     }
     json.push_str("],");
 
-    // Lyrics
     json.push_str("\"lyrics\":[");
     for (i, l) in idx.lyrics.iter().enumerate() {
         if i > 0 {
@@ -195,7 +368,6 @@ pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
     }
     json.push_str("],");
 
-    // Peaks (normalized [-1..1] pairs)
     json.push_str("\"peaks\":[");
     if let Some(ref p) = idx.peaks {
         for (i, &(mn, mx)) in p.bins.iter().enumerate() {
@@ -209,8 +381,343 @@ pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
             ));
         }
     }
-    json.push_str("]}");
+    json.push_str("],");
+    json.push_str(&format!("\"signature\":{sig_field}}}"));
     pack_vec(json.into_bytes())
+}
+
+/// Extract embedded `ARTW` cover art from an `.aura` file as `[u32 mime_len, mime..., bytes...]`.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn aura_extract_artwork(ptr: *const u8, len: usize) -> u64 {
+    let input = slice::from_raw_parts(ptr, len);
+    let Ok((_, idx)) = decode_aura(input) else {
+        return 0;
+    };
+    let Some(art) = idx.artwork else {
+        return 0;
+    };
+    let mb = art.mime.as_bytes();
+    let mut out = Vec::with_capacity(4 + mb.len() + art.bytes.len());
+    out.extend_from_slice(&(mb.len() as u32).to_le_bytes());
+    out.extend_from_slice(mb);
+    out.extend_from_slice(&art.bytes);
+    pack_vec(out)
+}
+
+/// Convert any supported lossless/uncompressed audio file (`WAV`/`RF64`, `FLAC`, `AIFF`/`AIFC`,
+/// `AU`, `DSF`, `DFF`) strictly bit-for-bit into a genuine `.aura` container.
+///
+/// # Safety
+/// Pointer arguments must point to valid readable byte slices of the given lengths.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn aura_convert_lossless(
+    ptr: *const u8,
+    len: usize,
+    title_ptr: *const u8,
+    title_len: usize,
+    artist_ptr: *const u8,
+    artist_len: usize,
+    level_code: u32,
+    with_fec: u32,
+    origin_ptr: *const u8,
+    origin_len: usize,
+) -> u64 {
+    let input = slice::from_raw_parts(ptr, len);
+    let title = read_utf8_arg(title_ptr, title_len);
+    let artist = read_utf8_arg(artist_ptr, artist_len);
+    let origin = read_utf8_arg(origin_ptr, origin_len);
+    let origin_tag = if origin.is_empty() {
+        "direct-encode"
+    } else {
+        origin.as_str()
+    };
+
+    let imported = match import_lossless_bytes(input) {
+        Ok(i) => i,
+        Err(e) => {
+            set_err(e);
+            return 0;
+        }
+    };
+
+    match imported {
+        ImportedAudio::Pcm {
+            buffer,
+            mut metadata,
+            artwork,
+            source_format,
+            source_label,
+        } => {
+            if !title.is_empty() {
+                metadata.set("title", &title);
+            }
+            if !artist.is_empty() {
+                metadata.set("artist", &artist);
+            }
+            metadata.set("aura_source_format", source_format);
+            metadata.set("aura_source_lossless", "true");
+            metadata.set("aura_source_detail", &source_label);
+            metadata.set("aura_origin", origin_tag);
+            metadata.set("aura_encoder", "AURA WASM v0.2.2");
+
+            let mut doc = AuraDocument::from_single_buffer(buffer, 4096);
+            doc.metadata = metadata;
+            doc.artwork = artwork;
+            let opts = EncodeOptions {
+                level: level_from_code(level_code),
+                parity: if with_fec != 0 { Some((8, 2)) } else { None },
+                threads: 1,
+            };
+            match encode_aura_with_options(&mut doc, &opts) {
+                Ok(bytes) => pack_vec(bytes),
+                Err(e) => {
+                    set_err(e);
+                    0
+                }
+            }
+        }
+        ImportedAudio::Dsd {
+            buffer,
+            mut metadata,
+            source_format,
+            source_label,
+        } => {
+            if !title.is_empty() {
+                metadata.set("title", &title);
+            }
+            if !artist.is_empty() {
+                metadata.set("artist", &artist);
+            }
+            metadata.set("aura_source_format", source_format);
+            metadata.set("aura_source_lossless", "true");
+            metadata.set("aura_source_detail", &source_label);
+            metadata.set("aura_origin", origin_tag);
+            metadata.set("aura_encoder", "AURA WASM v0.2.2");
+            pack_vec(encode_dsd_aura(&buffer, &metadata))
+        }
+    }
+}
+
+/// Encode interleaved little-endian `f32` PCM samples into a genuine `.aura` `Float32` container.
+/// Used after Web Audio decodes lossy formats (`MP3`, `M4A/AAC`, `OGG/Opus`, `WebM`).
+///
+/// # Safety
+/// Pointer arguments must point to valid readable byte slices of the given lengths.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn aura_encode_pcm_f32(
+    pcm_ptr: *const u8,
+    pcm_len: usize,
+    sample_rate: u32,
+    channels: u32,
+    title_ptr: *const u8,
+    title_len: usize,
+    artist_ptr: *const u8,
+    artist_len: usize,
+    src_fmt_ptr: *const u8,
+    src_fmt_len: usize,
+    src_lossless: u32,
+    level_code: u32,
+    with_fec: u32,
+    origin_ptr: *const u8,
+    origin_len: usize,
+) -> u64 {
+    let ch = channels as usize;
+    if sample_rate == 0 || !(1..=16).contains(&ch) {
+        set_err("invalid sample rate or channel count");
+        return 0;
+    }
+    let frame_bytes = match ch.checked_mul(4) {
+        Some(v) => v,
+        None => {
+            set_err("frame size overflow");
+            return 0;
+        }
+    };
+    if pcm_len == 0 || pcm_len % frame_bytes != 0 || pcm_len > MAX_WASM_CH_BYTES {
+        set_err("invalid f32 PCM byte length");
+        return 0;
+    }
+    let raw = slice::from_raw_parts(pcm_ptr, pcm_len);
+    let frames = pcm_len / frame_bytes;
+    let mut planar = vec![Vec::<i64>::with_capacity(frames); ch];
+    let mut p = 0usize;
+    for _ in 0..frames {
+        for dst in &mut planar {
+            let bits = u32::from_le_bytes([raw[p], raw[p + 1], raw[p + 2], raw[p + 3]]);
+            dst.push(bits as u64 as i64);
+            p += 4;
+        }
+    }
+
+    let title = read_utf8_arg(title_ptr, title_len);
+    let artist = read_utf8_arg(artist_ptr, artist_len);
+    let src_fmt = read_utf8_arg(src_fmt_ptr, src_fmt_len);
+    let origin = read_utf8_arg(origin_ptr, origin_len);
+
+    let mut meta = Metadata::default();
+    if !title.is_empty() {
+        meta.set("title", &title);
+    }
+    if !artist.is_empty() {
+        meta.set("artist", &artist);
+    }
+    meta.set(
+        "aura_source_format",
+        if src_fmt.is_empty() {
+            "PCM"
+        } else {
+            src_fmt.as_str()
+        },
+    );
+    meta.set(
+        "aura_source_lossless",
+        if src_lossless != 0 { "true" } else { "false" },
+    );
+    meta.set(
+        "aura_origin",
+        if origin.is_empty() {
+            "direct-encode"
+        } else {
+            origin.as_str()
+        },
+    );
+    if src_lossless == 0 {
+        meta.set(
+            "aura_conversion_note",
+            "Decoded from lossy source via Web Audio; wrapped losslessly in Float32 AURA container.",
+        );
+    }
+    meta.set("aura_encoder", "AURA WASM v0.2.2");
+
+    let buf = AudioBuffer::new(
+        sample_rate,
+        SampleFormat::Float32,
+        ChannelLayout::infer(ch as u16),
+        planar,
+    );
+    let mut doc = AuraDocument::from_single_buffer(buf, 4096);
+    doc.metadata = meta;
+    let opts = EncodeOptions {
+        level: level_from_code(level_code),
+        parity: if with_fec != 0 { Some((8, 2)) } else { None },
+        threads: 1,
+    };
+    match encode_aura_with_options(&mut doc, &opts) {
+        Ok(bytes) => pack_vec(bytes),
+        Err(e) => {
+            set_err(e);
+            0
+        }
+    }
+}
+
+/// Insert or replace the `ASIG` authenticity signature chunk immediately before `END!`,
+/// preserving `SEEK` byte offsets and recomputing the whole-file `BLAKE3-256` footer digest.
+///
+/// # Safety
+/// Pointer arguments must point to valid readable byte slices of the given lengths.
+#[no_mangle]
+pub unsafe extern "C" fn aura_attach_signature(
+    aura_ptr: *const u8,
+    aura_len: usize,
+    sig_ptr: *const u8,
+    sig_len: usize,
+) -> u64 {
+    let bytes = slice::from_raw_parts(aura_ptr, aura_len);
+    let sig_bytes = slice::from_raw_parts(sig_ptr, sig_len);
+    if sig_bytes.is_empty() || sig_bytes.len() > MAX_ASIG_BYTES {
+        set_err("invalid ASIG signature payload length");
+        return 0;
+    }
+    if bytes.len() < 8 + 60 || &bytes[0..8] != MAGIC {
+        set_err("not a valid AURA file");
+        return 0;
+    }
+
+    let mut pos = 8usize;
+    let mut seek_offset = 0u64;
+    let mut end_chunk_start = None;
+    let mut chunk_count = 0u64;
+    let mut asig_ranges: Vec<(usize, usize)> = Vec::new();
+    let mut saw_seek = false;
+
+    while pos + 12 <= bytes.len() {
+        let start = pos;
+        let fourcc = &bytes[pos..pos + 4];
+        let payload_len = u64::from_le_bytes(bytes[pos + 4..pos + 12].try_into().unwrap());
+        let Ok(plen) = usize::try_from(payload_len) else {
+            set_err("chunk length overflow");
+            return 0;
+        };
+        let Some(pstart) = pos.checked_add(12) else {
+            set_err("chunk header overflow");
+            return 0;
+        };
+        let Some(pend) = pstart.checked_add(plen) else {
+            set_err("chunk payload overflow");
+            return 0;
+        };
+        if pend > bytes.len() {
+            set_err("truncated chunk");
+            return 0;
+        }
+        if fourcc == b"END!" {
+            if plen != 48 || pend != bytes.len() {
+                set_err("invalid END! footer");
+                return 0;
+            }
+            let stored_digest = &bytes[pstart + 16..pstart + 48];
+            if blake3::hash(&bytes[..start]) != stored_digest {
+                set_err("cannot sign corrupted AURA container (END! BLAKE3 mismatch)");
+                return 0;
+            }
+            seek_offset = u64::from_le_bytes(bytes[pstart + 8..pstart + 16].try_into().unwrap());
+            end_chunk_start = Some(start);
+            break;
+        } else if fourcc == b"SEEK" {
+            saw_seek = true;
+            chunk_count += 1;
+        } else if fourcc == b"ASIG" {
+            if !saw_seek {
+                set_err("existing ASIG precedes SEEK table; refusing unsafe rewrite");
+                return 0;
+            }
+            asig_ranges.push((start, pend));
+        } else {
+            chunk_count += 1;
+        }
+        pos = pend;
+    }
+
+    let Some(end_start) = end_chunk_start else {
+        set_err("missing END! footer");
+        return 0;
+    };
+
+    let mut out = Vec::with_capacity(bytes.len() + 12 + sig_bytes.len());
+    out.extend_from_slice(&bytes[..8]);
+    let mut cursor = 8usize;
+    for (rs, re) in asig_ranges {
+        out.extend_from_slice(&bytes[cursor..rs]);
+        cursor = re;
+    }
+    out.extend_from_slice(&bytes[cursor..end_start]);
+    write_chunk(&mut out, b"ASIG", sig_bytes);
+    chunk_count += 1;
+
+    let file_digest = blake3::hash(&out);
+    let mut end_payload = Vec::with_capacity(48);
+    end_payload.extend_from_slice(&chunk_count.to_le_bytes());
+    end_payload.extend_from_slice(&seek_offset.to_le_bytes());
+    end_payload.extend_from_slice(&file_digest);
+    write_chunk(&mut out, b"END!", &end_payload);
+
+    pack_vec(out)
 }
 
 /// Decode, verify, and render an `.aura` file to interleaved stereo `f32` PCM (`[L0, R0, L1, R1, ...]`).
@@ -227,6 +734,27 @@ pub unsafe extern "C" fn aura_decode_binaural_f32(
     drc_code: u32,
     use_fft_hrtf: u32,
 ) -> u64 {
+    aura_decode_spatial_f32(ptr, len, drc_code, use_fft_hrtf, 0.0, 0.0, 0.0, 1, 1)
+}
+
+/// Decode, verify, and render an `.aura` file with full-quality direct stereo (`target_mode = 0`)
+/// or 3D binaural spatial HRTF + head tracking (`target_mode = 1`).
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn aura_decode_spatial_f32(
+    ptr: *const u8,
+    len: usize,
+    drc_code: u32,
+    use_fft_hrtf: u32,
+    yaw_deg: f32,
+    pitch_deg: f32,
+    roll_deg: f32,
+    target_mode: u32,
+    normalize_peak: u32,
+) -> u64 {
     let input = slice::from_raw_parts(ptr, len);
     let (doc, _) = match decode_aura(input) {
         Ok(res) => res,
@@ -235,23 +763,58 @@ pub unsafe extern "C" fn aura_decode_binaural_f32(
             return 0;
         }
     };
+
+    // Fast, strictly untouched native-sample path for stereo/mono direct playback with reference DRC.
+    if target_mode == 0
+        && drc_code == 0
+        && normalize_peak == 0
+        && doc.objects.is_empty()
+        && doc.tracks_audio.len() == 1
+    {
+        if let Some(buf) = doc.tracks_audio.values().next() {
+            if buf.num_channels() == 1 || buf.num_channels() == 2 {
+                let frames = buf.num_frames();
+                let mut out = Vec::with_capacity(8 + frames * 8);
+                out.extend_from_slice(&buf.sample_rate.to_le_bytes());
+                out.extend_from_slice(&(frames as u32).to_le_bytes());
+                let ch1 = if buf.num_channels() == 2 { 1 } else { 0 };
+                for i in 0..frames {
+                    let l = buf.sample_as_f64(0, i) as f32;
+                    let r = buf.sample_as_f64(ch1, i) as f32;
+                    out.extend_from_slice(&l.to_le_bytes());
+                    out.extend_from_slice(&r.to_le_bytes());
+                }
+                return pack_vec(out);
+            }
+        }
+    }
+
     let profile = match drc_code {
         1 => "cinema",
         2 => "night",
         _ => "reference",
     };
+    let target = if target_mode == 0 {
+        RenderTarget::Stereo
+    } else {
+        RenderTarget::Binaural
+    };
     let opts = RenderOptions {
-        target: RenderTarget::Binaural,
+        target,
         output_format: SampleFormat::Float32,
         stem_gains: HashMap::new(),
         solo_stems: Vec::new(),
         profile_name: profile.into(),
-        normalize_peak_db: Some(-1.0),
-        use_fft_hrtf: use_fft_hrtf != 0,
+        normalize_peak_db: if normalize_peak != 0 {
+            Some(-1.0)
+        } else {
+            None
+        },
+        use_fft_hrtf: target_mode != 0 && use_fft_hrtf != 0,
         hrtf_bank: None,
-        listener_yaw_deg: 0.0,
-        listener_pitch_deg: 0.0,
-        listener_roll_deg: 0.0,
+        listener_yaw_deg: yaw_deg as f64,
+        listener_pitch_deg: pitch_deg as f64,
+        listener_roll_deg: roll_deg as f64,
     };
     let rendered = match render_document(&doc, &opts) {
         Ok(b) => b,

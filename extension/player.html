@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AURA Player · Converter · Verifier</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand">
+        <img src="icons/icon-48.png" width="44" height="44" alt="AURA">
+        <div>
+          <h1>AURA EXTENSION STUDIO</h1>
+          <p>Offline Lossless &amp; 3D Spatial Player · Auto-Convert Renamed Files · Authenticity Verifier</p>
+        </div>
+      </div>
+      <a class="btn btn-surface" href="https://the-masked-bear.github.io/aura/#wasm-lab" target="_blank" rel="noopener">↗ Official Website</a>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button type="button" class="tab-btn active" data-tab="play">▶ Play &amp; Spatial</button>
+      <button type="button" class="tab-btn" data-tab="convert">⇄ Convert &amp; Watch Folder</button>
+      <button type="button" class="tab-btn" data-tab="verify">✓ Verify &amp; Signing Keys</button>
+    </nav>
+
+    <!-- TAB 1: PLAY & SPATIAL -->
+    <section id="tab-play" class="panel" role="tabpanel">
+      <div id="playDrop" class="dropzone">
+        <p><strong>Drop any <code>.aura</code> file or any music file renamed to <code>.aura</code>.</strong><br>
+        If a file's bytes aren't a real AURA container yet, it automatically converts to a genuine signed <code>.aura</code> container in memory and starts playing immediately.</p>
+        <div class="row row-center">
+          <label class="btn btn-yellow" for="playFileInput">Choose File</label>
+          <input id="playFileInput" type="file" accept=".aura,audio/*,application/octet-stream" hidden>
+          <button id="btnSignCurrent" class="btn btn-cyan" type="button" disabled>Sign Current .aura</button>
+          <button id="btnDownloadCurrent" class="btn btn-surface" type="button" disabled>Save Genuine .aura</button>
+        </div>
+      </div>
+
+      <div id="playStatus" class="status-bar">Ready. Drop a file or double-click a local .aura file (with "Allow access to file URLs" enabled).</div>
+
+      <div class="now-grid">
+        <div id="artBox" class="art-box">AU</div>
+        <div class="track-meta">
+          <h2 id="trackTitle">No track loaded</h2>
+          <p id="trackArtist">Drop or pick an audio file above</p>
+          <div id="trackBadges" class="badges"></div>
+        </div>
+      </div>
+
+      <div class="wave-wrap">
+        <canvas id="waveCanvas" width="960" height="82"></canvas>
+        <div class="time-row">
+          <span id="timeCur">0:00</span>
+          <span id="timeTot">0:00</span>
+        </div>
+      </div>
+
+      <div class="row">
+        <button id="btnPlayPause" class="btn btn-mint" type="button" disabled>▶ Play</button>
+        <button id="btnStop" class="btn btn-surface" type="button" disabled>■ Stop</button>
+        <select id="playMode" aria-label="Playback Mode" style="background:#0d0f15;color:#f4f5f8;border:2px solid #000;padding:10px;font-weight:700;">
+          <option value="direct">Full-Quality Direct (Untouched)</option>
+          <option value="spatial">3D Spatial Binaural (FFT HRIR)</option>
+        </select>
+        <select id="drcMode" aria-label="Dynamic Range Profile" style="background:#0d0f15;color:#f4f5f8;border:2px solid #000;padding:10px;font-weight:700;">
+          <option value="0">DRC: Reference</option>
+          <option value="1">DRC: Cinema</option>
+          <option value="2">DRC: Night</option>
+        </select>
+      </div>
+
+      <div class="controls-grid">
+        <div class="card-box">
+          <h3>3D Head Tracking (Spatial Mode)</h3>
+          <div class="field"><label for="yawRange">Yaw: <span id="yawVal">0°</span></label><input id="yawRange" type="range" min="-180" max="180" value="0"></div>
+          <div class="field"><label for="pitchRange">Pitch: <span id="pitchVal">0°</span></label><input id="pitchRange" type="range" min="-90" max="90" value="0"></div>
+          <div class="field"><label for="rollRange">Roll: <span id="rollVal">0°</span></label><input id="rollRange" type="range" min="-45" max="45" value="0"></div>
+          <div class="row">
+            <button id="btnApplyHead" class="btn btn-cyan" type="button" disabled>Re-render Spatial Pose</button>
+            <button id="btnResetHead" class="btn btn-surface" type="button">Reset</button>
+          </div>
+        </div>
+        <div class="card-box">
+          <h3>Audio Stream Details</h3>
+          <div class="stats-grid" style="margin-top:0;">
+            <div class="stat"><span>Format / Rate</span><strong id="stFmt">—</strong></div>
+            <div class="stat"><span>Source Origin</span><strong id="stSrc">—</strong></div>
+            <div class="stat"><span>Container Size</span><strong id="stSize">—</strong></div>
+            <div class="stat"><span>Master BLAKE3</span><strong id="stHash">—</strong></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: CONVERT & WATCH FOLDER -->
+    <section id="tab-convert" class="panel hidden" role="tabpanel">
+      <div id="convDrop" class="dropzone">
+        <p><strong>Convert any music file to a genuine signed <code>.aura</code> container.</strong><br>
+        FLAC, WAV/RF64, AIFF/AIFC, AU, DSF, and DFF convert <strong>100% bit-exactly in pure Rust WASM</strong> (zero resampling). MP3, M4A/AAC, OGG/Opus, and WebM decode cleanly and are honestly tagged as lossy-source.</p>
+        <div class="row row-center">
+          <label class="btn btn-mint" for="convFileInput">Select Music Files</label>
+          <input id="convFileInput" type="file" multiple accept="audio/*,.flac,.wav,.rf64,.aiff,.aif,.aifc,.au,.snd,.dsf,.dff,.aura" hidden>
+          <button id="btnWatchFolder" class="btn btn-yellow" type="button">Scan &amp; Auto-Convert Folder</button>
+        </div>
+      </div>
+
+      <div class="controls-grid">
+        <div class="card-box">
+          <h3>Encoding Options</h3>
+          <div class="field">
+            <label for="convLevel">Compression Level</label>
+            <select id="convLevel">
+              <option value="0">Fast (low CPU)</option>
+              <option value="1" selected>Default (balanced lossless)</option>
+              <option value="2">Max (smallest lossless file)</option>
+            </select>
+          </div>
+          <label class="toggle-row" style="margin-bottom:8px;">
+            <input type="checkbox" id="convFec" checked>
+            <span>Include self-healing <code>FPAR</code> RS parity (K=8, P=2)</span>
+          </label>
+          <label class="toggle-row" style="margin-bottom:8px;">
+            <input type="checkbox" id="convSign" checked>
+            <span>Attach ECDSA P-256 authenticity signature</span>
+          </label>
+          <label class="toggle-row">
+            <input type="checkbox" id="convBackup" checked>
+            <span>Folder scan: save <code>.orig.&lt;ext&gt;</code> backup before replacing</span>
+          </label>
+        </div>
+        <div class="card-box">
+          <h3>Optional Metadata Override (Single File)</h3>
+          <div class="field"><label for="convTitle">Title</label><input id="convTitle" type="text" placeholder="Keep embedded or filename title"></div>
+          <div class="field"><label for="convArtist">Artist</label><input id="convArtist" type="text" placeholder="Keep embedded or filename artist"></div>
+          <p class="popup-tip">Folder auto-conversion uses the File System Access API (Chrome / Edge desktop) and rewrites only renamed <code>.aura</code> files whose bytes aren't genuine AURA yet.</p>
+        </div>
+      </div>
+
+      <div id="convStatus" class="status-bar">Idle. Select files or pick a folder containing renamed .aura files.</div>
+      <div id="convResults" class="queue-list"></div>
+    </section>
+
+    <!-- TAB 3: VERIFY & KEYS -->
+    <section id="tab-verify" class="panel hidden" role="tabpanel">
+      <div id="verDrop" class="dropzone">
+        <p><strong>Submit any <code>.aura</code> file to verify authenticity &amp; integrity.</strong><br>
+        Checks genuine magic bytes, every frame's <code>BLAKE3-128</code>, master <code>BLAKE3-256</code>, <code>END!</code> footer digest, lossless source provenance, and the embedded <code>ASIG</code> ECDSA P-256 signature.</p>
+        <div class="row row-center">
+          <label class="btn btn-cyan" for="verFileInput">Choose .aura to Verify</label>
+          <input id="verFileInput" type="file" accept=".aura,application/octet-stream" hidden>
+          <button id="btnRepairVer" class="btn btn-mint" type="button" disabled>Self-Heal with RS (FPAR)</button>
+          <button id="btnPinCurrent" class="btn btn-yellow" type="button" disabled>Trust / Pin Signer</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="expectedFp">Optional: Expected Signer Fingerprint (to confirm a specific author)</label>
+        <input id="expectedFp" type="text" placeholder="e.g. AURA-KEY 4F9A:8B21:... or full hex fingerprint">
+      </div>
+
+      <div id="verStatus" class="status-bar">Drop or choose a .aura file to run full cryptographic verification.</div>
+      <div id="verBadges" class="badges" style="margin-bottom:10px;"></div>
+      <div class="stats-grid">
+        <div class="stat"><span>Container Verdict</span><strong id="vContainer">—</strong></div>
+        <div class="stat"><span>Source Fidelity</span><strong id="vSource">—</strong></div>
+        <div class="stat"><span>Signer</span><strong id="vSigner">—</strong></div>
+        <div class="stat"><span>Fingerprint</span><strong id="vFp">—</strong></div>
+        <div class="stat"><span>Master BLAKE3-256</span><strong id="vMaster">—</strong></div>
+        <div class="stat"><span>Payload BLAKE3-256</span><strong id="vPayload">—</strong></div>
+      </div>
+
+      <div class="controls-grid" style="margin-top:16px;">
+        <div class="card-box">
+          <h3>Your Device Signing Key</h3>
+          <div class="field">
+            <label for="signerNameInput">Signer Display Name</label>
+            <input id="signerNameInput" type="text" placeholder="Local AURA Creator">
+          </div>
+          <div class="stat" style="margin-bottom:10px;">
+            <span>Active Public Fingerprint</span>
+            <strong id="myKeyFp">—</strong>
+          </div>
+          <div class="row">
+            <button id="btnSaveSignerName" class="btn btn-mint" type="button">Save Name</button>
+            <button id="btnExportKey" class="btn btn-yellow" type="button">Export Public Key</button>
+            <button id="btnRotateKey" class="btn btn-red" type="button">Rotate Key</button>
+          </div>
+        </div>
+        <div class="card-box">
+          <h3>Pinned Trusted Signers</h3>
+          <div id="pinnedList" class="queue-list" style="margin-top:0;"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="lib/aura-crypto.js"></script>
+  <script src="lib/aura-engine.js"></script>
+  <script src="player.js"></script>
+</body>
+</html>

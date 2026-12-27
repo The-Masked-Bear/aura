@@ -6,6 +6,11 @@
   <title>AURA — Zero-Compromise Lossless Audio Codec &amp; 3D Spatial Container</title>
 
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="theme-color" content="#FFDE59">
+  <script src="aura-crypto.js" defer></script>
+  <script src="aura-engine.js" defer></script>
   <meta name="description" content="Zero-dependency pure-Rust lossless audio codec and discrete 3D spatial object container. Beats FLAC -8, preserves 32/64-bit float headroom, and verifies every frame with BLAKE3.">
   <meta property="og:type" content="website">
   <meta property="og:title" content="AURA — Pure Bits. Zero Mercy.">
@@ -1005,6 +1010,130 @@
       box-shadow: none;
     }
 
+    /* Unified Play / Convert / Verify / Install Workbench */
+    .wb-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .wb-tab {
+      background: var(--glass-surface-alt);
+      backdrop-filter: var(--glass-blur-sm);
+      -webkit-backdrop-filter: var(--glass-blur-sm);
+      color: var(--text-primary);
+      border: 3px solid var(--border);
+      box-shadow: 4px 4px 0px var(--shadow);
+      padding: 9px 14px;
+      font-family: 'Archivo Black', sans-serif;
+      font-size: 0.72rem;
+      letter-spacing: 0.5px;
+      cursor: pointer;
+      transition: transform 0.1s, background 0.12s;
+    }
+    .wb-tab:hover { transform: translate(-1px, -1px); }
+    .wb-tab.active { background: var(--yellow); color: #111111; }
+    .wb-pane.hidden { display: none; }
+    .wb-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 12px;
+      margin: 12px 0;
+    }
+    .wb-box {
+      background: var(--glass-surface-alt);
+      border: 3px solid var(--border);
+      padding: 12px 14px;
+    }
+    .wb-box h4 {
+      font-family: 'Archivo Black', sans-serif;
+      font-size: 0.74rem;
+      letter-spacing: 0.6px;
+      margin: 0 0 10px;
+      text-transform: uppercase;
+    }
+    .wb-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 9px; font-size: 0.74rem; }
+    .wb-field label { font-weight: 700; color: var(--text-secondary); }
+    .wb-field input[type="text"], .wb-field select {
+      background: #0F1017;
+      color: #FFFFFF;
+      border: 2.5px solid var(--border);
+      padding: 7px 10px;
+      font-family: 'Space Mono', monospace;
+      font-size: 0.76rem;
+    }
+    .wb-field input[type="text"]::placeholder { color: rgba(255, 255, 255, 0.62); }
+    .wb-field input[type="range"] { width: 100%; accent-color: var(--pink); }
+    .wb-check { display: flex; align-items: center; gap: 8px; font-size: 0.74rem; margin-bottom: 7px; cursor: pointer; font-weight: 700; }
+    .wb-check input { width: 16px; height: 16px; accent-color: var(--mint); cursor: pointer; }
+    .wb-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .wb-badge {
+      display: inline-block;
+      padding: 3px 8px;
+      font-size: 0.66rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      border: 2px solid #111111;
+      background: var(--surface);
+      color: var(--text-primary);
+    }
+    .wb-badge.ok, .wb-badge.mint { background: var(--mint); color: #111111; }
+    .wb-badge.warn { background: var(--yellow); color: #111111; }
+    .wb-badge.err { background: var(--red); color: #111111; }
+    .wb-badge.cyan { background: var(--cyan); color: #111111; }
+    .wb-wave {
+      width: 100%;
+      height: 68px;
+      display: block;
+      background: var(--glass-screen);
+      border: 3px solid var(--border);
+      cursor: pointer;
+      margin-bottom: 6px;
+    }
+    .wb-times {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.7rem;
+      font-weight: 700;
+      color: var(--text-secondary);
+      margin-bottom: 12px;
+    }
+    .wb-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+    .wb-item {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      background: var(--glass-surface-alt);
+      border: 2.5px solid var(--border);
+      padding: 9px 12px;
+      font-size: 0.76rem;
+    }
+    .wb-os-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .wb-os-card {
+      background: var(--glass-surface-alt);
+      border: 3px solid var(--border);
+      padding: 12px;
+      font-size: 0.74rem;
+      line-height: 1.45;
+    }
+    .wb-os-card strong { font-family: 'Archivo Black', sans-serif; display: block; margin-bottom: 4px; font-size: 0.82rem; }
+    .wb-select-inline {
+      background: var(--glass-screen);
+      color: #FFFFFF;
+      border: 3px solid var(--border);
+      padding: 7px 10px;
+      font-family: 'Space Mono', monospace;
+      font-size: 0.72rem;
+      font-weight: 700;
+    }
+
     .studio-note {
       margin-top: 22px;
       padding: 12px 16px;
@@ -1855,14 +1984,14 @@
     <div class="marquee-track">
       <span class="m-item" data-jump="#top">100% BIT-EXACT</span><span class="sep">★</span>
       <span class="m-item" data-jump="#benchmarks">BEATS FLAC -8 &amp; WAVPACK -HX</span><span class="sep">★</span>
-      <span class="m-item" data-jump="#wasm-lab">276 KB ZERO-DEP WASM</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#wasm-lab">477 KB ZERO-DEP WASM</span><span class="sep">★</span>
       <span class="m-item" data-jump="#wasm-lab">REED-SOLOMON SELF-HEALING</span><span class="sep">★</span>
       <span class="m-item" data-jump="#architecture">DSD64–512 LOSSLESS</span><span class="sep">★</span>
       <span class="m-item" data-jump="#studio">FFT HRIR + OSC HEAD-TRACKING</span><span class="sep">★</span>
       <span class="m-item" data-jump="#cli">BLAKE3-128 PER FRAME</span><span class="sep">★</span>
       <span class="m-item" data-jump="#top">100% BIT-EXACT</span><span class="sep">★</span>
       <span class="m-item" data-jump="#benchmarks">BEATS FLAC -8 &amp; WAVPACK -HX</span><span class="sep">★</span>
-      <span class="m-item" data-jump="#wasm-lab">276 KB ZERO-DEP WASM</span><span class="sep">★</span>
+      <span class="m-item" data-jump="#wasm-lab">477 KB ZERO-DEP WASM</span><span class="sep">★</span>
       <span class="m-item" data-jump="#wasm-lab">REED-SOLOMON SELF-HEALING</span><span class="sep">★</span>
       <span class="m-item" data-jump="#architecture">DSD64–512 LOSSLESS</span><span class="sep">★</span>
       <span class="m-item" data-jump="#studio">FFT HRIR + OSC HEAD-TRACKING</span><span class="sep">★</span>
@@ -1884,7 +2013,7 @@
           <strong class="hero-chip" data-tip="Adaptive Uncompressed-fidelity Reference Audio — pure Rust, zero lossy tiers, zero forced resampling.">AURA</strong> is a zero-dependency pure-Rust lossless audio codec and discrete 3D spatial container.
           Smaller than <strong class="hero-chip" data-tip="FLAC 1.4.3 -8: -4.83% smaller on 16/44.1 music, -4.64% on spaced-mic Haas 24/48.">FLAC -8</strong> and <strong class="hero-chip" data-tip="WavPack 5.6.0 -hx: -5.19% on 16/44.1, -6.83% on Haas, -3.23% on 32-bit float / 96 kHz.">WavPack -hx</strong>, native
           <strong class="hero-chip" data-tip="IEEE-754 integer-grid lifting keeps -0.0, subnormals, +3.8 dBFS peaks, Inf &amp; NaN payloads bit-exact.">32/64-bit float</strong> &amp; <strong class="hero-chip" data-tip="DSD1 chunk: Order-10 adaptive binary AC + stereo L^R XOR (55.6% raw on DSD64).">DSD64–512</strong>, <strong class="hero-chip" data-tip="Systematic Cauchy RS over GF(2^8) (0x11D): heals up to P wiped AFRM frames per stripe.">Reed-Solomon FPAR</strong> self-healing,
-          multi-threaded encoding, <strong class="hero-chip" data-tip="252-direction analytical/parametric pinna HRIR + validated .ahri bank loader + live UDP OSC.">FFT HRIR</strong> + live OSC head-tracking, and a real <strong class="hero-chip" data-tip="282,394-byte zero-dependency wasm32-unknown-unknown binary running directly in #wasm-lab.">zero-dep Rust WASM decoder</strong> right on this page.
+          multi-threaded encoding, <strong class="hero-chip" data-tip="252-direction analytical/parametric pinna HRIR + validated .ahri bank loader + live UDP OSC.">FFT HRIR</strong> + live OSC head-tracking, and a real <strong class="hero-chip" data-tip="488,315-byte zero-dependency wasm32-unknown-unknown binary running directly in #wasm-lab.">zero-dep Rust WASM decoder</strong> right on this page.
         </p>
         <div class="hero-actions">
           <a href="#wasm-lab" class="brutal-btn color-pink">⚡ TRY LIVE WASM DECODER</a>
@@ -1925,7 +2054,7 @@
         <span class="stat-hint">CLICK DETAILS ▾</span>
       </div>
       <div class="stat-item reveal" data-stat="wasm" tabindex="0" role="button">
-        <span class="stat-val" data-target="276" data-suffix=" KB">276 KB</span>
+        <span class="stat-val" data-target="477" data-suffix=" KB">477 KB</span>
         <span class="stat-label">WASM Decoder</span>
         <span class="stat-sub">Zero external crates</span>
         <span class="stat-hint">CLICK DETAILS ▾</span>
@@ -2044,41 +2173,204 @@
       <!-- Real Compiled Rust WASM Decoder & Reed-Solomon Self-Healer -->
       <div id="wasm-lab" class="wasm-panel reveal tilt-card">
         <div class="panel-head">
-          <h3>⚡ REAL COMPILED RUST WASM ENGINE &amp; REED-SOLOMON SELF-HEALER</h3>
-          <span class="panel-tag">aura_decoder.wasm · 276 KB · 0 DEPS</span>
+          <h3>⚡ AURA REAL RUST WASM STUDIO · PLAY, CONVERT, SIGN &amp; VERIFY</h3>
+          <span class="panel-tag">aura_decoder.wasm · 477 KB · 0 DEPS</span>
         </div>
 
-        <div id="wasmDrop" class="wasm-dropzone">
-          <p><strong>Drag &amp; drop any real <code>.aura</code> file</strong> to verify every <code>BLAKE3-128</code> frame hash, corrupt 1, 2, or 3 frames on purpose (<code>P=2</code> parity limit!), self-heal via <code>FPAR</code> Reed-Solomon parity, and play the actual Rust-decoded <strong>FFT HRIR</strong> audio right in your browser.</p>
-          <div class="wasm-actions">
-            <button id="wasmLoadDemo" class="brutal-btn color-pink btn-small">LOAD 1.7 MB orbital_horizon_fec.aura</button>
-            <label class="brutal-btn color-yellow btn-small" for="wasmFileInput" style="cursor:pointer;">CHOOSE .AURA FILE</label>
-            <input id="wasmFileInput" type="file" accept=".aura,application/octet-stream" style="display:none;">
+        <div class="wb-tabs" role="tablist" aria-label="AURA Workbench">
+          <button type="button" class="wb-tab active" data-wb="play">▶ PLAY &amp; SPATIAL</button>
+          <button type="button" class="wb-tab" data-wb="convert">⇄ CONVERT TO .AURA</button>
+          <button type="button" class="wb-tab" data-wb="verify">✓ VERIFY &amp; AUTHENTICITY</button>
+          <button type="button" class="wb-tab" data-wb="install">⊞ EXTENSION &amp; INSTALL</button>
+        </div>
+
+        <!-- TAB 1: PLAY & SPATIAL -->
+        <div id="wb-play" class="wb-pane" role="tabpanel">
+          <div id="wasmDrop" class="wasm-dropzone">
+            <p><strong>Drag &amp; drop any <code>.aura</code> file — or any music file renamed to <code>.aura</code>.</strong><br>
+            Renamed FLAC/WAV/AIFF/AU/DSF/DFF/MP3/M4A/OGG/Opus files are detected by magic bytes, <strong>automatically converted into real signed <code>.aura</code> containers</strong> right in your browser (zero uploads), and played in full quality or 3D spatial FFT-HRIR.</p>
+            <div class="wasm-actions">
+              <button id="wasmLoadDemo" class="brutal-btn color-pink btn-small">LOAD 1.7 MB orbital_horizon_fec.aura</button>
+              <label class="brutal-btn color-yellow btn-small" for="wasmFileInput" style="cursor:pointer;">CHOOSE .AURA / AUDIO</label>
+              <input id="wasmFileInput" type="file" accept=".aura,audio/*,application/octet-stream" style="display:none;">
+            </div>
+          </div>
+
+          <div id="wbPlayBadges" class="wb-badges"></div>
+
+          <canvas id="wbWave" class="wb-wave" width="960" height="68" aria-label="Seekable waveform"></canvas>
+          <div class="wb-times"><span id="wbTimeCur">0:00</span><span id="wbTimeTot">0:00</span></div>
+
+          <div class="wasm-btn-row" style="align-items:center;">
+            <button id="wasmPlayBtn" class="brutal-btn color-mint btn-small" disabled>▶ DECODE &amp; PLAY</button>
+            <button id="wasmStopBtn" class="brutal-btn color-surface btn-small" disabled>■ STOP</button>
+            <select id="wbPlayMode" class="wb-select-inline" aria-label="Playback Mode">
+              <option value="spatial">3D Spatial (252-dir FFT HRIR)</option>
+              <option value="direct">Full-Quality Direct (Untouched)</option>
+            </select>
+            <button id="wbSignBtn" class="brutal-btn color-cyan btn-small" disabled>✎ SIGN ASIG</button>
+            <button id="wasmDownloadBtn" class="brutal-btn color-surface btn-small" disabled>↓ SAVE .AURA</button>
+          </div>
+
+          <div class="wb-grid">
+            <div class="wb-box">
+              <h4>3D Head Tracking (Spatial Mode)</h4>
+              <div class="wb-field"><label for="wbYaw">Yaw: <span id="wbYawVal">0°</span></label><input id="wbYaw" type="range" min="-180" max="180" value="0"></div>
+              <div class="wb-field"><label for="wbPitch">Pitch: <span id="wbPitchVal">0°</span></label><input id="wbPitch" type="range" min="-90" max="90" value="0"></div>
+              <div class="wb-field"><label for="wbRoll">Roll: <span id="wbRollVal">0°</span></label><input id="wbRoll" type="range" min="-45" max="45" value="0"></div>
+              <div class="wasm-btn-row" style="margin-bottom:0;">
+                <button id="wbApplyPose" class="brutal-btn color-cyan btn-small" disabled>APPLY POSE</button>
+                <button id="wbResetPose" class="brutal-btn color-surface btn-small">RESET</button>
+              </div>
+            </div>
+            <div class="wb-box">
+              <h4>Reed-Solomon Bit-Rot Lab (FPAR)</h4>
+              <p style="font-size:0.72rem;color:var(--text-secondary);margin-bottom:10px;">Corrupt 1, 2, or 3 <code>AFRM</code> frames (<code>P=2</code> parity limit!) and watch WASM self-heal byte-for-byte.</p>
+              <div class="wasm-btn-row" style="align-items:center;margin-bottom:0;">
+                <div class="corrupt-group" role="group" aria-label="Frames to corrupt">
+                  <button type="button" class="corrupt-opt" data-flip="1">1F</button>
+                  <button type="button" class="corrupt-opt active" data-flip="2">2F</button>
+                  <button type="button" class="corrupt-opt" data-flip="3" title="Exceeds P=2 parity — repair should cleanly refuse!">3F!</button>
+                </div>
+                <button id="wasmCorruptBtn" class="brutal-btn color-red btn-small" disabled>⚠ INJECT BIT-ROT (2 FRAMES)</button>
+                <button id="wasmRepairBtn" class="brutal-btn color-cyan btn-small" disabled>🛠 SELF-HEAL WITH RS (FPAR)</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="wasmStatus" class="wasm-status">IDLE — Drop any .aura or music file, or click "LOAD 1.7 MB orbital_horizon_fec.aura" to launch aura_decoder.wasm (100% local, zero uploads).</div>
+
+          <div id="wasmStats" class="wasm-stats">
+            <div class="wasm-stat" data-wstat="ver" title="Click for info"><span>Bitstream</span><strong id="wsVer">—</strong></div>
+            <div class="wasm-stat" data-wstat="fmt" title="Click for info"><span>Format / Rate</span><strong id="wsFmt">—</strong></div>
+            <div class="wasm-stat" data-wstat="chunks" title="Click to jump to Chunk Inspector"><span>Chunks / Frames</span><strong id="wsChunks">—</strong></div>
+            <div class="wasm-stat" data-wstat="fec" title="Click for info"><span>FEC Stripes</span><strong id="wsFec">—</strong></div>
+            <div class="wasm-stat" data-wstat="ratio" title="Click for info"><span>Compression</span><strong id="wsRatio">—</strong></div>
+            <div class="wasm-stat" data-wstat="hash" title="Click to copy Master BLAKE3-256"><span>Master BLAKE3-256 (copy)</span><strong id="wsHash">—</strong></div>
           </div>
         </div>
 
-        <div class="wasm-btn-row" style="align-items:center;">
-          <button id="wasmPlayBtn" class="brutal-btn color-mint btn-small" disabled>▶ DECODE &amp; PLAY FFT-HRIR</button>
-          <button id="wasmStopBtn" class="brutal-btn color-surface btn-small" disabled>■ STOP</button>
-          <div class="corrupt-group" role="group" aria-label="Frames to corrupt">
-            <button type="button" class="corrupt-opt" data-flip="1">1F</button>
-            <button type="button" class="corrupt-opt active" data-flip="2">2F</button>
-            <button type="button" class="corrupt-opt" data-flip="3" title="Exceeds P=2 parity — repair should cleanly refuse!">3F!</button>
+        <!-- TAB 2: CONVERT TO .AURA -->
+        <div id="wb-convert" class="wb-pane hidden" role="tabpanel">
+          <div id="wbConvDrop" class="wasm-dropzone">
+            <p><strong>Convert any music file to a genuine signed <code>.aura</code> container offline.</strong><br>
+            <code>FLAC</code>, <code>WAV/RF64</code>, <code>AIFF/AIFC</code>, <code>AU</code>, <code>DSF</code>, and <code>DFF</code> decode <strong>100% bit-exactly in Rust WASM</strong> (zero resampling). <code>MP3</code>, <code>M4A/AAC</code>, <code>OGG/Opus</code>, and <code>WebM</code> decode via Web Audio and are honestly tagged <code>lossy origin</code>.</p>
+            <div class="wasm-actions">
+              <label class="brutal-btn color-mint btn-small" for="wbConvInput" style="cursor:pointer;">CHOOSE MUSIC FILE(S)</label>
+              <input id="wbConvInput" type="file" multiple accept="audio/*,.flac,.wav,.rf64,.aiff,.aif,.aifc,.au,.snd,.dsf,.dff,.aura" style="display:none;">
+              <button id="wbWatchDir" class="brutal-btn color-yellow btn-small">📁 SCAN &amp; AUTO-CONVERT FOLDER</button>
+            </div>
           </div>
-          <button id="wasmCorruptBtn" class="brutal-btn color-red btn-small" disabled>⚠ INJECT BIT-ROT (2 FRAMES)</button>
-          <button id="wasmRepairBtn" class="brutal-btn color-cyan btn-small" disabled>🛠 SELF-HEAL WITH RS (FPAR)</button>
-          <button id="wasmDownloadBtn" class="brutal-btn color-surface btn-small" disabled>↓ SAVE .AURA</button>
+
+          <div class="wb-grid">
+            <div class="wb-box">
+              <h4>Encoding &amp; Integrity</h4>
+              <div class="wb-field">
+                <label for="wbConvLevel">Compression Level</label>
+                <select id="wbConvLevel">
+                  <option value="0">Fast (low CPU)</option>
+                  <option value="1" selected>Default (balanced lossless)</option>
+                  <option value="2">Max (smallest lossless)</option>
+                </select>
+              </div>
+              <label class="wb-check"><input type="checkbox" id="wbConvFec" checked><span>Embed <code>FPAR</code> Reed-Solomon parity (K=8, P=2)</span></label>
+              <label class="wb-check"><input type="checkbox" id="wbConvSign" checked><span>Sign with ECDSA P-256 <code>ASIG</code> signature</span></label>
+              <label class="wb-check"><input type="checkbox" id="wbConvBackup" checked><span>Folder scan: save <code>.orig.&lt;ext&gt;</code> backup</span></label>
+            </div>
+            <div class="wb-box">
+              <h4>Metadata Override (Single File)</h4>
+              <div class="wb-field"><label for="wbConvTitle">Title</label><input id="wbConvTitle" type="text" placeholder="Keep embedded or filename title"></div>
+              <div class="wb-field"><label for="wbConvArtist">Artist</label><input id="wbConvArtist" type="text" placeholder="Keep embedded or filename artist"></div>
+              <p style="font-size:0.68rem;color:var(--text-secondary);">Desktop Chrome/Edge can scan a local music folder and automatically convert renamed <code>.aura</code> files into real signed containers on disk.</p>
+            </div>
+          </div>
+
+          <div id="wbConvStatus" class="wasm-status">IDLE — Select one or more music files (or scan a folder with renamed .aura files).</div>
+          <div id="wbConvList" class="wb-list"></div>
         </div>
 
-        <div id="wasmStatus" class="wasm-status">IDLE — Click "LOAD 1.7 MB orbital_horizon_fec.aura" or drop a local .aura file to lazily instantiate aura_decoder.wasm (zero network overhead until triggered).</div>
+        <!-- TAB 3: VERIFY & AUTHENTICITY -->
+        <div id="wb-verify" class="wb-pane hidden" role="tabpanel">
+          <div id="wbVerDrop" class="wasm-dropzone">
+            <p><strong>Submit any <code>.aura</code> file to verify authenticity &amp; provenance.</strong><br>
+            Detects renamed impostors (e.g. MP3/FLAC renamed to <code>.aura</code>), verifies every <code>AFRM</code> <code>BLAKE3-128</code>, master <code>BLAKE3-256</code>, <code>END!</code> digest, lossless vs lossy origin, and the embedded <code>ASIG</code> ECDSA P-256 signature.</p>
+            <div class="wasm-actions">
+              <label class="brutal-btn color-cyan btn-small" for="wbVerInput" style="cursor:pointer;">SUBMIT .AURA TO VERIFY</label>
+              <input id="wbVerInput" type="file" accept=".aura,application/octet-stream" style="display:none;">
+              <button id="wbVerRepair" class="brutal-btn color-mint btn-small" disabled>🛠 SELF-HEAL (FPAR)</button>
+              <button id="wbVerPin" class="brutal-btn color-yellow btn-small" disabled>📌 TRUST / PIN SIGNER</button>
+            </div>
+          </div>
 
-        <div id="wasmStats" class="wasm-stats">
-          <div class="wasm-stat" data-wstat="ver" title="Click for info"><span>Bitstream</span><strong id="wsVer">—</strong></div>
-          <div class="wasm-stat" data-wstat="fmt" title="Click for info"><span>Format / Rate</span><strong id="wsFmt">—</strong></div>
-          <div class="wasm-stat" data-wstat="chunks" title="Click to jump to Chunk Inspector"><span>Chunks / Frames</span><strong id="wsChunks">—</strong></div>
-          <div class="wasm-stat" data-wstat="fec" title="Click for info"><span>FEC Stripes</span><strong id="wsFec">—</strong></div>
-          <div class="wasm-stat" data-wstat="ratio" title="Click for info"><span>Compression</span><strong id="wsRatio">—</strong></div>
-          <div class="wasm-stat" data-wstat="hash" title="Click to copy Master BLAKE3-256"><span>Master BLAKE3-256 (copy)</span><strong id="wsHash">—</strong></div>
+          <div class="wb-field">
+            <label for="wbExpectedFp">Optional: Expected Signer Fingerprint (to confirm exact author)</label>
+            <input id="wbExpectedFp" type="text" placeholder="e.g. AURA-KEY 4F9A:8B21:... or hex prefix">
+          </div>
+
+          <div id="wbVerBadges" class="wb-badges"></div>
+          <div id="wbVerStatus" class="wasm-status">IDLE — Drop or select a .aura file to run cryptographic authenticity verification.</div>
+
+          <div class="wasm-stats">
+            <div class="wasm-stat"><span>Container Verdict</span><strong id="vvContainer">—</strong></div>
+            <div class="wasm-stat"><span>Source Fidelity</span><strong id="vvSource">—</strong></div>
+            <div class="wasm-stat"><span>Signer</span><strong id="vvSigner">—</strong></div>
+            <div class="wasm-stat"><span>Fingerprint</span><strong id="vvFp">—</strong></div>
+            <div class="wasm-stat"><span>Master BLAKE3-256</span><strong id="vvMaster">—</strong></div>
+            <div class="wasm-stat"><span>Payload BLAKE3-256</span><strong id="vvPayload">—</strong></div>
+          </div>
+
+          <div class="wb-grid">
+            <div class="wb-box">
+              <h4>Your Signing Key (ECDSA P-256)</h4>
+              <div class="wb-field"><label for="wbSignerName">Signer Display Name</label><input id="wbSignerName" type="text" placeholder="Local AURA Creator"></div>
+              <div class="wasm-stat" style="margin-bottom:8px;"><span>Active Fingerprint</span><strong id="wbMyKeyFp">—</strong></div>
+              <div class="wasm-btn-row" style="margin-bottom:0;">
+                <button id="wbSaveKeyName" class="brutal-btn color-mint btn-small">SAVE NAME</button>
+                <button id="wbExportKey" class="brutal-btn color-yellow btn-small">EXPORT PUBKEY</button>
+                <button id="wbRotateKey" class="brutal-btn color-red btn-small">ROTATE KEY</button>
+              </div>
+            </div>
+            <div class="wb-box">
+              <h4>Pinned Trusted Signers</h4>
+              <div id="wbPinnedList" class="wb-list" style="margin-top:0;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 4: EXTENSION & INSTALL -->
+        <div id="wb-install" class="wb-pane hidden" role="tabpanel">
+          <div class="wb-box" style="margin-bottom:12px;">
+            <h4>Cross-Platform AURA Extension &amp; Offline App</h4>
+            <p style="font-size:0.78rem;line-height:1.5;color:var(--text-secondary);margin-bottom:12px;">
+              Windows, macOS, iOS, and Android do not share a single system-level audio codec extension API — iOS in particular restricts sideloaded OS codecs. AURA solves this cleanly with two 100% offline tools powered by the exact same pure-Rust WebAssembly engine:
+            </p>
+            <div class="wasm-btn-row" style="margin-bottom:0;">
+              <a href="./downloads/aura-extension-mv3.zip" download class="brutal-btn color-yellow btn-small">↓ DOWNLOAD BROWSER EXTENSION (.ZIP · 194 KB)</a>
+              <button id="wbPwaInstall" class="brutal-btn color-mint btn-small" style="display:none;">⊞ INSTALL OFFLINE APP (PWA)</button>
+            </div>
+          </div>
+
+          <div class="wb-os-grid">
+            <div class="wb-os-card">
+              <strong>WINDOWS (Chrome / Edge / Brave / Firefox)</strong>
+              Install the <b>PWA</b> for OS double-click <code>.aura</code> file handling, <em>and/or</em> load the <b>MV3 Extension</b> (turn on <em>"Allow access to file URLs"</em>) so local <code>file:///*.aura</code> links auto-open, auto-convert renamed files, and play offline.
+            </div>
+            <div class="wb-os-card">
+              <strong>MACOS (Chrome / Edge / Brave / Firefox / Safari)</strong>
+              Install the <b>PWA</b> (Chrome/Edge registers <code>.aura</code> Finder opening) or load the <b>MV3 Extension</b>. Safari users can add this site to the Dock/Home Screen for offline play, conversion, and verification.
+            </div>
+            <div class="wb-os-card">
+              <strong>ANDROID (Chrome / Edge / Firefox)</strong>
+              Tap browser menu → <b>Install app</b> / <b>Add to Home screen</b> for the full offline Player, Converter, and Verifier. Firefox Android can also load the MV3 extension package directly.
+            </div>
+            <div class="wb-os-card">
+              <strong>IOS (iPhone / iPad Safari)</strong>
+              Tap <b>Share → Add to Home Screen</b> in Safari. iOS blocks arbitrary sideloaded audio codecs and unpacked Safari extensions, so the offline PWA gives you full playback, conversion, spatial audio, and verification with no App Store or sideload needed.
+            </div>
+          </div>
+          <p style="font-size:0.7rem;color:var(--text-secondary);margin-top:10px;line-height:1.45;">
+            <strong>Honest note on renaming:</strong> Browsers and extensions cannot silently overwrite arbitrary files on disk when you rename them in Explorer/Finder/Files. Instead, opening, dropping, or folder-scanning a renamed <code>.aura</code> file automatically converts its bytes into a real signed <code>.aura</code> container (and desktop Chrome/Edge folder scan replaces them in place with optional backups).
+          </p>
         </div>
       </div>
 
@@ -2108,7 +2400,7 @@
         <div class="arch-card reveal tilt-card" data-spec="zerodeps" tabindex="0" role="button">
           <svg class="card-svg yl" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
           <h3>ZERO EXTERNAL CRATES</h3>
-          <p>BLAKE3, Cauchy RS, rANS, Levinson-Durbin, Burg, LMS, radix-2 FFT, OSC UDP, DSD, and WASM bindings—all pure Rust. 276 KB browser decoder.</p>
+          <p>BLAKE3, Cauchy RS, rANS, Levinson-Durbin, Burg, LMS, radix-2 FFT, OSC UDP, DSD, and WASM bindings—all pure Rust. 477 KB browser decoder.</p>
           <span class="card-open-hint">INSPECT src/wasm.rs →</span>
         </div>
 
@@ -2835,7 +3127,7 @@ marquee.addEventListener("click", (e) => {
 const heroSticker = document.getElementById("hero-sticker");
 const stickerTexts = [
   "V0.2.2 · BITSTREAM V1.1 · ZERO-DEP WASM",
-  "282,394 BYTES WASM · 0 EXTERNAL CRATES",
+  "488,315 BYTES WASM · 0 EXTERNAL CRATES",
   "16/16 UNIT · 20/20 INT · CI GREEN",
   "NO LOSSY TIERS · NO FORCED RESAMPLING",
 ];
@@ -2955,7 +3247,7 @@ document.getElementById("stDotStep").addEventListener("click", () => { pushStrea
 // ============================================================
 const STAT_DETAILS = {
   flac: { title: "COMPRESSION WINS (6.0s synthetic masters)", body: "16/44.1: 407.0 KB vs FLAC -8 (427.6 KB, -4.83%) &amp; WV -hx (429.3 KB, -5.19%). Haas 24/48: 929.8 KB vs FLAC -8 (975.0 KB, -4.64%) &amp; WV -hx (998.0 KB, -6.83%). Hot 32f/96: 2,613.5 KB vs WV -hx (2,700.8 KB, -3.23%; FLAC N/A)." },
-  wasm: { title: "ZERO-DEP WASM DECODER (282,394 bytes)", body: "Compiled straight from Rust with wasm32-unknown-unknown + cdylib (no wasm-bindgen, no JS glue libs). Exports: aura_alloc, aura_free, aura_last_error, aura_inspect_json, aura_decode_binaural_f32, aura_repair." },
+  wasm: { title: "ZERO-DEP WASM DECODER (488,315 bytes)", body: "Compiled straight from Rust with wasm32-unknown-unknown + cdylib (no wasm-bindgen, no JS glue libs). Exports: aura_alloc, aura_free, aura_last_error, aura_inspect_json, aura_decode_binaural_f32, aura_repair." },
   fmt: { title: "6 NATIVE BIT-EXACT FORMATS", body: "Int16, Int24, Int32, IEEE-754 Float32 (preserves >0 dBFS, -0.0, subnormals, Inf, NaN), IEEE-754 Float64, and 1-bit DSD64–DSD512 (.dsf via Order-10 adaptive binary arithmetic coding + stereo XOR)." },
   crates: { title: "ZERO EXTERNAL CRATES (Cargo.toml [dependencies] = empty)", body: "Hand-rolled pure Rust: BLAKE3-256/128, Cauchy Reed-Solomon GF(2^8), 32-bit rANS, Golomb-Rice, Levinson-Durbin &amp; Burg LPC, Integer LMS, Order-10 DSD AC, radix-2 FFT, UDP OSC 1.0, WAV/RF64/DSF I/O." },
 };
@@ -3077,9 +3369,9 @@ const SPEC_DATA = {
     ],
   },
   zerodeps: {
-    title: "Zero External Crates & 276 KB WASM C-ABI",
+    title: "Zero External Crates & 477 KB WASM C-ABI",
     file: "src/wasm.rs",
-    tags: ["0 Dependencies", "282,394 Bytes", "Rust 1.78+", "wasm32-unknown-unknown"],
+    tags: ["0 Dependencies", "488,315 Bytes", "Rust 1.78+", "wasm32-unknown-unknown"],
     desc: "Every cryptographic primitive, entropy coder, FEC matrix inverter, FFT, DSD coder, OSC listener, and container parser is written from scratch in safe, audited pure Rust. No wasm-bindgen bloat or transitive crate supply-chain surface.",
     bullets: [
       "Exports: aura_alloc, aura_free, aura_last_error, aura_inspect_json, aura_decode_binaural_f32, aura_repair.",
@@ -3249,7 +3541,7 @@ function runTermCmd(raw) {
       termPrint(`<span class="ok">HEALED</span> corrupt.aura → healed.aura in 0.46s (2 AFRM frames reconstructed via Cauchy RS over GF(2^8), END! re-signed, BLAKE3-256 restored)`);
       break;
     case "wasm":
-      termPrint(`aura_decoder.wasm: <span class="cy">276 KB (282,394 B)</span> zero-dependency wasm32-unknown-unknown binary. Scroll up to <span class="cmd-hi">#wasm-lab</span> to test it live!`);
+      termPrint(`aura_decoder.wasm: <span class="cy">477 KB (488,315 B)</span> zero-dependency wasm32-unknown-unknown binary. Scroll up to <span class="cmd-hi">#wasm-lab</span> to test it live!`);
       break;
     case "dsd":
       termPrint(`DSD1 (DSD64–DSD512): Order-10 adaptive binary arithmetic coder + stereo L^R XOR. DSD64 demo: 172.3 KB → <span class="ok">95.7 KB (55.6% raw)</span> in 72ms.`);
@@ -3264,7 +3556,7 @@ function runTermCmd(raw) {
       termPrint(`MASTER BLAKE3-256: <span class="ok">${MASTER_HASH_HEX}</span>`);
       break;
     case "audit":
-      termPrint(`<span class="ok">v0.2.2 HARDENING CLOSED:</span> AUR-01..AUR-13 &amp; R-01..R-10 fixed · 16/16 unit + 29/29 integration tests · 276 KB WASM.`);
+      termPrint(`<span class="ok">v0.2.2 HARDENING CLOSED:</span> AUR-01..AUR-13 &amp; R-01..R-10 fixed · 16/16 unit + 29/29 integration tests · 477 KB WASM.`);
       break;
     case "projects":
       termPrint(`AURA (Active · Lossless 3D Audio) · Adsorb / OFFSET / WiFi_Sense (Archived)`);
@@ -3889,15 +4181,24 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ============================================================
-// REAL COMPILED 276 KB RUST WASM DECODER & RS SELF-HEALER
+// REAL COMPILED 477 KB RUST WASM STUDIO: PLAY, CONVERT, SIGN, VERIFY & PWA
 // ============================================================
-let wasmExports = null;
 let loadedAuraBytes = null;
 let cleanAuraBytes = null;
+let loadedAuraInfo = null;
+let loadedAuraSig = null;
 let loadedAuraName = "orbital_horizon_fec.aura";
+let wasmAudioBuf = null;
 let wasmSourceNode = null;
 let wasmPlayStartCtx = 0;
+let wasmPauseOffset = 0;
+let wasmWaveRaf = 0;
 let wasmFlipCount = 2;
+let verAuraBytes = null;
+let verAuraInfo = null;
+let verAuraSig = null;
+let verAuraName = "file.aura";
+let deferredInstallPrompt = null;
 
 const wasmDrop = document.getElementById("wasmDrop");
 const wasmFileInput = document.getElementById("wasmFileInput");
@@ -3908,6 +4209,228 @@ const wasmCorruptBtn = document.getElementById("wasmCorruptBtn");
 const wasmRepairBtn = document.getElementById("wasmRepairBtn");
 const wasmDownloadBtn = document.getElementById("wasmDownloadBtn");
 const wasmStatus = document.getElementById("wasmStatus");
+const wbPlayMode = document.getElementById("wbPlayMode");
+const wbSignBtn = document.getElementById("wbSignBtn");
+const wbApplyPose = document.getElementById("wbApplyPose");
+const wbResetPose = document.getElementById("wbResetPose");
+const wbWave = document.getElementById("wbWave");
+const wbYaw = document.getElementById("wbYaw");
+const wbPitch = document.getElementById("wbPitch");
+const wbRoll = document.getElementById("wbRoll");
+
+function setWasmStatus(msg, cls = "") {
+  wasmStatus.textContent = msg;
+  wasmStatus.className = "wasm-status" + (cls ? " " + cls : "");
+}
+
+function setWbStatus(id, msg, cls = "") {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = msg;
+  el.className = "wasm-status" + (cls ? " " + cls : "");
+}
+
+function wbBadge(text, tone = "") {
+  const s = document.createElement("span");
+  s.className = "wb-badge" + (tone ? " " + tone : "");
+  s.textContent = text;
+  return s;
+}
+
+function switchWbTab(name) {
+  document.querySelectorAll(".wb-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.wb === name);
+  });
+  ["play", "convert", "verify", "install"].forEach((k) => {
+    const pane = document.getElementById("wb-" + k);
+    if (pane) pane.classList.toggle("hidden", k !== name);
+  });
+  if (name === "verify") refreshWbKeyUI();
+}
+
+document.querySelectorAll(".wb-tab").forEach((b) => {
+  b.addEventListener("click", () => switchWbTab(b.dataset.wb));
+});
+
+function setWasmButtons({ loaded = false, valid = false, hasFec = false, playing = false } = {}) {
+  wasmPlayBtn.disabled = !valid || (loadedAuraInfo && loadedAuraInfo.isDsd);
+  wasmStopBtn.disabled = !playing;
+  wasmCorruptBtn.disabled = !loaded;
+  wasmRepairBtn.disabled = !(loaded && !valid && hasFec);
+  wasmDownloadBtn.disabled = !loaded;
+  wbSignBtn.disabled = !(loaded && valid && loadedAuraInfo && !loadedAuraInfo.isDsd);
+  wbApplyPose.disabled = !(valid && wbPlayMode.value === "spatial" && !(loadedAuraInfo && loadedAuraInfo.isDsd));
+}
+
+function detectFparCount(u8) {
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  let pos = 8, count = 0;
+  while (pos + 12 <= u8.length) {
+    const tag = String.fromCharCode(u8[pos], u8[pos + 1], u8[pos + 2], u8[pos + 3]);
+    const sz = Number(dv.getBigUint64(pos + 4, true));
+    if (sz < 0 || pos + 12 + sz > u8.length) break;
+    if (tag === "FPAR") count++;
+    pos += 12 + sz;
+  }
+  return count;
+}
+
+function drawWbWave() {
+  if (!wbWave) return;
+  const ctx = wbWave.getContext("2d");
+  const w = wbWave.width, h = wbWave.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#0C0C14";
+  ctx.fillRect(0, 0, w, h);
+  const peaks = loadedAuraInfo && Array.isArray(loadedAuraInfo.peaks) && loadedAuraInfo.peaks.length
+    ? loadedAuraInfo.peaks : [];
+  const dur = wasmAudioBuf ? wasmAudioBuf.duration : (loadedAuraInfo ? loadedAuraInfo.duration : 0);
+  let cur = wasmPauseOffset;
+  if (wasmSourceNode && actx) {
+    cur = Math.min(dur, wasmPauseOffset + (actx.currentTime - wasmPlayStartCtx));
+  }
+  const frac = dur > 0 ? Math.min(1, cur / dur) : 0;
+  if (peaks.length) {
+    const bw = w / peaks.length;
+    for (let i = 0; i < peaks.length; i++) {
+      const [mn, mx] = peaks[i];
+      const bh = Math.max(0.04, Math.max(Math.abs(mn), Math.abs(mx))) * (h - 10);
+      ctx.fillStyle = (i / peaks.length) <= frac ? "#B2FF9E" : "#44485A";
+      ctx.fillRect(i * bw, (h - bh) * 0.5, Math.max(1.5, bw - 1), bh);
+    }
+  } else {
+    ctx.strokeStyle = "#44485A";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.5);
+    ctx.lineTo(w, h * 0.5);
+    ctx.stroke();
+  }
+  if (dur > 0) {
+    ctx.fillStyle = "#FFDE59";
+    ctx.fillRect(frac * w - 1, 0, 2, h);
+  }
+  document.getElementById("wbTimeCur").textContent = AuraEngine.formatTime(cur);
+  document.getElementById("wbTimeTot").textContent = AuraEngine.formatTime(dur);
+}
+
+function tickWbWave() {
+  if (!wasmSourceNode) return;
+  drawWbWave();
+  wasmWaveRaf = requestAnimationFrame(tickWbWave);
+}
+
+function stopWasmAudio(resetOffset = true) {
+  if (wasmSourceNode) {
+    try { wasmSourceNode.onended = null; wasmSourceNode.stop(); } catch (_) {}
+    wasmSourceNode = null;
+  }
+  if (wasmWaveRaf) { cancelAnimationFrame(wasmWaveRaf); wasmWaveRaf = 0; }
+  if (resetOffset) wasmPauseOffset = 0;
+  wasmStopBtn.disabled = true;
+  drawWbWave();
+}
+
+function startWbBufferAt(offsetSec) {
+  if (!wasmAudioBuf) return;
+  ensureAudio();
+  stopWasmAudio(false);
+  const clamped = Math.max(0, Math.min(wasmAudioBuf.duration - 0.01, offsetSec));
+  const src = actx.createBufferSource();
+  src.buffer = wasmAudioBuf;
+  src.connect(masterOut || actx.destination);
+  src.onended = () => {
+    if (wasmSourceNode === src) {
+      wasmSourceNode = null;
+      wasmPauseOffset = 0;
+      wasmStopBtn.disabled = true;
+      drawWbWave();
+    }
+  };
+  wasmSourceNode = src;
+  wasmPauseOffset = clamped;
+  wasmPlayStartCtx = actx.currentTime;
+  src.start(0, clamped);
+  wasmStopBtn.disabled = false;
+  tickWbWave();
+}
+
+function renderWbPlayBadges() {
+  const el = document.getElementById("wbPlayBadges");
+  el.replaceChildren();
+  if (!loadedAuraInfo) return;
+  el.appendChild(wbBadge(loadedAuraInfo.verified ? "BLAKE3 VERIFIED" : "CORRUPTED", loadedAuraInfo.verified ? "ok" : "err"));
+  el.appendChild(wbBadge(loadedAuraInfo.sourceLossless ? `LOSSLESS (${loadedAuraInfo.sourceFormat})` : `LOSSY ORIGIN (${loadedAuraInfo.sourceFormat})`, loadedAuraInfo.sourceLossless ? "mint" : "warn"));
+  if (loadedAuraInfo.hasSpatial) el.appendChild(wbBadge(`${loadedAuraInfo.objects.length} 3D OBJECTS`, "cyan"));
+  if (loadedAuraInfo.fecStripes > 0) el.appendChild(wbBadge(`FPAR ×${loadedAuraInfo.fecStripes}`, "cyan"));
+  if (loadedAuraSig) el.appendChild(wbBadge(loadedAuraSig.badge, loadedAuraSig.tone));
+}
+
+async function inspectLoadedAura(labelPrefix = "VERIFIED") {
+  if (!loadedAuraBytes) return;
+  const fparEstimate = detectFparCount(loadedAuraBytes);
+  const t0 = performance.now();
+  try {
+    const meta = await AuraEngine.inspect(loadedAuraBytes, "./aura_decoder.wasm");
+    const ms = (performance.now() - t0).toFixed(0);
+    const sig = window.AuraCrypto ? await AuraCrypto.verifySignature(meta) : null;
+    loadedAuraInfo = meta;
+    loadedAuraSig = sig;
+    const pct = meta.rawPcmBytes > 0 ? ((meta.fileSize / meta.rawPcmBytes) * 100).toFixed(2) + "%" : "—";
+    document.getElementById("wsVer").textContent = `v${meta.version}`;
+    document.getElementById("wsFmt").textContent = `${meta.format} · ${meta.sampleRate} Hz`;
+    document.getElementById("wsChunks").textContent = `${meta.chunks} / ${meta.frames}`;
+    document.getElementById("wsFec").textContent = meta.fecStripes > 0 ? `${meta.fecStripes} RS stripes` : "None";
+    document.getElementById("wsRatio").textContent = `${(meta.fileSize / 1048576).toFixed(2)} MB (${pct})`;
+    document.getElementById("wsHash").textContent = meta.blake3;
+    if (Array.isArray(meta.peaks) && meta.peaks.length >= 16) PEAKS = meta.peaks;
+    if (meta.duration > 0) DURATION = meta.duration;
+    renderWbPlayBadges();
+    drawWbWave();
+    setWasmStatus(`${labelPrefix} IN ${ms}ms — ${loadedAuraName}: ${meta.title} (${meta.format}, ${meta.sampleRate} Hz)${sig ? " · " + sig.badge : ""}`);
+    setWasmButtons({ loaded: true, valid: true, hasFec: meta.fecStripes > 0, playing: !!wasmSourceNode });
+  } catch (err) {
+    const ms = (performance.now() - t0).toFixed(0);
+    loadedAuraInfo = null;
+    loadedAuraSig = null;
+    renderWbPlayBadges();
+    setWasmStatus(`REJECTED BY BLAKE3 (${ms}ms): ${err.message}` + (fparEstimate > 0 ? ` — ${fparEstimate} FPAR parity stripes found, click SELF-HEAL!` : ""), "err");
+    document.getElementById("wsHash").textContent = "CORRUPTED / MISMATCH";
+    document.getElementById("wsFec").textContent = `${fparEstimate} stripes`;
+    setWasmButtons({ loaded: true, valid: false, hasFec: fparEstimate > 0, playing: !!wasmSourceNode });
+  }
+}
+
+async function loadAuraBuffer(u8, name) {
+  stopWasmAudio(true);
+  wasmAudioBuf = null;
+  let bytes = new Uint8Array(u8);
+  loadedAuraName = name;
+  try {
+    await AuraEngine.ensureWasm("./aura_decoder.wasm");
+    const sniffed = await AuraEngine.sniff(bytes, "./aura_decoder.wasm");
+    let prefix = "VERIFIED";
+    if (!sniffed.isAura) {
+      setWasmStatus(`Detected renamed ${sniffed.format} bytes in "${name}" — auto-converting to genuine signed .aura container...`, "warn");
+      const conv = await AuraEngine.convertToAura(bytes, {
+        wasmUrl: "./aura_decoder.wasm",
+        fileName: name,
+        levelCode: 1,
+        withFec: true,
+        sign: true,
+        origin: "auto-converted-rename"
+      });
+      bytes = conv.auraBytes;
+      loadedAuraName = name.replace(/\.[^.]+$/, "") + ".aura";
+      prefix = `AUTO-CONVERTED ${conv.sourceFormat} (${conv.sourceLossless ? "LOSSLESS" : "LOSSY SRC"}) · VERIFIED`;
+    }
+    loadedAuraBytes = bytes;
+    cleanAuraBytes = new Uint8Array(bytes);
+    await inspectLoadedAura(prefix);
+  } catch (err) {
+    setWasmStatus(`ERROR: ${err.message}`, "err");
+  }
+}
 
 document.querySelectorAll(".corrupt-opt").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -3936,126 +4459,12 @@ document.querySelectorAll(".wasm-stat[data-wstat]").forEach((card) => {
   });
 });
 
-function setWasmStatus(msg, cls = "") {
-  wasmStatus.textContent = msg;
-  wasmStatus.className = "wasm-status" + (cls ? " " + cls : "");
-}
-
-function setWasmButtons({ loaded = false, valid = false, hasFec = false, playing = false } = {}) {
-  wasmPlayBtn.disabled = !valid;
-  wasmStopBtn.disabled = !playing;
-  wasmCorruptBtn.disabled = !loaded;
-  wasmRepairBtn.disabled = !(loaded && !valid && hasFec);
-  wasmDownloadBtn.disabled = !loaded;
-}
-
-async function ensureWasm() {
-  if (wasmExports) return wasmExports;
-  setWasmStatus("Loading aura_decoder.wasm (276 KB, zero dependencies)...", "warn");
-  const resp = await fetch("./aura_decoder.wasm");
-  if (!resp.ok) throw new Error(`Failed to fetch aura_decoder.wasm (HTTP ${resp.status})`);
-  const bytes = await resp.arrayBuffer();
-  const { instance } = await WebAssembly.instantiate(bytes, {});
-  wasmExports = instance.exports;
-  return wasmExports;
-}
-
-function unpackU64(packedBig) {
-  return { ptr: Number(packedBig >> 32n), len: Number(packedBig & 0xFFFFFFFFn) };
-}
-
-function wasmCopyIn(ex, u8) {
-  const ptr = ex.aura_alloc(u8.length);
-  new Uint8Array(ex.memory.buffer).set(u8, ptr);
-  return ptr;
-}
-
-function wasmReadErr(ex) {
-  const { ptr, len } = unpackU64(ex.aura_last_error());
-  const msg = new TextDecoder().decode(new Uint8Array(ex.memory.buffer, ptr, len));
-  ex.aura_free(ptr, len);
-  return msg || "Unknown WASM error";
-}
-
-function detectFparCount(u8) {
-  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
-  let pos = 8, count = 0;
-  while (pos + 12 <= u8.length) {
-    const tag = String.fromCharCode(u8[pos], u8[pos + 1], u8[pos + 2], u8[pos + 3]);
-    const sz = Number(dv.getBigUint64(pos + 4, true));
-    if (sz < 0 || pos + 12 + sz > u8.length) break;
-    if (tag === "FPAR") count++;
-    pos += 12 + sz;
-  }
-  return count;
-}
-
-function inspectLoadedAura(labelPrefix = "VERIFIED") {
-  if (!wasmExports || !loadedAuraBytes) return;
-  const ex = wasmExports;
-  const fparEstimate = detectFparCount(loadedAuraBytes);
-  const p = wasmCopyIn(ex, loadedAuraBytes);
-  const t0 = performance.now();
-  const res = ex.aura_inspect_json(p, loadedAuraBytes.length);
-  const ms = (performance.now() - t0).toFixed(0);
-  ex.aura_free(p, loadedAuraBytes.length);
-
-  if (res === 0n) {
-    const err = wasmReadErr(ex);
-    setWasmStatus(`REJECTED BY BLAKE3 (${ms}ms): ${err}` + (fparEstimate > 0 ? ` — ${fparEstimate} FPAR parity stripes found, click SELF-HEAL!` : ""), "err");
-    document.getElementById("wsHash").textContent = "CORRUPTED / MISMATCH";
-    document.getElementById("wsFec").textContent = `${fparEstimate} stripes`;
-    setWasmButtons({ loaded: true, valid: false, hasFec: fparEstimate > 0, playing: !!wasmSourceNode });
-    return;
-  }
-
-  const { ptr, len } = unpackU64(res);
-  const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(ex.memory.buffer, ptr, len)));
-  ex.aura_free(ptr, len);
-
-  const pct = meta.rawPcmBytes > 0 ? ((meta.fileSize / meta.rawPcmBytes) * 100).toFixed(2) + "%" : "—";
-  document.getElementById("wsVer").textContent = `v${meta.version}`;
-  document.getElementById("wsFmt").textContent = `${meta.format} · ${meta.sampleRate} Hz`;
-  document.getElementById("wsChunks").textContent = `${meta.chunks} / ${meta.frames}`;
-  document.getElementById("wsFec").textContent = meta.fecStripes > 0 ? `${meta.fecStripes} RS stripes` : "None";
-  document.getElementById("wsRatio").textContent = `${(meta.fileSize / 1048576).toFixed(2)} MB (${pct})`;
-  document.getElementById("wsHash").textContent = meta.blake3;
-  if (Array.isArray(meta.peaks) && meta.peaks.length >= 16) PEAKS = meta.peaks;
-  if (meta.duration > 0) DURATION = meta.duration;
-
-  setWasmStatus(`${labelPrefix} IN ${ms}ms — ${loadedAuraName}: ${meta.chunks} chunks, ${meta.frames} frames, ${meta.tracks.length} tracks, Master BLAKE3-256 VALID!`);
-  setWasmButtons({ loaded: true, valid: true, hasFec: meta.fecStripes > 0, playing: !!wasmSourceNode });
-}
-
-function stopWasmAudio() {
-  if (wasmSourceNode) {
-    try { wasmSourceNode.stop(); } catch (_) {}
-    wasmSourceNode = null;
-  }
-  wasmStopBtn.disabled = true;
-}
-
-async function loadAuraBuffer(u8, name) {
-  stopWasmAudio();
-  loadedAuraBytes = new Uint8Array(u8);
-  cleanAuraBytes = new Uint8Array(u8);
-  loadedAuraName = name;
-  try {
-    await ensureWasm();
-    inspectLoadedAura("VERIFIED");
-  } catch (err) {
-    setWasmStatus(`ERROR: ${err.message}`, "err");
-  }
-}
-
 wasmLoadDemoBtn.onclick = async () => {
   try {
     setWasmStatus("Fetching orbital_horizon_fec.aura (1.73 MB)...", "warn");
-    await ensureWasm();
     const resp = await fetch("./orbital_horizon_fec.aura");
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const ab = await resp.arrayBuffer();
-    await loadAuraBuffer(new Uint8Array(ab), "orbital_horizon_fec.aura");
+    await loadAuraBuffer(new Uint8Array(await resp.arrayBuffer()), "orbital_horizon_fec.aura");
   } catch (err) {
     setWasmStatus(`ERROR: ${err.message}`, "err");
   }
@@ -4063,32 +4472,30 @@ wasmLoadDemoBtn.onclick = async () => {
 
 wasmFileInput.onchange = async (e) => {
   const f = e.target.files && e.target.files[0];
-  if (!f) return;
-  await loadAuraBuffer(new Uint8Array(await f.arrayBuffer()), f.name);
+  if (f) await loadAuraBuffer(new Uint8Array(await f.arrayBuffer()), f.name);
+  e.target.value = "";
 };
 
-["dragenter", "dragover"].forEach((ev) => {
-  wasmDrop.addEventListener(ev, (e) => { e.preventDefault(); wasmDrop.classList.add("dragover"); });
-});
-["dragleave", "drop"].forEach((ev) => {
-  wasmDrop.addEventListener(ev, (e) => { e.preventDefault(); wasmDrop.classList.remove("dragover"); });
-});
-wasmDrop.addEventListener("drop", async (e) => {
-  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-  if (!f) return;
-  await loadAuraBuffer(new Uint8Array(await f.arrayBuffer()), f.name);
+function bindWbDrop(el, onFiles) {
+  ["dragenter", "dragover"].forEach((ev) => el.addEventListener(ev, (e) => { e.preventDefault(); el.classList.add("dragover"); }));
+  ["dragleave", "drop"].forEach((ev) => el.addEventListener(ev, (e) => { e.preventDefault(); el.classList.remove("dragover"); }));
+  el.addEventListener("drop", (e) => {
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) onFiles(Array.from(e.dataTransfer.files));
+  });
+}
+
+bindWbDrop(wasmDrop, async (files) => {
+  await loadAuraBuffer(new Uint8Array(await files[0].arrayBuffer()), files[0].name);
 });
 
-wasmCorruptBtn.onclick = () => {
+wasmCorruptBtn.onclick = async () => {
   if (!loadedAuraBytes) return;
-  stopWasmAudio();
+  stopWasmAudio(true);
   if (cleanAuraBytes) loadedAuraBytes = new Uint8Array(cleanAuraBytes);
   const dv = new DataView(loadedAuraBytes.buffer, loadedAuraBytes.byteOffset, loadedAuraBytes.byteLength);
   let pos = 8, flipped = 0;
   while (pos + 12 <= loadedAuraBytes.length) {
-    const tag = String.fromCharCode(
-      loadedAuraBytes[pos], loadedAuraBytes[pos + 1], loadedAuraBytes[pos + 2], loadedAuraBytes[pos + 3]
-    );
+    const tag = String.fromCharCode(loadedAuraBytes[pos], loadedAuraBytes[pos + 1], loadedAuraBytes[pos + 2], loadedAuraBytes[pos + 3]);
     const sz = Number(dv.getBigUint64(pos + 4, true));
     if (sz < 0 || pos + 12 + sz > loadedAuraBytes.length) break;
     if (tag === "AFRM" && sz > 40) {
@@ -4098,105 +4505,363 @@ wasmCorruptBtn.onclick = () => {
     }
     pos += 12 + sz;
   }
-  inspectLoadedAura(`CORRUPTED ${flipped} AFRM FRAME${flipped === 1 ? "" : "S"}`);
+  await inspectLoadedAura(`CORRUPTED ${flipped} AFRM FRAME${flipped === 1 ? "" : "S"}`);
 };
 
 wasmRepairBtn.onclick = async () => {
   if (!loadedAuraBytes) return;
   try {
-    const ex = await ensureWasm();
     setWasmStatus("Running systematic Cauchy Reed-Solomon GF(2^8) reconstruction in WASM...", "warn");
-    const p = wasmCopyIn(ex, loadedAuraBytes);
     const t0 = performance.now();
-    const res = ex.aura_repair(p, loadedAuraBytes.length);
+    const healed = await AuraEngine.repair(loadedAuraBytes, "./aura_decoder.wasm");
     const ms = (performance.now() - t0).toFixed(0);
-    ex.aura_free(p, loadedAuraBytes.length);
-    if (res === 0n) {
-      setWasmStatus(`REPAIR REFUSED (${ms}ms): ${wasmReadErr(ex)}`, "err");
-      showToast("Parity limit exceeded — RS refused corrupt file cleanly!");
-      return;
-    }
-    const { ptr, len } = unpackU64(res);
-    loadedAuraBytes = new Uint8Array(ex.memory.buffer, ptr, len).slice();
-    cleanAuraBytes = new Uint8Array(loadedAuraBytes);
-    ex.aura_free(ptr, len);
-    inspectLoadedAura(`SELF-HEALED BY REED-SOLOMON IN ${ms}ms · RE-VERIFIED`);
+    loadedAuraBytes = healed;
+    cleanAuraBytes = new Uint8Array(healed);
+    await inspectLoadedAura(`SELF-HEALED BY REED-SOLOMON IN ${ms}ms · RE-VERIFIED`);
     const r = wasmRepairBtn.getBoundingClientRect();
     spawnSparks(r.left + r.width / 2, r.top + r.height / 2, 16, 130);
   } catch (err) {
-    setWasmStatus(`REPAIR ERROR: ${err.message}`, "err");
+    setWasmStatus(`REPAIR REFUSED: ${err.message}`, "err");
+    showToast("Parity limit exceeded — RS refused corrupt file cleanly!");
   }
 };
 
-wasmPlayBtn.onclick = async () => {
+async function decodeAndPlayCurrent(autoStart = true) {
+  if (!loadedAuraBytes || !loadedAuraInfo || loadedAuraInfo.isDsd) return;
+  ensureAudio();
+  if (actx.state === "suspended") await actx.resume();
+  if (isPlaying) playBtn.click();
+  const wasPlaying = !!wasmSourceNode;
+  const keepPos = wasmSourceNode ? Math.min(wasmAudioBuf ? wasmAudioBuf.duration : 0, wasmPauseOffset + (actx.currentTime - wasmPlayStartCtx)) : wasmPauseOffset;
+  const drcCode = activeDrc === "cinema" ? 1 : (activeDrc === "night" ? 2 : 0);
+  const mode = wbPlayMode.value;
+  const yaw = Number(wbYaw.value), pitch = Number(wbPitch.value), roll = Number(wbRoll.value);
+
+  setWasmStatus(mode === "spatial" ? `Rendering 3D FFT-HRIR binaural (yaw ${yaw}° pitch ${pitch}° roll ${roll}°, DRC=${activeDrc})...` : `Decoding untouched full-quality Direct audio (DRC=${activeDrc})...`, "warn");
+  const t0 = performance.now();
+  try {
+    wasmAudioBuf = await AuraEngine.decodeToAudioBuffer(loadedAuraBytes, {
+      wasmUrl: "./aura_decoder.wasm",
+      mode,
+      drcCode,
+      useFftHrtf: true,
+      yaw,
+      pitch,
+      roll,
+      normalizePeak: mode === "spatial"
+    });
+    const ms = (performance.now() - t0).toFixed(0);
+    setWasmButtons({ loaded: true, valid: true, hasFec: loadedAuraInfo.fecStripes > 0, playing: wasPlaying });
+    drawWbWave();
+    if (autoStart || wasPlaying) startWbBufferAt(wasPlaying ? keepPos : 0);
+    setWasmStatus(`PLAYING ${mode === "spatial" ? "3D SPATIAL FFT-HRIR" : "FULL-QUALITY DIRECT"} (${wasmAudioBuf.sampleRate} Hz, ${wasmAudioBuf.duration.toFixed(2)}s decoded in ${ms}ms, DRC=${activeDrc})`);
+  } catch (err) {
+    setWasmStatus(`DECODE ERROR: ${err.message}`, "err");
+  }
+}
+
+wasmPlayBtn.onclick = () => decodeAndPlayCurrent(true);
+wasmStopBtn.onclick = () => { stopWasmAudio(true); setWasmStatus("Stopped WASM playback."); };
+wbPlayMode.onchange = () => {
+  wbApplyPose.disabled = !(loadedAuraInfo && !loadedAuraInfo.isDsd && wbPlayMode.value === "spatial");
+  if (loadedAuraBytes && loadedAuraInfo && !loadedAuraInfo.isDsd) decodeAndPlayCurrent(false);
+};
+for (const [el, out] of [[wbYaw, "wbYawVal"], [wbPitch, "wbPitchVal"], [wbRoll, "wbRollVal"]]) {
+  el.addEventListener("input", () => { document.getElementById(out).textContent = el.value + "°"; });
+}
+wbApplyPose.onclick = () => decodeAndPlayCurrent(false);
+wbResetPose.onclick = () => {
+  wbYaw.value = "0"; wbPitch.value = "0"; wbRoll.value = "0";
+  document.getElementById("wbYawVal").textContent = "0°";
+  document.getElementById("wbPitchVal").textContent = "0°";
+  document.getElementById("wbRollVal").textContent = "0°";
+  if (loadedAuraBytes && wbPlayMode.value === "spatial") decodeAndPlayCurrent(false);
+};
+wbWave.addEventListener("click", (e) => {
+  if (!wasmAudioBuf) return;
+  const r = wbWave.getBoundingClientRect();
+  const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+  startWbBufferAt(frac * wasmAudioBuf.duration);
+});
+wbSignBtn.onclick = async () => {
   if (!loadedAuraBytes) return;
   try {
-    const ex = await ensureWasm();
-    ensureAudio();
-    if (actx.state === "suspended") await actx.resume();
-    if (isPlaying) playBtn.click();
-    stopWasmAudio();
-
-    const drcCode = activeDrc === "cinema" ? 1 : (activeDrc === "night" ? 2 : 0);
-    setWasmStatus(`Decoding & rendering real FFT-HRIR binaural PCM in WASM (DRC=${activeDrc})...`, "warn");
-    const p = wasmCopyIn(ex, loadedAuraBytes);
-    const t0 = performance.now();
-    const res = ex.aura_decode_binaural_f32(p, loadedAuraBytes.length, drcCode, 1);
-    const ms = (performance.now() - t0).toFixed(0);
-    ex.aura_free(p, loadedAuraBytes.length);
-    if (res === 0n) {
-      setWasmStatus(`DECODE FAILED (${ms}ms): ${wasmReadErr(ex)}`, "err");
-      return;
-    }
-    const { ptr, len } = unpackU64(res);
-    const ab = ex.memory.buffer.slice(ptr, ptr + len);
-    ex.aura_free(ptr, len);
-    const dv = new DataView(ab);
-    const sr = dv.getUint32(0, true);
-    const frames = dv.getUint32(4, true);
-    const f32 = new Float32Array(ab, 8, frames * 2);
-
-    const audioBuf = actx.createBuffer(2, frames, sr);
-    const chL = audioBuf.getChannelData(0);
-    const chR = audioBuf.getChannelData(1);
-    for (let i = 0; i < frames; i++) {
-      chL[i] = f32[i * 2];
-      chR[i] = f32[i * 2 + 1];
-    }
-    const src = actx.createBufferSource();
-    src.buffer = audioBuf;
-    src.connect(masterOut || actx.destination);
-    src.onended = () => {
-      if (wasmSourceNode === src) {
-        wasmSourceNode = null;
-        wasmStopBtn.disabled = true;
-      }
-    };
-    wasmSourceNode = src;
-    wasmPlayStartCtx = actx.currentTime;
-    src.start();
-    wasmStopBtn.disabled = false;
-    setWasmStatus(`PLAYING REAL WASM-DECODED FFT-HRIR AUDIO (${sr} Hz, ${(frames / sr).toFixed(2)}s decoded in ${ms}ms, DRC=${activeDrc})`);
+    const signed = await AuraEngine.signAuraBytes(loadedAuraBytes, { wasmUrl: "./aura_decoder.wasm" });
+    loadedAuraBytes = signed.auraBytes;
+    cleanAuraBytes = new Uint8Array(signed.auraBytes);
+    loadedAuraInfo = signed.info;
+    loadedAuraSig = signed.sigReport;
+    renderWbPlayBadges();
+    setWasmStatus(`SIGNED WITH ECDSA P-256 — ${signed.sigReport.signerFingerprintDisplay}`);
+    showToast("ASIG authenticity signature embedded!");
   } catch (err) {
-    setWasmStatus(`PLAY ERROR: ${err.message}`, "err");
+    setWasmStatus(`SIGN ERROR: ${err.message}`, "err");
   }
 };
-
-wasmStopBtn.onclick = () => {
-  stopWasmAudio();
-  setWasmStatus("Stopped WASM playback.");
-};
-
 wasmDownloadBtn.onclick = () => {
-  if (!loadedAuraBytes) return;
-  const blob = new Blob([loadedAuraBytes], { type: "application/octet-stream" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = loadedAuraName;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  if (loadedAuraBytes) AuraEngine.triggerDownload(loadedAuraBytes, loadedAuraName);
 };
+
+// TAB 2: CONVERTER & FOLDER AUTO-CONVERTER
+async function runWbConvertFiles(files) {
+  const listEl = document.getElementById("wbConvList");
+  const levelCode = Number(document.getElementById("wbConvLevel").value);
+  const withFec = document.getElementById("wbConvFec").checked;
+  const sign = document.getElementById("wbConvSign").checked;
+  const sTitle = files.length === 1 ? document.getElementById("wbConvTitle").value.trim() : "";
+  const sArtist = files.length === 1 ? document.getElementById("wbConvArtist").value.trim() : "";
+
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    setWbStatus("wbConvStatus", `[${i + 1}/${files.length}] Converting "${f.name}" in pure-Rust WASM...`, "warn");
+    try {
+      const res = await AuraEngine.convertToAura(new Uint8Array(await f.arrayBuffer()), {
+        wasmUrl: "./aura_decoder.wasm",
+        fileName: f.name,
+        title: sTitle,
+        artist: sArtist,
+        levelCode,
+        withFec,
+        sign,
+        origin: "direct-encode"
+      });
+      const outName = f.name.replace(/\.[^.]+$/, "") + ".aura";
+      const row = document.createElement("div");
+      row.className = "wb-item";
+      const left = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = outName;
+      const sub = document.createElement("div");
+      sub.style.cssText = "font-size:0.68rem;color:var(--text-secondary);";
+      sub.textContent = `${res.sourceFormat} (${res.sourceLossless ? "100% bit-exact lossless" : "lossy origin"}) · ${AuraEngine.formatBytes(res.auraBytes.length)} · ${res.sigReport ? res.sigReport.badge : ""}`;
+      left.appendChild(title);
+      left.appendChild(sub);
+
+      const actions = document.createElement("div");
+      actions.className = "wasm-actions";
+      const dl = document.createElement("button");
+      dl.type = "button";
+      dl.className = "brutal-btn color-mint btn-small";
+      dl.textContent = "↓ SAVE";
+      dl.onclick = () => AuraEngine.triggerDownload(res.auraBytes, outName);
+      const pl = document.createElement("button");
+      pl.type = "button";
+      pl.className = "brutal-btn color-pink btn-small";
+      pl.textContent = "▶ PLAY";
+      pl.onclick = async () => { switchWbTab("play"); await loadAuraBuffer(res.auraBytes, outName); };
+      actions.appendChild(dl);
+      actions.appendChild(pl);
+      row.appendChild(left);
+      row.appendChild(actions);
+      listEl.prepend(row);
+      setWbStatus("wbConvStatus", `DONE — "${outName}" (${AuraEngine.formatBytes(res.auraBytes.length)}) · ${res.sourceLossless ? "bit-exact lossless" : "honestly tagged lossy origin"}.`);
+    } catch (err) {
+      setWbStatus("wbConvStatus", `FAILED "${f.name}": ${err.message}`, "err");
+    }
+  }
+}
+
+bindWbDrop(document.getElementById("wbConvDrop"), runWbConvertFiles);
+document.getElementById("wbConvInput").addEventListener("change", async (e) => {
+  if (e.target.files.length) await runWbConvertFiles(Array.from(e.target.files));
+  e.target.value = "";
+});
+document.getElementById("wbWatchDir").addEventListener("click", async () => {
+  if (typeof window.showDirectoryPicker !== "function") {
+    setWbStatus("wbConvStatus", "Folder scanning requires desktop Chrome/Edge (File System Access API). On mobile/Safari, use the file picker above.", "warn");
+    return;
+  }
+  try {
+    const dir = await window.showDirectoryPicker({ mode: "readwrite" });
+    const stats = await AuraEngine.scanAndConvertDirectory(
+      dir,
+      {
+        wasmUrl: "./aura_decoder.wasm",
+        levelCode: Number(document.getElementById("wbConvLevel").value),
+        withFec: document.getElementById("wbConvFec").checked,
+        sign: document.getElementById("wbConvSign").checked,
+        keepBackup: document.getElementById("wbConvBackup").checked,
+      },
+      (evt) => {
+        if (evt.phase === "checking") setWbStatus("wbConvStatus", `Scanning ${evt.path}...`, "warn");
+        if (evt.phase === "converting") setWbStatus("wbConvStatus", `Auto-converting renamed ${evt.format} → signed .aura: ${evt.path}`, "warn");
+      }
+    );
+    setWbStatus("wbConvStatus", `FOLDER SCAN DONE: ${stats.scanned} .aura checked · ${stats.converted} auto-converted · ${stats.alreadyGenuine} already genuine · ${stats.failed} failed.`);
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+    setWbStatus("wbConvStatus", `FOLDER SCAN ERROR: ${err.message}`, "err");
+  }
+});
+
+// TAB 3: VERIFIER & SIGNING KEYS
+async function runWbVerify(bytes, name) {
+  verAuraBytes = new Uint8Array(bytes);
+  verAuraName = name;
+  verAuraInfo = null;
+  verAuraSig = null;
+  const badges = document.getElementById("wbVerBadges");
+  badges.replaceChildren();
+  document.getElementById("wbVerRepair").disabled = true;
+  document.getElementById("wbVerPin").disabled = true;
+
+  try {
+    await AuraEngine.ensureWasm("./aura_decoder.wasm");
+    const sniffed = await AuraEngine.sniff(verAuraBytes, "./aura_decoder.wasm");
+    if (!sniffed.isAura) {
+      document.getElementById("vvContainer").textContent = `NOT AURA (${sniffed.format})`;
+      document.getElementById("vvSource").textContent = "Renamed file";
+      document.getElementById("vvSigner").textContent = "None";
+      document.getElementById("vvFp").textContent = "—";
+      document.getElementById("vvMaster").textContent = "—";
+      document.getElementById("vvPayload").textContent = "—";
+      badges.appendChild(wbBadge(`IMPOSTOR · REALLY ${sniffed.format}`, "err"));
+      setWbStatus("wbVerStatus", `"${name}" is NOT a genuine .aura file — magic bytes are ${sniffed.format}. Drop it in CONVERT or PLAY to encode a real signed container.`, "err");
+      return;
+    }
+
+    let info;
+    try {
+      info = await AuraEngine.inspect(verAuraBytes, "./aura_decoder.wasm");
+    } catch (e) {
+      document.getElementById("vvContainer").textContent = "CORRUPTED / BIT-ROT";
+      document.getElementById("wbVerRepair").disabled = false;
+      badges.appendChild(wbBadge("BLAKE3 INTEGRITY FAILED", "err"));
+      setWbStatus("wbVerStatus", `${e.message} — If FPAR parity is present, click SELF-HEAL.`, "err");
+      return;
+    }
+
+    const expected = document.getElementById("wbExpectedFp").value.trim();
+    const sig = await AuraCrypto.verifySignature(info, expected);
+    verAuraInfo = info;
+    verAuraSig = sig;
+    document.getElementById("vvContainer").textContent = `Genuine AURA v${info.version} (OK)`;
+    document.getElementById("vvSource").textContent = info.sourceLossless ? `${info.sourceFormat} (Lossless)` : `${info.sourceFormat} (Lossy origin)`;
+    document.getElementById("vvSigner").textContent = sig.signerName || "Unsigned";
+    document.getElementById("vvFp").textContent = sig.signerFingerprintDisplay || "—";
+    document.getElementById("vvMaster").textContent = info.blake3;
+    document.getElementById("vvPayload").textContent = info.payloadBlake3;
+    badges.appendChild(wbBadge(sig.badge, sig.tone));
+    badges.appendChild(wbBadge(info.sourceLossless ? "LOSSLESS PROVENANCE" : "LOSSY ORIGIN", info.sourceLossless ? "mint" : "warn"));
+    if (info.fecStripes > 0) badges.appendChild(wbBadge(`FPAR ×${info.fecStripes}`, "cyan"));
+    if (sig.signerFingerprint) document.getElementById("wbVerPin").disabled = false;
+    setWbStatus("wbVerStatus", sig.detail, sig.tone === "err" ? "err" : sig.tone === "warn" ? "warn" : "");
+  } catch (err) {
+    setWbStatus("wbVerStatus", `VERIFY ERROR: ${err.message}`, "err");
+  }
+}
+
+async function refreshWbKeyUI() {
+  if (!window.AuraCrypto) return;
+  try {
+    const key = await AuraCrypto.getOrCreateSignerKey();
+    document.getElementById("wbSignerName").value = key.label || "Local AURA Creator";
+    document.getElementById("wbMyKeyFp").textContent = AuraCrypto.formatFingerprint(key.fingerprint);
+    const list = await AuraCrypto.getPinnedSigners();
+    const el = document.getElementById("wbPinnedList");
+    el.replaceChildren();
+    if (!list.length) {
+      const p = document.createElement("p");
+      p.style.cssText = "font-size:0.72rem;color:var(--text-secondary);";
+      p.textContent = "No pinned signers yet. Verify a signed .aura file and click TRUST / PIN SIGNER.";
+      el.appendChild(p);
+      return;
+    }
+    for (const item of list) {
+      const row = document.createElement("div");
+      row.className = "wb-item";
+      const d = document.createElement("div");
+      const s = document.createElement("strong");
+      s.textContent = item.label;
+      const c = document.createElement("div");
+      c.style.cssText = "font-size:0.68rem;color:var(--text-secondary);";
+      c.textContent = AuraCrypto.formatFingerprint(item.fingerprint);
+      d.appendChild(s); d.appendChild(c);
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "brutal-btn color-surface btn-small";
+      rm.textContent = "REMOVE";
+      rm.onclick = async () => { await AuraCrypto.unpinSigner(item.fingerprint); await refreshWbKeyUI(); };
+      row.appendChild(d); row.appendChild(rm);
+      el.appendChild(row);
+    }
+  } catch (_) {}
+}
+
+bindWbDrop(document.getElementById("wbVerDrop"), async (files) => {
+  await runWbVerify(new Uint8Array(await files[0].arrayBuffer()), files[0].name);
+});
+document.getElementById("wbVerInput").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  if (f) await runWbVerify(new Uint8Array(await f.arrayBuffer()), f.name);
+  e.target.value = "";
+});
+document.getElementById("wbExpectedFp").addEventListener("input", () => {
+  if (verAuraBytes && verAuraInfo) runWbVerify(verAuraBytes, verAuraName);
+});
+document.getElementById("wbVerRepair").addEventListener("click", async () => {
+  if (!verAuraBytes) return;
+  try {
+    const healed = await AuraEngine.repair(verAuraBytes, "./aura_decoder.wasm");
+    AuraEngine.triggerDownload(healed, verAuraName.replace(/\.aura$/i, "") + ".repaired.aura");
+    await runWbVerify(healed, verAuraName);
+  } catch (err) {
+    setWbStatus("wbVerStatus", `REPAIR FAILED: ${err.message}`, "err");
+  }
+});
+document.getElementById("wbVerPin").addEventListener("click", async () => {
+  if (!verAuraSig || !verAuraSig.signerFingerprint) return;
+  await AuraCrypto.pinSigner(verAuraSig.signerFingerprint, verAuraSig.signerName || "Trusted Signer", verAuraSig.publicKeySpkiB64 || "");
+  await refreshWbKeyUI();
+  await runWbVerify(verAuraBytes, verAuraName);
+});
+document.getElementById("wbSaveKeyName").addEventListener("click", async () => {
+  const name = document.getElementById("wbSignerName").value.trim() || "Local AURA Creator";
+  await AuraCrypto.setSignerLabel(name);
+  await refreshWbKeyUI();
+  showToast("Signer name updated.");
+});
+document.getElementById("wbExportKey").addEventListener("click", async () => {
+  const card = await AuraCrypto.exportPublicTrustCard();
+  AuraEngine.triggerDownload(new TextEncoder().encode(JSON.stringify(card, null, 2)), "aura-public-key.aurakey.json", "application/json");
+});
+document.getElementById("wbRotateKey").addEventListener("click", async () => {
+  if (!confirm("Generate a new ECDSA P-256 signing key? Older signed files remain valid via their embedded public key.")) return;
+  await AuraCrypto.rotateSignerKey(document.getElementById("wbSignerName").value.trim());
+  await refreshWbKeyUI();
+});
+
+// PWA Offline Service Worker, Install Button, and OS file_handlers launchQueue
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
+
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  const btn = document.getElementById("wbPwaInstall");
+  if (btn) btn.style.display = "inline-flex";
+});
+
+document.getElementById("wbPwaInstall").addEventListener("click", async () => {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  document.getElementById("wbPwaInstall").style.display = "none";
+});
+
+if ("launchQueue" in window && typeof window.launchQueue.setConsumer === "function") {
+  window.launchQueue.setConsumer(async (launchParams) => {
+    if (!launchParams.files || !launchParams.files.length) return;
+    const f = await launchParams.files[0].getFile();
+    switchWbTab("play");
+    document.getElementById("wasm-lab").scrollIntoView({ behavior: "smooth" });
+    await loadAuraBuffer(new Uint8Array(await f.arrayBuffer()), f.name);
+  });
+}
 </script>
 </body>
 </html>

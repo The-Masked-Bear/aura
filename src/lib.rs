@@ -17,4 +17,6 @@ pub mod rans;
 pub mod spatial;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
+#[cfg(any(target_arch = "wasm32", test))]
+pub mod wasm_import;
 pub mod wav;
