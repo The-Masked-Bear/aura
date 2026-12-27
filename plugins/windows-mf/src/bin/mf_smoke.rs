@@ -97,16 +97,16 @@ fn main() {
         println!("MF_SMOKE OK: sample_rate={sr} Hz, duration_hns={dur_hns}");
 
         source.Start(Some(&pd), ptr::null(), ptr::null()).expect("Start");
-        let ev1 = source.GetEvent(0).expect("MENewStream");
+        let ev1 = source.GetEvent(windows::Win32::Media::MediaFoundation::MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0)).expect("MENewStream");
         assert_eq!(ev1.GetType().unwrap(), MENewStream.0 as u32);
         let stream: IMFMediaStream = ev1.GetValue().unwrap().Anonymous.Anonymous.Anonymous.punkVal.as_ref().unwrap().cast().unwrap();
-        let ev2 = source.GetEvent(0).expect("MESourceStarted");
+        let ev2 = source.GetEvent(windows::Win32::Media::MediaFoundation::MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0)).expect("MESourceStarted");
         assert_eq!(ev2.GetType().unwrap(), MESourceStarted.0 as u32);
-        let ev3 = stream.GetEvent(0).expect("MEStreamStarted");
+        let ev3 = stream.GetEvent(windows::Win32::Media::MediaFoundation::MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0)).expect("MEStreamStarted");
         assert_eq!(ev3.GetType().unwrap(), MEStreamStarted.0 as u32);
 
         stream.RequestSample(None).expect("RequestSample");
-        let ev4 = stream.GetEvent(0).expect("MEMediaSample");
+        let ev4 = stream.GetEvent(windows::Win32::Media::MediaFoundation::MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0)).expect("MEMediaSample");
         assert_eq!(ev4.GetType().unwrap(), MEMediaSample.0 as u32);
         println!("MF_SMOKE PASS: Received decoded MEMediaSample from Windows Media Foundation!");
 

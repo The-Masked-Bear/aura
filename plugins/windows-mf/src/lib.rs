@@ -23,8 +23,9 @@ mod win_impl {
         IMFStreamDescriptor, MFAudioFormat_Float, MFAudioFormat_PCM, MFCreateAsyncResult,
         MFCreateEventQueue, MFCreateMediaType, MFCreateMemoryBuffer,
         MFCreatePresentationDescriptor, MFCreateSample, MFCreateStreamDescriptor, MFInvokeCallback,
-        MFMEDIASOURCE_CAN_PAUSE, MFMEDIASOURCE_CAN_SEEK, MFSampleExtension_Token, MF_E_SHUTDOWN,
-        MF_MEDIA_TYPE_AUDIO, MF_MT_ALL_SAMPLES_INDEPENDENT, MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
+        MFMediaType_Audio, MFMEDIASOURCE_CAN_PAUSE, MFMEDIASOURCE_CAN_SEEK,
+        MFSampleExtension_Token, MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS, MF_E_SHUTDOWN,
+        MF_MT_ALL_SAMPLES_INDEPENDENT, MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
         MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS,
         MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_FIXED_SIZE_SAMPLES, MF_MT_MAJOR_TYPE,
         MF_MT_SAMPLE_SIZE, MF_MT_SUBTYPE, MF_OBJECT_MEDIASOURCE, MF_OBJECT_TYPE, MF_PD_DURATION,
@@ -32,15 +33,14 @@ mod win_impl {
         MESourceSeeked, MESourceStarted, MESourceStopped, MEStreamPaused, MEStreamSeeked,
         MEStreamStarted, MEStreamStopped, MEUpdatedStream,
     };
-    use windows::Win32::System::Com::{
-        IClassFactory, IClassFactory_Impl, IPropertyStore,
-    };
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl};
     use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
     use windows::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE,
         KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
     };
-    use windows::Win32::System::Variant::PROPVARIANT;
+    use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 
     /// CLSID: `{8F4B9A2E-7D61-4C5A-B3E2-1F9A0C4D8E71}`
     pub const CLSID_AURA_BYTE_STREAM_HANDLER: GUID =
@@ -374,7 +374,7 @@ mod win_impl {
         data: &DecodedStream,
     ) -> Result<(IMFPresentationDescriptor, IMFStreamDescriptor)> {
         let mt = MFCreateMediaType()?;
-        mt.SetGUID(&MF_MT_MAJOR_TYPE, &MF_MEDIA_TYPE_AUDIO)?;
+        mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
         mt.SetGUID(
             &MF_MT_SUBTYPE,
             if data.is_float {
@@ -440,7 +440,7 @@ mod win_impl {
     }
 
     impl IMFMediaEventGenerator_Impl for AuraMediaSource_Impl {
-        fn GetEvent(&self, dwflags: u32) -> Result<IMFMediaEvent> {
+        fn GetEvent(&self, dwflags: MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS) -> Result<IMFMediaEvent> {
             unsafe { self.events.GetEvent(dwflags) }
         }
 
@@ -621,7 +621,7 @@ mod win_impl {
     }
 
     impl IMFMediaEventGenerator_Impl for AuraMediaStream_Impl {
-        fn GetEvent(&self, dwflags: u32) -> Result<IMFMediaEvent> {
+        fn GetEvent(&self, dwflags: MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS) -> Result<IMFMediaEvent> {
             let q = self.state.lock().unwrap().queue.clone();
             unsafe { q.GetEvent(dwflags) }
         }
