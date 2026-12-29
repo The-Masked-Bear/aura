@@ -35,10 +35,11 @@ Followed by self-describing chunks:
 | `CHAP` / `LYRC` | Sample-accurate chapter markers and synchronized lyrics |
 | `PEAK` | Multi-resolution precomputed min/max waveform peaks |
 | `ARTW` | Embedded cover artwork (MIME type + raw bytes) |
-| `XMET` | Verbatim preserved raw original metadata container blocks (`[u8 ver=1][varint count]([str kind][varint len][raw_bytes])*`) — e.g. `ID3v2`, `ID3v1`, `APEv2`, `FLAC:VORBIS_COMMENT`, `FLAC:PICTURE`, `FLAC:CUESHEET`, `WAV:LIST:INFO`, `WAV:bext`, `WAV:iXML`, `AIFF:COMT`, `MP4:meta`, `OGG:OpusTags`, `MKV:Tags`, `ASF:*` — for zero-loss metadata round-trips |
+| `XMET` | Verbatim preserved raw original metadata container blocks (`[u8 ver=1][varint count]([str kind][varint len][raw_bytes])*`) — e.g. `ID3v2`, `ID3v1`, `APEv2`, `FLAC:VORBIS_COMMENT`, `FLAC:PICTURE`, `FLAC:CUESHEET`, `WAV:LIST:INFO`, `WAV:bext`, `WAV:iXML`, `WAV:ID3v2`, `AIFF:COMT`, `MP4:meta`, `MP4:chpl`, `MP4:uuid`, `OGG:OpusTags`, `MKV:Info`, `MKV:Tags`, `ASF:*` — for zero-loss metadata round-trips |
+| `PROV` | Optional encoder/conversion provenance key-value map (same wire layout as `META`) kept strictly separate so original `META` tags remain untouched (`aura_source_format`, `aura_source_lossless`, `aura_source_detail`, `aura_origin`, `aura_conversion_note`, `aura_encoder`, `aura_raw_meta_truncated`); safely skipped by older decoders |
 | `AFRM` | Compressed lossless audio frame (`track_id`, `sample_offset`, `frame_count`, channel payload, `BLAKE3-128` hash) |
 | `FPAR` | Optional `v1.1` systematic Cauchy Reed-Solomon parity stripe (`stripe_id`, `first_frame_idx`, `k`, `p`, original frame lengths, `p` parity shards over `GF(2^8)`) |
-| `DSD1` | Optional `v1.1` lossless 1-bit DSD64–DSD512 stream (Order-10 adaptive binary arithmetic coding + stereo `L ^ R` XOR); supports full `META`, `CHAP`, `LYRC`, `ARTW`, `XMET`, and `ASIG` chunks |
+| `DSD1` | Optional `v1.1` lossless 1-bit DSD64–DSD512 stream (Order-10 adaptive binary arithmetic coding + stereo `L ^ R` XOR); supports full `META`, `CHAP`, `LYRC`, `ARTW`, `XMET`, `PROV`, and `ASIG` chunks |
 | `SEEK` | O(log N) random-access index (`track_id`, `sample_offset`, `frame_count`, `byte_offset`, `chunk_total_len`) |
 | `ASIG` | Optional UTF-8 JSON authenticity signature chunk (placed after `SEEK` and before `END!`): `ECDSA-P256-SHA256` signature binding `masterBlake3`, `payloadBlake3` (all bytes prior to `ASIG`), `sourceFormat`, `sourceLossless`, `origin`, `signerName`, `signerFingerprint`, and embedded SPKI public key. Covered by `END!` whole-file digest; safely skipped by older decoders. |
 | `END!` | Footer (`48` bytes): `chunk_count: u64`, `seek_offset: u64`, and whole-file `BLAKE3-256` digest (`32` bytes) |

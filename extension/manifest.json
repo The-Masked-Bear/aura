@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AURA — Lossless & Spatial Audio Player",
   "short_name": "AURA Player",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Play .aura lossless and 3D spatial audio, auto-convert renamed music files to real signed .aura containers with zero-loss metadata preservation, and verify authenticity.",
   "icons": {
     "16": "icons/icon-16.png",

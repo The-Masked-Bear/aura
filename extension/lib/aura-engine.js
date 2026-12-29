@@ -180,8 +180,9 @@
 
   /**
    * Convert ANY supported music file (lossless bit-exact in Rust WASM, or lossy via Web Audio)
-   * into a genuine `.aura` container while preserving ALL embedded metadata, artwork, chapters,
-   * lyrics, and verbatim original metadata blocks (`XMET`).
+   * into a genuine `.aura` container while leaving ALL original metadata (`META`), artwork,
+   * chapters, lyrics, and verbatim raw metadata blocks (`XMET`) strictly untouched.
+   * Conversion provenance (`sourceFormat`, `sourceLossless`, `encoder`) is stored separately in `PROV`.
    */
   async function convertToAura(inputBytes, opts = {}) {
     const wasmUrl = opts.wasmUrl;
@@ -205,9 +206,9 @@
       };
     }
 
-    // Only pass explicit user overrides into WASM so embedded title/artist tags are NEVER overwritten.
-    const explicitTitle = opts.title !== undefined ? String(opts.title).trim() : "";
-    const explicitArtist = opts.artist !== undefined ? String(opts.artist).trim() : "";
+    // Never override, trim, or replace original embedded title/artist metadata during conversion.
+    const explicitTitle = "";
+    const explicitArtist = "";
     const levelCode = Number.isInteger(opts.levelCode) ? opts.levelCode : 1;
     const withFec = opts.withFec ? 1 : 0;
     const origin = opts.origin || "direct-encode";
@@ -462,20 +463,38 @@
     return `${m}:${String(rem).padStart(2, "0")}`;
   }
 
+  function getUnsyncedLyricTags(info) {
+    if (!info || !info.tags) return [];
+    const out = [];
+    for (const [k, v] of Object.entries(info.tags)) {
+      const kl = k.toLowerCase();
+      if (kl === "lyrics" || kl === "unsyncedlyrics" || kl.startsWith("lyrics:")) {
+        out.push({ key: k, text: String(v) });
+      }
+    }
+    return out;
+  }
+
   function metadataSummary(info) {
     if (!info) return "";
     const tagCount = info.tags ? Object.keys(info.tags).length : 0;
     const rawCount = Array.isArray(info.rawMetadata) ? info.rawMetadata.length : 0;
-    const parts = [`${tagCount} tag${tagCount === 1 ? "" : "s"}`];
+    const unsyncedLyrics = getUnsyncedLyricTags(info);
+    const parts = [`${tagCount} original tag${tagCount === 1 ? "" : "s"}`];
     if (info.hasArtwork) parts.push(`cover art (${formatBytes(info.artworkBytes || 0)})`);
     if (Array.isArray(info.chapters) && info.chapters.length) {
       parts.push(`${info.chapters.length} chapter${info.chapters.length === 1 ? "" : "s"}`);
     }
     if (Array.isArray(info.lyrics) && info.lyrics.length) {
       parts.push(`${info.lyrics.length} synced lyric line${info.lyrics.length === 1 ? "" : "s"}`);
+    } else if (unsyncedLyrics.length) {
+      parts.push(`${unsyncedLyrics.length} lyric tag${unsyncedLyrics.length === 1 ? "" : "s"}`);
     }
     if (rawCount > 0) {
       parts.push(`${rawCount} raw XMET block${rawCount === 1 ? "" : "s"} (${formatBytes(info.rawMetadataBytes || 0)})`);
+    }
+    if (info.rawMetadataTruncated) {
+      parts.push("XMET limit reached (truncated)");
     }
     return parts.join(" · ");
   }
@@ -508,6 +527,7 @@
     scanAndConvertDirectory,
     stripAudioExt,
     parseTitleArtistFromName,
+    getUnsyncedLyricTags,
     metadataSummary,
     formatBytes,
     formatTime,

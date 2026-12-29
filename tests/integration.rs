@@ -1510,3 +1510,40 @@ fn v03_metadata_bundle_roundtrip_handles_wav_with_info_and_ixml() {
     assert_eq!(dec.metadata.tags, bundle.metadata.tags);
     assert_eq!(dec.raw_metadata, bundle.raw_metadata);
 }
+
+#[test]
+fn v031_prov_chunk_separate_from_meta_for_pcm_and_dsd1() {
+    use aura::container::{decode_dsd_aura_full, encode_dsd_aura_full, DsdExtras};
+
+    let buf = generate_music_stereo(48_000, 0.05, SampleFormat::Int24, 3101);
+    let mut doc = AuraDocument::from_single_buffer(buf, 1024);
+    doc.metadata.set("title", "  Untouched Title  ");
+    doc.metadata.set("lyrics", "Line 1\n  Line 2\n");
+    doc.provenance.set("aura_source_format", "FLAC");
+    doc.provenance.set("aura_source_lossless", "true");
+    doc.provenance.set("aura_encoder", "AURA WASM v0.3.1");
+
+    let encoded = encode_aura(&mut doc, CompressionLevel::Default).unwrap();
+    assert!(find_chunk(&encoded, b"PROV").is_some());
+    let (_, idx) = decode_aura(&encoded).unwrap();
+    assert_eq!(idx.metadata.tags.len(), 2);
+    assert_eq!(idx.metadata.get("title"), Some("  Untouched Title  "));
+    assert_eq!(idx.metadata.get("lyrics"), Some("Line 1\n  Line 2\n"));
+    assert!(idx.metadata.get("aura_source_format").is_none());
+    assert!(idx.metadata.get("aura_encoder").is_none());
+    assert_eq!(idx.provenance.get("aura_source_format"), Some("FLAC"));
+    assert_eq!(idx.provenance.get("aura_source_lossless"), Some("true"));
+
+    let dsd = generate_demo_dsd64(0.01);
+    let mut extras = DsdExtras::default();
+    extras.metadata.set("title", "Original DSD");
+    extras.provenance.set("aura_source_format", "DSF");
+    extras.provenance.set("aura_source_lossless", "true");
+    let dsd_enc = encode_dsd_aura_full(&dsd, &extras);
+    assert!(find_chunk(&dsd_enc, b"PROV").is_some());
+    let (_, dec_extras) = decode_dsd_aura_full(&dsd_enc).unwrap();
+    assert_eq!(dec_extras.metadata.tags.len(), 1);
+    assert_eq!(dec_extras.metadata.get("title"), Some("Original DSD"));
+    assert!(dec_extras.metadata.get("aura_source_format").is_none());
+    assert_eq!(dec_extras.provenance.get("aura_source_format"), Some("DSF"));
+}

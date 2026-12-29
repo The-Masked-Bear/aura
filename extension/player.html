@@ -97,10 +97,14 @@
         <h3>Preserved Original Metadata &amp; Raw Blocks (XMET)</h3>
         <p id="metaSummaryText" class="popup-tip" style="margin-bottom:8px;">—</p>
         <div id="metaTagsTable" class="stats-grid" style="margin-top:0;"></div>
+        <div id="provBox" class="hidden" style="margin-top:10px;padding-top:8px;border-top:1px dashed rgba(255,255,255,0.18);">
+          <div style="font-size:0.68rem;font-weight:700;text-transform:uppercase;color:#a6abb8;margin-bottom:6px;">Container Provenance (PROV — stored separately from original META)</div>
+          <div id="provTagsTable" class="stats-grid" style="margin-top:0;"></div>
+        </div>
         <div id="xmetBlocksList" class="queue-list" style="margin-top:10px;"></div>
         <div id="chaptersLyricsBox" class="controls-grid hidden" style="margin-top:10px;">
           <div class="stat"><span>Chapters</span><div id="chaptersList" style="margin-top:6px;font-size:0.78rem;color:#e6e8ee;">—</div></div>
-          <div class="stat"><span>Synced Lyrics</span><div id="lyricsList" style="margin-top:6px;font-size:0.78rem;color:#e6e8ee;max-height:160px;overflow:auto;">—</div></div>
+          <div class="stat"><span id="lyricsLabel">Synced Lyrics</span><div id="lyricsList" style="margin-top:6px;font-size:0.78rem;color:#e6e8ee;max-height:160px;overflow:auto;">—</div></div>
         </div>
       </div>
     </section>
@@ -109,7 +113,7 @@
     <section id="tab-convert" class="panel hidden" role="tabpanel">
       <div id="convDrop" class="dropzone">
         <p><strong>Convert any music file to a genuine signed <code>.aura</code> container.</strong><br>
-        FLAC, WAV/RF64, AIFF/AIFC, AU, DSF, and DFF convert <strong>100% bit-exactly in pure Rust WASM</strong> (zero resampling). MP3, M4A/AAC, OGG/Opus, and WebM decode cleanly and are honestly tagged as lossy-source.</p>
+        FLAC, WAV/RF64, AIFF/AIFC, AU, DSF, and DFF convert <strong>100% bit-exactly in pure Rust WASM</strong> (zero resampling). MP3, M4A/AAC, OGG/Opus, and WebM decode cleanly and store provenance separately in <code>PROV</code>.</p>
         <div class="row row-center">
           <label class="btn btn-mint" for="convFileInput">Select Music Files</label>
           <input id="convFileInput" type="file" multiple accept="audio/*,.flac,.wav,.rf64,.aiff,.aif,.aifc,.au,.snd,.dsf,.dff,.aura" hidden>
@@ -142,9 +146,8 @@
           </label>
         </div>
         <div class="card-box">
-          <h3>Optional Metadata Override (Single File)</h3>
-          <div class="field"><label for="convTitle">Title</label><input id="convTitle" type="text" placeholder="Keep embedded or filename title"></div>
-          <div class="field"><label for="convArtist">Artist</label><input id="convArtist" type="text" placeholder="Keep embedded or filename artist"></div>
+          <h3>Original Metadata (Locked &amp; Untouched)</h3>
+          <p class="popup-tip" style="margin-bottom:8px;color:#e6e8ee;"><strong>Zero edits, overrides, or injected tags.</strong> Every title, artist, album, lyric, chapter, artwork, custom tag, and verbatim raw container block (<code>XMET</code>) is copied untouched into <code>.aura</code>. Technical provenance lives strictly in a separate <code>PROV</code> chunk.</p>
           <p class="popup-tip">Folder auto-conversion uses the File System Access API (Chrome / Edge desktop) and rewrites only renamed <code>.aura</code> files whose bytes aren't genuine AURA yet.</p>
         </div>
       </div>

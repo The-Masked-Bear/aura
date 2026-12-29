@@ -3,6 +3,26 @@
 All notable changes to AURA are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] — 2026-12-29
+
+Strictly untouched original metadata (`PROV` chunk separation + zero-trim/zero-fabrication parser fixes + locked read-only converter UI):
+
+### Added
+- **Separate `PROV` container provenance chunk (`src/container.rs`, `src/wasm.rs`, `src/main.rs`, `docs/SPEC.md`):** Conversion/encoder metadata (`aura_source_format`, `aura_source_lossless`, `aura_source_detail`, `aura_origin`, `aura_conversion_note`, `aura_encoder`, `aura_raw_meta_truncated`) is now written to an optional `PROV` chunk on both PCM and `DSD1` containers (CLI `aura dsd-encode` also writes `format` to `PROV`). Original `META` tags are never polluted with AURA-injected keys. Older decoders safely skip `PROV`, and `aura_inspect_json` retains legacy `META` fallback for pre-`v0.3.1` files.
+- **Explicit `raw_truncated` tracking (`src/metadata.rs`, `src/wasm_import.rs`):** `MetadataBundle` tracks `raw_truncated` (backwards-compatible flag bit `32`) when `XMET` limits are reached and reports `rawMetadataTruncated` honestly in `aura_inspect_json`, website badges, and extension badges.
+- **Original unsynced lyrics display (`docs/aura-engine.js`, `docs/index.html`, `extension/player.js`):** When `LYRC` synced lyrics are absent, the inspector now renders untouched `lyrics` / `unsyncedlyrics` / `lyrics:*` tag text with `white-space:pre-wrap`, clearly labeled as original unsynced lyrics, and shows `PROV` in its own dedicated section separate from original `META`.
+
+### Fixed
+- **Removed metadata override inputs (`docs/index.html`, `extension/player.html`, `docs/aura-engine.js`):** Removed manual Title/Artist override fields from the website and extension converters; `AuraEngine.convertToAura()` always passes empty override strings so original title, artist, album, lyrics, chapters, artwork, and custom tags can never be overwritten.
+- **Zero-mutation parser fixes (`src/metadata.rs`):**
+  - Stopped trimming leading/trailing whitespace and newlines in `set_tag`, `set_tag_if_empty`, ID3v2 (`T*`/`TXXX`/`COMM`/`USLT`/`SYLT`/`CHAP`), Vorbis vendor, WAV `adtl`, AIFF `MARK`, and MP4 `chpl`/`----` values (only stripping `\0` padding).
+  - Removed `" / "` substring deduplication in `set_tag` so values literally containing `" / "` are never dropped.
+  - Disambiguated colliding bilingual ID3v2 `COMM`/`USLT` frames by 3-byte language code (`lyrics:jpn`, `comment:fra`) and appended multiple `SYLT` frames instead of dropping subsequent frames.
+  - Removed fabricated `wav_valid_bits`, `wav_channel_mask`, `wav_ixml`, and `wav_axml` tags from `META`.
+  - Saved full padded `id3 `/`ID3 ` chunks verbatim in WAV, AIFF, DSF, and DFF (including trailing padding bytes).
+  - Added raw `MP4:chpl`, `MP4:uuid` (XMP), `trak`-level metadata traversal, robust ISO BMFF/QuickTime `meta` FullBox detection, UTF-16/integer `----` freeform atom decoding, raw `MKV:Info` preservation, extra MKV artwork extensions (`.jpeg`/`.webp`/`.gif`/`.bmp`/`.avif`), raised Ogg packet limit with early header stop, and ASF `BOOL`/`WORD` tags.
+- **No fabricated `"Unknown"` artist (`src/wasm.rs`, `docs/index.html`, `extension/player.js`):** Replaced `"Untitled AURA"`/`"Untitled DSD AURA"`/`"Unknown"` fallbacks with empty strings when the source file has no embedded title/artist. Bumped `docs/sw.js` to `aura-pwa-v3`.
+
 ## [0.3.0] — 2026-12-27
 
 Zero-loss metadata preservation (`XMET`), deep audit bug fixes across Rust/WASM/website/extension, and full codec decoder hardening:

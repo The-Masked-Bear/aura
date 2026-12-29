@@ -228,27 +228,36 @@ function renderMetadataInspector(info, auraBytes, fileName) {
   const box = document.getElementById("metaInspectorBox");
   const summaryEl = document.getElementById("metaSummaryText");
   const tagsEl = document.getElementById("metaTagsTable");
+  const provBox = document.getElementById("provBox");
+  const provEl = document.getElementById("provTagsTable");
   const xmetEl = document.getElementById("xmetBlocksList");
   const clBox = document.getElementById("chaptersLyricsBox");
+  const lyrcLbl = document.getElementById("lyricsLabel");
   const chapEl = document.getElementById("chaptersList");
   const lyrcEl = document.getElementById("lyricsList");
 
   tagsEl.replaceChildren();
+  if (provEl) provEl.replaceChildren();
   xmetEl.replaceChildren();
   chapEl.replaceChildren();
   lyrcEl.replaceChildren();
 
   const entries = info.tags ? Object.entries(info.tags) : [];
+  const provEntries = info.provenance ? Object.entries(info.provenance) : [];
   const rawBlocks = Array.isArray(info.rawMetadata) ? info.rawMetadata : [];
   const chapters = Array.isArray(info.chapters) ? info.chapters : [];
   const lyrics = Array.isArray(info.lyrics) ? info.lyrics : [];
+  const unsyncedLyrics = AuraEngine.getUnsyncedLyricTags(info);
 
-  if (!entries.length && !rawBlocks.length && !chapters.length && !lyrics.length && !info.hasArtwork) {
+  if (!entries.length && !provEntries.length && !rawBlocks.length && !chapters.length && !lyrics.length && !info.hasArtwork) {
     box.classList.add("hidden");
     return;
   }
   box.classList.remove("hidden");
-  summaryEl.textContent = "Preserved: " + AuraEngine.metadataSummary(info);
+  summaryEl.textContent =
+    entries.length || rawBlocks.length || chapters.length || lyrics.length || info.hasArtwork
+      ? "Preserved untouched: " + AuraEngine.metadataSummary(info)
+      : "No embedded metadata in original file (nothing added to META).";
 
   for (const [k, v] of entries) {
     const card = document.createElement("div");
@@ -257,11 +266,33 @@ function renderMetadataInspector(info, auraBytes, fileName) {
     lbl.textContent = k;
     const val = document.createElement("strong");
     val.style.wordBreak = "break-word";
+    val.style.whiteSpace = "pre-wrap";
     val.style.fontSize = "0.78rem";
     val.textContent = String(v);
     card.appendChild(lbl);
     card.appendChild(val);
     tagsEl.appendChild(card);
+  }
+
+  if (provBox && provEl) {
+    if (provEntries.length > 0) {
+      provBox.classList.remove("hidden");
+      for (const [k, v] of provEntries) {
+        const card = document.createElement("div");
+        card.className = "stat";
+        const lbl = document.createElement("span");
+        lbl.textContent = k;
+        const val = document.createElement("strong");
+        val.style.wordBreak = "break-word";
+        val.style.fontSize = "0.76rem";
+        val.textContent = String(v);
+        card.appendChild(lbl);
+        card.appendChild(val);
+        provEl.appendChild(card);
+      }
+    } else {
+      provBox.classList.add("hidden");
+    }
   }
 
   rawBlocks.forEach((blk, idx) => {
@@ -297,15 +328,24 @@ function renderMetadataInspector(info, auraBytes, fileName) {
     xmetEl.appendChild(row);
   });
 
-  if (chapters.length || lyrics.length) {
+  if (chapters.length || lyrics.length || unsyncedLyrics.length) {
     clBox.classList.remove("hidden");
     chapEl.textContent = chapters.length
       ? chapters.map((c) => `${AuraEngine.formatTime(c.t)} — ${c.title}`).join("\n")
       : "None";
     chapEl.style.whiteSpace = "pre-wrap";
-    lyrcEl.textContent = lyrics.length
-      ? lyrics.map((l) => `[${AuraEngine.formatTime(l.start)}] ${l.text}`).join("\n")
-      : "None";
+    if (lyrics.length) {
+      if (lyrcLbl) lyrcLbl.textContent = "Synced Lyrics (LYRC)";
+      lyrcEl.textContent = lyrics.map((l) => `[${AuraEngine.formatTime(l.start)}] ${l.text}`).join("\n");
+    } else if (unsyncedLyrics.length) {
+      if (lyrcLbl) lyrcLbl.textContent = "Original Lyrics (Untouched Tag Text)";
+      lyrcEl.textContent = unsyncedLyrics
+        .map((l) => (unsyncedLyrics.length > 1 ? `[${l.key}]\n${l.text}` : l.text))
+        .join("\n\n");
+    } else {
+      if (lyrcLbl) lyrcLbl.textContent = "Lyrics";
+      lyrcEl.textContent = "None";
+    }
     lyrcEl.style.whiteSpace = "pre-wrap";
   } else {
     clBox.classList.add("hidden");
@@ -317,7 +357,7 @@ async function renderLoadedTrackUI() {
   const sig = state.sigReport;
   const displayTitle = (info.tags && info.tags.title) || info.title || state.fileName;
   document.getElementById("trackTitle").textContent = displayTitle;
-  document.getElementById("trackArtist").textContent = (info.tags && info.tags.artist) || info.artist || "Unknown";
+  document.getElementById("trackArtist").textContent = (info.tags && info.tags.artist) || info.artist || "";
   document.getElementById("stFmt").textContent = `${info.format} · ${info.sampleRate} Hz`;
   document.getElementById("stSrc").textContent = info.sourceLossless ? `${info.sourceFormat} (Lossless)` : `${info.sourceFormat} (Lossy src)`;
   document.getElementById("stSize").textContent = AuraEngine.formatBytes(info.fileSize || state.auraBytes.length);
@@ -331,6 +371,9 @@ async function renderLoadedTrackUI() {
   if (info.fecStripes > 0) badges.appendChild(makeBadge(`FPAR ×${info.fecStripes}`, "cyan"));
   if (Array.isArray(info.rawMetadata) && info.rawMetadata.length > 0) {
     badges.appendChild(makeBadge(`XMET ×${info.rawMetadata.length}`, "mint"));
+  }
+  if (info.rawMetadataTruncated) {
+    badges.appendChild(makeBadge("XMET TRUNCATED", "warn"));
   }
   if (sig) badges.appendChild(makeBadge(sig.badge, sig.tone));
 
@@ -380,7 +423,7 @@ async function handlePlayBytes(rawBytes, fileName, autoPlay = true) {
         );
         return;
       }
-      setStatus(statusEl, `Detected ${sniffed.format} bytes — auto-converting into real signed .aura container (preserving all metadata)...`, "warn");
+      setStatus(statusEl, `Detected ${sniffed.format} bytes — auto-converting into real signed .aura container (leaving original metadata untouched)...`, "warn");
       const conv = await AuraEngine.convertToAura(rawBytes, {
         wasmUrl: WASM_URL,
         fileName,
@@ -434,19 +477,15 @@ async function handleConvertFiles(files) {
   const levelCode = Number(document.getElementById("convLevel").value);
   const withFec = document.getElementById("convFec").checked;
   const sign = document.getElementById("convSign").checked;
-  const singleTitle = files.length === 1 ? document.getElementById("convTitle").value.trim() : "";
-  const singleArtist = files.length === 1 ? document.getElementById("convArtist").value.trim() : "";
 
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
-    setStatus(statusEl, `[${i + 1}/${files.length}] Converting "${f.name}" (preserving all original metadata)...`);
+    setStatus(statusEl, `[${i + 1}/${files.length}] Converting "${f.name}" (leaving all original metadata untouched)...`);
     try {
       const bytes = new Uint8Array(await f.arrayBuffer());
       const res = await AuraEngine.convertToAura(bytes, {
         wasmUrl: WASM_URL,
         fileName: f.name,
-        title: singleTitle,
-        artist: singleArtist,
         levelCode,
         withFec,
         sign,

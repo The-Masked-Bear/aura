@@ -11,6 +11,8 @@
 //! - `LYRC`: Sample-accurate synced lyrics
 //! - `PEAK`: Precomputed multi-resolution waveform peaks (instant scrubber rendering!)
 //! - `ARTW`: Embedded cover artwork
+//! - `XMET`: Verbatim original container metadata blocks (zero-loss preservation)
+//! - `PROV`: Container/conversion provenance kept strictly separate from original `META`
 //! - `AFRM`: Lossless compressed audio frames with per-frame BLAKE3-128 bit-rot hash
 //! - `SEEK`: Random-access seek table for O(log N) sample-accurate seeking
 //! - `END!`: Footer with chunk count, seek offset, and whole-file BLAKE3-256 hash
@@ -632,6 +634,8 @@ pub struct AuraDocument {
     pub artwork: Option<Artwork>,
     /// Verbatim raw metadata container blocks (`XMET` chunk) for zero-loss preservation.
     pub raw_metadata: Vec<RawMetaBlock>,
+    /// Encoder / conversion provenance (`PROV` chunk), kept strictly separate from `metadata` (`META`).
+    pub provenance: Metadata,
     /// All audio tracks keyed by `track_id` (`0` = primary bed/master).
     pub tracks_audio: BTreeMap<u32, AudioBuffer>,
 }
@@ -684,6 +688,7 @@ impl AuraDocument {
             peaks: Some(peaks),
             artwork: None,
             raw_metadata: Vec::new(),
+            provenance: Metadata::default(),
             tracks_audio,
         }
     }
@@ -751,6 +756,8 @@ pub struct AuraIndex {
     pub peaks: Option<WaveformPeaks>,
     pub artwork: Option<Artwork>,
     pub raw_metadata: Vec<RawMetaBlock>,
+    /// Encoder / conversion provenance (`PROV` chunk), kept strictly separate from `metadata` (`META`).
+    pub provenance: Metadata,
     pub seek_table: Vec<SeekEntry>,
     pub file_size: u64,
     pub chunk_count: u64,
@@ -1246,6 +1253,10 @@ pub fn encode_aura_with_options(
         write_chunk(&mut out, b"XMET", &encode_raw_metadata(&doc.raw_metadata));
         chunk_count += 1;
     }
+    if !doc.provenance.tags.is_empty() {
+        write_chunk(&mut out, b"PROV", &doc.provenance.encode());
+        chunk_count += 1;
+    }
 
     // Build flat frame job list so std::thread::scope encodes frames in parallel across cores!
     struct FrameJob<'a> {
@@ -1445,6 +1456,7 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
     let mut peaks = None;
     let mut artwork = None;
     let mut raw_metadata = Vec::new();
+    let mut provenance = Metadata::default();
     let mut seek_table = Vec::new();
     let mut tracks_audio: BTreeMap<u32, Vec<Vec<i64>>> = BTreeMap::new();
     let mut chunk_count = 0u64;
@@ -1538,6 +1550,10 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
                     return Err("XMET: total raw metadata exceeds resource limit".into());
                 }
                 raw_metadata.append(&mut blocks);
+                chunk_count += 1;
+            }
+            b"PROV" => {
+                provenance = Metadata::decode(payload).map_err(|e| format!("PROV: {e}"))?;
                 chunk_count += 1;
             }
             b"AFRM" => {
@@ -1721,6 +1737,7 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
         peaks: peaks.clone(),
         artwork: artwork.clone(),
         raw_metadata: raw_metadata.clone(),
+        provenance: provenance.clone(),
         seek_table,
         file_size: bytes.len() as u64,
         chunk_count,
@@ -1740,6 +1757,7 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
         peaks,
         artwork,
         raw_metadata,
+        provenance,
         tracks_audio: final_tracks,
     };
 
@@ -2086,10 +2104,12 @@ pub struct DsdExtras {
     pub lyrics: Vec<LyricLine>,
     pub artwork: Option<Artwork>,
     pub raw_metadata: Vec<RawMetaBlock>,
+    /// Encoder / conversion provenance (`PROV` chunk), kept strictly separate from `metadata` (`META`).
+    pub provenance: Metadata,
 }
 
 /// Package a lossless 1-bit DSD64–DSD512 stream with full metadata, artwork, chapters, lyrics,
-/// and verbatim raw metadata blocks (`XMET`).
+/// verbatim raw metadata blocks (`XMET`), and separate provenance (`PROV`).
 pub fn encode_dsd_aura_full(dsd: &DsdBuffer, extras: &DsdExtras) -> Vec<u8> {
     let mut out = Vec::new();
     let mut chunk_count = 0u64;
@@ -2136,6 +2156,10 @@ pub fn encode_dsd_aura_full(dsd: &DsdBuffer, extras: &DsdExtras) -> Vec<u8> {
             b"XMET",
             &encode_raw_metadata(&extras.raw_metadata),
         );
+        chunk_count += 1;
+    }
+    if !extras.provenance.tags.is_empty() {
+        write_chunk(&mut out, b"PROV", &extras.provenance.encode());
         chunk_count += 1;
     }
     write_chunk(&mut out, b"DSD1", &payload);
@@ -2214,6 +2238,7 @@ pub fn decode_dsd_aura_full(bytes: &[u8]) -> Result<(DsdBuffer, DsdExtras), Stri
                 }
                 extras.raw_metadata.append(&mut blocks);
             }
+            b"PROV" => extras.provenance = Metadata::decode(payload).map_err(|e| e.to_string())?,
             b"DSD1" => dsd_out = Some(decode_dsd_chunk(payload).map_err(|e| e.to_string())?),
             b"END!" => {
                 if payload.len() != 48 {

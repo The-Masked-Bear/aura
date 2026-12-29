@@ -76,6 +76,7 @@ pub enum ImportedAudio {
         lyrics: Vec<LyricLine>,
         artwork: Option<Artwork>,
         raw_metadata: Vec<RawMetaBlock>,
+        raw_truncated: bool,
         source_format: &'static str,
         source_label: String,
     },
@@ -86,6 +87,7 @@ pub enum ImportedAudio {
         lyrics: Vec<LyricLine>,
         artwork: Option<Artwork>,
         raw_metadata: Vec<RawMetaBlock>,
+        raw_truncated: bool,
         source_format: &'static str,
         source_label: String,
     },
@@ -187,6 +189,7 @@ pub fn import_lossless_bytes(bytes: &[u8]) -> Result<ImportedAudio, String> {
                 lyrics: bundle.lyrics,
                 artwork: bundle.artwork,
                 raw_metadata: bundle.raw_metadata,
+                raw_truncated: bundle.raw_truncated,
                 source_format: "WAV",
                 source_label: label,
             })
@@ -216,6 +219,7 @@ pub fn import_lossless_bytes(bytes: &[u8]) -> Result<ImportedAudio, String> {
                 lyrics: bundle.lyrics,
                 artwork: bundle.artwork,
                 raw_metadata: bundle.raw_metadata,
+                raw_truncated: bundle.raw_truncated,
                 source_format: "FLAC",
                 source_label: label,
             })
@@ -236,6 +240,7 @@ pub fn import_lossless_bytes(bytes: &[u8]) -> Result<ImportedAudio, String> {
                 lyrics: bundle.lyrics,
                 artwork: bundle.artwork,
                 raw_metadata: bundle.raw_metadata,
+                raw_truncated: bundle.raw_truncated,
                 source_format: "AIFF",
                 source_label: label,
             })
@@ -256,6 +261,7 @@ pub fn import_lossless_bytes(bytes: &[u8]) -> Result<ImportedAudio, String> {
                 lyrics: bundle.lyrics,
                 artwork: bundle.artwork,
                 raw_metadata: bundle.raw_metadata,
+                raw_truncated: bundle.raw_truncated,
                 source_format: "AU",
                 source_label: label,
             })
@@ -276,6 +282,7 @@ pub fn import_lossless_bytes(bytes: &[u8]) -> Result<ImportedAudio, String> {
                 lyrics: bundle.lyrics,
                 artwork: bundle.artwork,
                 raw_metadata: bundle.raw_metadata,
+                raw_truncated: bundle.raw_truncated,
                 source_format: "DSF",
                 source_label: label,
             })
@@ -296,6 +303,7 @@ pub fn import_lossless_bytes(bytes: &[u8]) -> Result<ImportedAudio, String> {
                 lyrics: bundle.lyrics,
                 artwork: bundle.artwork,
                 raw_metadata: bundle.raw_metadata,
+                raw_truncated: bundle.raw_truncated,
                 source_format: "DSDIFF",
                 source_label: label,
             })

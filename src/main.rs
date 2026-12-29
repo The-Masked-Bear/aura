@@ -553,11 +553,12 @@ fn cmd_dsd_encode(args: &[String]) -> Result<(), String> {
     }
     let in_path = Path::new(&args[0]);
     let dsd = read_dsf(in_path)?;
-    let mut bundle = fs::read(in_path)
+    let bundle = fs::read(in_path)
         .ok()
         .map(|b| extract_metadata_with_sr(&b, dsd.sample_rate))
         .unwrap_or_default();
-    bundle.metadata.set("format", dsd.name());
+    let mut provenance = Metadata::default();
+    provenance.set("format", dsd.name());
     let raw = dsd.raw_bytes_len();
     let extras = DsdExtras {
         metadata: bundle.metadata,
@@ -565,6 +566,7 @@ fn cmd_dsd_encode(args: &[String]) -> Result<(), String> {
         lyrics: bundle.lyrics,
         artwork: bundle.artwork,
         raw_metadata: bundle.raw_metadata,
+        provenance,
     };
     let enc = encode_dsd_aura_full(&dsd, &extras);
     fs::write(&args[1], &enc).map_err(|e| e.to_string())?;

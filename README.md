@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="AURA v0.3.0 — Zero-Compromise Pure Lossless Audio Codec &amp; 3D Spatial Container" width="100%" />
+  <img src="assets/banner.svg" alt="AURA v0.3.1 — Zero-Compromise Pure Lossless Audio Codec &amp; 3D Spatial Container" width="100%" />
 </p>
 
 <p align="center">
   <a href="https://github.com/The-Masked-Bear/aura/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/The-Masked-Bear/aura/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <img src="https://img.shields.io/badge/Rust-1.78%2B%20%7C%200%20deps-8CFFFB?style=flat-square&labelColor=111111" alt="Zero-dependency Pure Rust" />
-  <img src="https://img.shields.io/badge/WASM-611%20KB-FFDE59?style=flat-square&labelColor=111111" alt="WASM Decoder" />
+  <img src="https://img.shields.io/badge/WASM-618%20KB-FFDE59?style=flat-square&labelColor=111111" alt="WASM Decoder" />
   <img src="https://img.shields.io/badge/Lossless-100%25%20Bit--Exact-B2FF9E?style=flat-square&labelColor=111111" alt="100% Bit-Exact Lossless" />
   <img src="https://img.shields.io/badge/License-MIT%20%7C%20Apache--2.0-FF90E8?style=flat-square&labelColor=111111" alt="MIT OR Apache-2.0 License" />
 </p>
@@ -27,6 +27,12 @@ Built around one non-negotiable rule: **no lossy layers, no psychoacoustic disca
 
 ---
 
+## What's New in v0.3.1 (Strictly Untouched Original Metadata)
+
+- **Separate `PROV` Provenance Chunk (`META` stays 100% untouched):** Conversion/encoder metadata (`aura_source_format`, `aura_source_lossless`, `aura_origin`, `aura_encoder`, `aura_conversion_note`) now lives in a dedicated optional `PROV` chunk on both PCM and `DSD1` containers — never injected into the original file's `META` tags.
+- **Zero-Override, Locked Converter UI:** Removed Title/Artist override fields from both the website and MV3 extension (`v1.1.1`). `AuraEngine.convertToAura()` refuses to overwrite any original embedded tag; the inspector displays `META`, `PROV`, verbatim `XMET` raw blocks, chapters, and synced/unsynced lyrics separately without fabricated `"Unknown"` fallbacks.
+- **Zero-Trim, Zero-Fabrication Metadata Parser (`src/metadata.rs`):** Preserves leading/trailing whitespace and newlines across lyrics, titles, artists, comments, and chapters; disambiguates bilingual `USLT`/`COMM` frames by language code; appends multiple `SYLT` frames; removes fabricated `wav_valid_bits`/`wav_channel_mask`/`wav_ixml`/`wav_axml` tags; preserves full padded `id3 ` chunks in WAV/AIFF/DSF/DFF; captures `MP4:chpl`/`MP4:uuid`/`trak` metadata, `MKV:Info`, and ASF `BOOL`/`WORD` items; and tracks `rawMetadataTruncated` explicitly instead of silently dropping oversized blocks.
+
 ## What's New in v0.3.0 (Zero-Loss Metadata Preservation & Hardening Release)
 
 - **Zero-Loss Metadata Engine (`src/metadata.rs` + `XMET` chunk):** Converting any supported audio file via the website, MV3 extension (`v1.1.0`), or CLI now preserves **all** structured tags (including custom & multi-value tags), cover artwork (`ARTW`, preferring Front Cover), chapters (`CHAP`), synced lyrics (`LYRC`), and **verbatim raw metadata container blocks** (`XMET`) across WAV/RF64 (`LIST INFO`/`adtl`, `bext`, `iXML`, `axml`, `cue `, `id3 `), FLAC (`VORBIS_COMMENT`, all `PICTURE` blocks, `CUESHEET`, `APPLICATION`, `ID3v2`/`v1`/`APEv2`), AIFF/AIFC, AU/SND, DSF, DSDIFF, MP3, MP4/M4A/ALAC, Ogg (`OpusTags`, `VorbisComment`, `OggFLAC`), WebM/Matroska, and WMA/ASF.
@@ -47,7 +53,7 @@ Built around one non-negotiable rule: **no lossy layers, no psychoacoustic disca
 
 ## Why AURA Exists
 
-| Capability | WAV / RF64 | FLAC 1.4 | WavPack 5.6 | Streaming Atmos (`E-AC-3 JOC`) | **AURA v0.3.0** |
+| Capability | WAV / RF64 | FLAC 1.4 | WavPack 5.6 | Streaming Atmos (`E-AC-3 JOC`) | **AURA v0.3.1** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **100% Bit-Exact Lossless** | Yes | Yes | Yes | No | **Yes** |
 | **IEEE 32/64-bit Float (`>0 dBFS`)** | Yes | No | 32f | No | **Yes (`f32` & `f64` `to_bits()`)** |

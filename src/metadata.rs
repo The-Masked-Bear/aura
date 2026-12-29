@@ -13,7 +13,7 @@ use crate::container::{
 };
 
 const MAX_VORBIS_COMMENTS: usize = 65_536;
-const MAX_OGG_HEADER_PACKET_BYTES: usize = 32 * 1024 * 1024;
+const MAX_OGG_HEADER_PACKET_BYTES: usize = MAX_RAW_META_TOTAL_BYTES;
 const MAX_ID3_FRAMES: usize = 16_384;
 const MAX_ASF_ITEMS: usize = 16_384;
 const MAX_MKV_DEPTH: usize = 10;
@@ -27,6 +27,8 @@ pub struct MetadataBundle {
     pub lyrics: Vec<LyricLine>,
     pub artwork: Option<Artwork>,
     pub raw_metadata: Vec<RawMetaBlock>,
+    /// True if one or more raw `XMET` blocks could not fit within container resource bounds.
+    pub raw_truncated: bool,
     artwork_is_front: bool,
     raw_bytes_total: usize,
 }
@@ -44,15 +46,15 @@ impl MetadataBundle {
         self.raw_metadata.iter().map(|b| b.bytes.len()).sum()
     }
 
-    /// Add a tag value, joining distinct multi-value entries with `" / "` so nothing is dropped.
+    /// Add a tag value verbatim (stripping only NUL padding) and joining distinct multi-value entries with `" / "`.
     pub fn set_tag(&mut self, key: &str, value: &str) {
-        let k = key.trim().trim_end_matches('\0');
-        let v = value.trim_matches('\0').trim();
+        let k = key.trim_end_matches('\0').trim();
+        let v = value.trim_matches('\0');
         if k.is_empty() || v.is_empty() {
             return;
         }
         if let Some(existing) = self.metadata.tags.get(k) {
-            if existing == v || existing.split(" / ").any(|part| part == v) {
+            if existing == v {
                 return;
             }
             let merged = format!("{existing} / {v}");
@@ -64,8 +66,8 @@ impl MetadataBundle {
 
     /// Set a fallback tag only when the key is not already present (used for ID3v1 after ID3v2).
     pub fn set_tag_if_empty(&mut self, key: &str, value: &str) {
-        let k = key.trim().trim_end_matches('\0');
-        let v = value.trim_matches('\0').trim();
+        let k = key.trim_end_matches('\0').trim();
+        let v = value.trim_matches('\0');
         if k.is_empty() || v.is_empty() {
             return;
         }
@@ -88,13 +90,19 @@ impl MetadataBundle {
 
     /// Append a verbatim original metadata block into `XMET` subject to resource bounds.
     pub fn push_raw(&mut self, kind: impl Into<String>, bytes: &[u8]) {
-        if bytes.is_empty() || self.raw_metadata.len() >= MAX_RAW_META_BLOCKS {
+        if bytes.is_empty() {
+            return;
+        }
+        if self.raw_metadata.len() >= MAX_RAW_META_BLOCKS {
+            self.raw_truncated = true;
             return;
         }
         let Some(new_total) = self.raw_bytes_total.checked_add(bytes.len()) else {
+            self.raw_truncated = true;
             return;
         };
         if new_total > MAX_RAW_META_TOTAL_BYTES {
+            self.raw_truncated = true;
             return;
         }
         self.raw_bytes_total = new_total;
@@ -137,9 +145,12 @@ impl MetadataBundle {
         } else {
             Vec::new()
         };
+        if self.raw_truncated {
+            flags |= 32;
+        }
 
         let mut out = Vec::with_capacity(
-            2 + meta.len() + chaps.len() + lyrc.len() + artw.len() + xmet.len() + 25,
+            2 + meta.len() + chaps.len() + lyrc.len() + artw.len() + xmet.len() + 26,
         );
         out.push(1); // bundle schema version 1
         out.push(flags);
@@ -148,6 +159,9 @@ impl MetadataBundle {
                 write_varint(&mut out, part.len() as u64);
                 out.extend_from_slice(part);
             }
+        }
+        if self.raw_truncated {
+            out.push(1);
         }
         out
     }
@@ -196,6 +210,9 @@ impl MetadataBundle {
             }
             bundle.raw_bytes_total = total;
             bundle.raw_metadata = blocks;
+        }
+        if (flags & 32) != 0 {
+            bundle.raw_truncated = read_bytes(data, &mut pos, 1)?[0] != 0;
         }
         if pos != data.len() {
             return Err("trailing bytes in MetadataBundle");
@@ -766,6 +783,16 @@ pub fn parse_id3v2_prefix(
     raw_kind: &str,
     sample_rate_hint: u32,
 ) -> usize {
+    parse_id3v2_prefix_opts(bytes, out, raw_kind, sample_rate_hint, true)
+}
+
+fn parse_id3v2_prefix_opts(
+    bytes: &[u8],
+    out: &mut MetadataBundle,
+    raw_kind: &str,
+    sample_rate_hint: u32,
+    save_raw: bool,
+) -> usize {
     if bytes.len() < 10 || &bytes[0..3] != b"ID3" {
         return 0;
     }
@@ -792,7 +819,9 @@ pub fn parse_id3v2_prefix(
         return 0;
     }
 
-    out.push_raw(raw_kind, &bytes[..total_end]);
+    if save_raw {
+        out.push_raw(raw_kind, &bytes[..total_end]);
+    }
 
     let tag_unsync = (flags & 0x80) != 0;
     let body_cow: Vec<u8>;
@@ -908,7 +937,9 @@ fn parse_id3_frame(
             desc
         };
         for part in val.split('\0') {
-            out.set_tag(&key, part);
+            if !part.is_empty() {
+                out.set_tag(&key, part);
+            }
         }
         return;
     }
@@ -925,14 +956,13 @@ fn parse_id3_frame(
             }
         };
         for part in txt.split('\0') {
-            let trimmed = part.trim();
-            if trimmed.is_empty() {
+            if part.is_empty() {
                 continue;
             }
             if key == "genre" {
-                out.set_tag(key, &expand_id3_genre(trimmed));
+                out.set_tag(key, &expand_id3_genre(part));
             } else {
-                out.set_tag(key, trimmed);
+                out.set_tag(key, part);
             }
         }
         return;
@@ -942,16 +972,29 @@ fn parse_id3_frame(
             return;
         }
         let enc = data[0];
+        let lang = String::from_utf8_lossy(&data[1..4])
+            .trim_matches('\0')
+            .trim()
+            .to_ascii_lowercase();
         let (desc_raw, val_raw) = split_id3_nul(enc, &data[4..]);
         let desc = decode_id3_text_raw(enc, desc_raw)
             .trim_matches('\0')
             .trim()
             .to_ascii_lowercase();
         let val = decode_id3_text_raw(enc, val_raw);
-        let key = if desc.is_empty() || desc == "comment" {
+        let base = if desc.is_empty() || desc == "comment" {
             "comment".to_string()
         } else {
             format!("comment:{desc}")
+        };
+        let key = if out.metadata.tags.contains_key(&base) && !lang.is_empty() && lang != "xxx" {
+            if desc.is_empty() || desc == "comment" {
+                format!("comment:{lang}")
+            } else {
+                format!("comment:{lang}:{desc}")
+            }
+        } else {
+            base
         };
         out.set_tag(&key, &val);
         return;
@@ -961,16 +1004,29 @@ fn parse_id3_frame(
             return;
         }
         let enc = data[0];
+        let lang = String::from_utf8_lossy(&data[1..4])
+            .trim_matches('\0')
+            .trim()
+            .to_ascii_lowercase();
         let (desc_raw, val_raw) = split_id3_nul(enc, &data[4..]);
         let desc = decode_id3_text_raw(enc, desc_raw)
             .trim_matches('\0')
             .trim()
             .to_ascii_lowercase();
         let val = decode_id3_text_raw(enc, val_raw);
-        let key = if desc.is_empty() {
+        let base = if desc.is_empty() {
             "lyrics".to_string()
         } else {
             format!("lyrics:{desc}")
+        };
+        let key = if out.metadata.tags.contains_key(&base) && !lang.is_empty() && lang != "xxx" {
+            if desc.is_empty() {
+                format!("lyrics:{lang}")
+            } else {
+                format!("lyrics:{lang}:{desc}")
+            }
+        } else {
+            base
         };
         out.set_tag(&key, &val);
         return;
@@ -991,7 +1047,6 @@ fn parse_id3_frame(
             let ts = u32::from_be_bytes(after_txt[0..4].try_into().unwrap()) as u64;
             let text = decode_id3_text_raw(enc, txt_raw)
                 .trim_matches('\0')
-                .trim()
                 .to_string();
             let frame = if ts_fmt == 2 {
                 ms_to_frame(ts, sample_rate_hint)
@@ -1003,7 +1058,7 @@ fn parse_id3_frame(
             }
             rest = &after_txt[4..];
         }
-        if !parsed.is_empty() && out.lyrics.is_empty() {
+        if !parsed.is_empty() {
             let default_dur = ms_to_frame(3000, sample_rate_hint);
             for i in 0..parsed.len() {
                 let start = parsed[i].0;
@@ -1099,7 +1154,6 @@ fn parse_id3_frame(
             if sid == b"TIT2" && ssz > 1 {
                 let s = decode_id3_text_raw(rest[sp], &rest[sp + 1..sp + ssz])
                     .trim_matches('\0')
-                    .trim()
                     .to_string();
                 if !s.is_empty() {
                     title = s;
@@ -1299,9 +1353,8 @@ pub(crate) fn parse_vorbis_comment_all(blk: &[u8], out: &mut MetadataBundle, sam
     };
     if vlen > 0 {
         if let Ok(vendor) = std::str::from_utf8(&blk[4..4 + vlen]) {
-            let v = vendor.trim();
-            if !v.is_empty() {
-                out.set_tag_if_empty("vorbis_vendor", v);
+            if !vendor.is_empty() {
+                out.set_tag_if_empty("vorbis_vendor", vendor);
             }
         }
     }
@@ -1582,19 +1635,6 @@ fn parse_wav_metadata(bytes: &[u8], out: &mut MetadataBundle, sr_hint: u32) {
                         sr = parsed_sr;
                     }
                 }
-                if chunk.len() >= 40 {
-                    let fmt_tag = u16::from_le_bytes(chunk[0..2].try_into().unwrap());
-                    if fmt_tag == 0xFFFE {
-                        let valid_bits = u16::from_le_bytes(chunk[18..20].try_into().unwrap());
-                        let ch_mask = u32::from_le_bytes(chunk[20..24].try_into().unwrap());
-                        if valid_bits > 0 {
-                            out.set_tag("wav_valid_bits", &valid_bits.to_string());
-                        }
-                        if ch_mask != 0 {
-                            out.set_tag("wav_channel_mask", &format!("0x{ch_mask:08x}"));
-                        }
-                    }
-                }
             }
             b"data" | b"fact" | b"JUNK" | b"junk" | b"PAD " | b"FLLR" => {}
             b"LIST" | b"list" => {
@@ -1626,7 +1666,6 @@ fn parse_wav_metadata(bytes: &[u8], out: &mut MetadataBundle, sr_hint: u32) {
                             let cid = u32::from_le_bytes(sdata[0..4].try_into().unwrap());
                             let txt = String::from_utf8_lossy(&sdata[4..])
                                 .trim_end_matches('\0')
-                                .trim()
                                 .to_string();
                             if !txt.is_empty() {
                                 if sid == b"labl" {
@@ -1659,8 +1698,10 @@ fn parse_wav_metadata(bytes: &[u8], out: &mut MetadataBundle, sr_hint: u32) {
                 }
             }
             b"id3 " | b"ID3 " => {
-                let parsed = parse_id3v2_prefix(chunk, out, "WAV:ID3v2", sr);
-                if parsed == 0 {
+                let parsed = parse_id3v2_prefix_opts(chunk, out, "WAV:ID3v2", sr, false);
+                if parsed > 0 {
+                    out.push_raw("WAV:ID3v2", chunk);
+                } else {
                     out.push_raw(format!("WAV:{id_str}"), chunk);
                 }
             }
@@ -1683,14 +1724,6 @@ fn parse_wav_metadata(bytes: &[u8], out: &mut MetadataBundle, sr_hint: u32) {
             }
             _ => {
                 out.push_raw(format!("WAV:{id_str}"), chunk);
-                if &id == b"iXML" || &id == b"axml" {
-                    let key = if &id == b"iXML" {
-                        "wav_ixml"
-                    } else {
-                        "wav_axml"
-                    };
-                    out.set_tag(key, "present (preserved verbatim in XMET)");
-                }
             }
         }
 
@@ -1793,9 +1826,7 @@ fn parse_aiff_metadata(bytes: &[u8], out: &mut MetadataBundle, sr_hint: u32) {
                         if mp.checked_add(nlen).map_or(true, |e| e > chunk.len()) {
                             break;
                         }
-                        let name = String::from_utf8_lossy(&chunk[mp..mp + nlen])
-                            .trim()
-                            .to_string();
+                        let name = String::from_utf8_lossy(&chunk[mp..mp + nlen]).into_owned();
                         out.chapters.push(Chapter {
                             start_frame: frame,
                             title: if name.is_empty() {
@@ -1809,8 +1840,10 @@ fn parse_aiff_metadata(bytes: &[u8], out: &mut MetadataBundle, sr_hint: u32) {
                 }
             }
             b"ID3 " | b"id3 " => {
-                let parsed = parse_id3v2_prefix(chunk, out, "AIFF:ID3v2", sr);
-                if parsed == 0 {
+                let parsed = parse_id3v2_prefix_opts(chunk, out, "AIFF:ID3v2", sr, false);
+                if parsed > 0 {
+                    out.push_raw("AIFF:ID3v2", chunk);
+                } else {
                     out.push_raw(format!("AIFF:{id_s}"), chunk);
                 }
             }
@@ -1850,9 +1883,12 @@ fn parse_dsf_metadata(bytes: &[u8], out: &mut MetadataBundle, sr_hint: u32) {
     let meta_off_u64 = u64::from_le_bytes(bytes[20..28].try_into().unwrap());
     if let Ok(off) = usize::try_from(meta_off_u64) {
         if off >= 92 && off < bytes.len() {
-            let parsed = parse_id3v2_prefix(&bytes[off..], out, "DSF:ID3v2", eff_sr);
-            if parsed == 0 {
-                out.push_raw("DSF:METADATA", &bytes[off..]);
+            let tail = &bytes[off..];
+            let parsed = parse_id3v2_prefix_opts(tail, out, "DSF:ID3v2", eff_sr, false);
+            if parsed > 0 {
+                out.push_raw("DSF:ID3v2", tail);
+            } else {
+                out.push_raw("DSF:METADATA", tail);
             }
         }
     }
@@ -1954,8 +1990,10 @@ fn parse_dff_metadata(bytes: &[u8], out: &mut MetadataBundle, sr_hint: u32) {
                 }
             }
             b"ID3 " | b"id3 " => {
-                let parsed = parse_id3v2_prefix(chunk, out, "DFF:ID3v2", sr);
-                if parsed == 0 {
+                let parsed = parse_id3v2_prefix_opts(chunk, out, "DFF:ID3v2", sr, false);
+                if parsed > 0 {
+                    out.push_raw("DFF:ID3v2", chunk);
+                } else {
                     out.push_raw(format!("DFF:{id_s}"), chunk);
                 }
             }
@@ -2018,6 +2056,16 @@ fn walk_mp4_boxes(
         let payload = &data[payload_start..end];
         match &btype {
             b"moov" => walk_mp4_boxes(payload, depth + 1, out, sr_hint, false),
+            b"trak" => {
+                // Only inspect metadata-bearing sub-boxes inside tracks (skip media/sample tables).
+                let mut sp = 0usize;
+                while let Some((ct, _, cend)) = mp4_next_box(payload, sp) {
+                    if matches!(&ct, b"meta" | b"udta" | b"uuid" | b"chpl") {
+                        walk_mp4_boxes(&payload[sp..cend], depth + 1, out, sr_hint, false);
+                    }
+                    sp = cend;
+                }
+            }
             b"udta" => {
                 // Only stash raw udta if it has non-meta child boxes, avoiding duplicating cover art.
                 let mut sp = 0usize;
@@ -2036,10 +2084,12 @@ fn walk_mp4_boxes(
             }
             b"meta" if !inside_meta => {
                 out.push_raw("MP4:meta", &data[pos..end]);
-                // ISO BMFF FullBox has 4 bytes (version + flags) before child boxes.
+                // ISO BMFF FullBox has 4 bytes (version + flags) before child boxes; QuickTime omits them.
                 let body = if payload.len() >= 12
-                    && payload[0] == 0
-                    && (&payload[8..12] == b"hdlr" || &payload[8..12] == b"ilst")
+                    && ((mp4_next_box(payload, 0).is_none()
+                        && mp4_next_box(&payload[4..], 0).is_some())
+                        || (payload[0] == 0
+                            && matches!(&payload[8..12], b"hdlr" | b"ilst" | b"keys" | b"free")))
                 {
                     &payload[4..]
                 } else {
@@ -2050,7 +2100,11 @@ fn walk_mp4_boxes(
             b"Xtra" => {
                 out.push_raw("MP4:Xtra", &data[pos..end]);
             }
+            b"uuid" => {
+                out.push_raw("MP4:uuid", &data[pos..end]);
+            }
             b"chpl" => {
+                out.push_raw("MP4:chpl", &data[pos..end]);
                 parse_mp4_chpl(payload, out, sr_hint);
             }
             b"ilst" => {
@@ -2080,7 +2134,7 @@ fn parse_mp4_chpl(payload: &[u8], out: &mut MetadataBundle, sr_hint: u32) {
             break;
         }
         let title = String::from_utf8_lossy(&payload[pos..pos + tlen])
-            .trim()
+            .trim_matches('\0')
             .to_string();
         let ns = ticks_100ns.saturating_mul(100);
         out.chapters.push(Chapter {
@@ -2142,13 +2196,30 @@ fn parse_mp4_ilst(ilst: &[u8], out: &mut MetadataBundle) {
             while let Some((st, sps, send)) = mp4_next_box(body, sp) {
                 let sbody = &body[sps..send];
                 if &st == b"mean" && sbody.len() > 4 {
-                    mean = String::from_utf8_lossy(&sbody[4..]).trim().to_string();
+                    mean = String::from_utf8_lossy(&sbody[4..])
+                        .trim_matches('\0')
+                        .trim()
+                        .to_string();
                 } else if &st == b"name" && sbody.len() > 4 {
-                    name = String::from_utf8_lossy(&sbody[4..]).trim().to_string();
+                    name = String::from_utf8_lossy(&sbody[4..])
+                        .trim_matches('\0')
+                        .trim()
+                        .to_string();
                 } else if &st == b"data" && sbody.len() > 8 {
                     let dtype = u32::from_be_bytes(sbody[0..4].try_into().unwrap());
+                    let val = &sbody[8..];
                     if dtype == 1 || dtype == 0 {
-                        vals.push(String::from_utf8_lossy(&sbody[8..]).trim().to_string());
+                        vals.push(String::from_utf8_lossy(val).into_owned());
+                    } else if dtype == 2 {
+                        vals.push(decode_utf16(val, true));
+                    } else if (dtype == 21 || dtype == 22) && !val.is_empty() {
+                        if val.len() == 1 {
+                            vals.push(val[0].to_string());
+                        } else if val.len() == 2 {
+                            vals.push(u16::from_be_bytes([val[0], val[1]]).to_string());
+                        } else if val.len() == 4 {
+                            vals.push(u32::from_be_bytes(val.try_into().unwrap()).to_string());
+                        }
                     }
                 }
                 sp = send;
@@ -2238,7 +2309,7 @@ fn parse_mp4_ilst(ilst: &[u8], out: &mut MetadataBundle) {
 // ============================================================================
 
 fn read_ogg_packets(bytes: &[u8], max_packets: usize) -> Vec<Vec<u8>> {
-    let mut packets = Vec::new();
+    let mut packets: Vec<Vec<u8>> = Vec::new();
     let mut cur = Vec::new();
     let mut pos = 0usize;
     let mut serial: Option<u32> = None;
@@ -2270,8 +2341,18 @@ fn read_ogg_packets(bytes: &[u8], max_packets: usize) -> Vec<Vec<u8>> {
                 }
                 data_pos += len;
                 if l < 255 {
-                    packets.push(std::mem::take(&mut cur));
-                    if packets.len() >= max_packets {
+                    let pkt = std::mem::take(&mut cur);
+                    let p_idx = packets.len();
+                    let stop_after = if p_idx == 1 {
+                        packets[0].starts_with(b"OpusHead") || packets[0].starts_with(b"\x01vorbis")
+                    } else {
+                        p_idx >= 1
+                            && packets[0].starts_with(b"\x7fFLAC")
+                            && !pkt.is_empty()
+                            && (pkt[0] & 0x80) != 0
+                    };
+                    packets.push(pkt);
+                    if stop_after || packets.len() >= max_packets {
                         return packets;
                     }
                 }
@@ -2285,7 +2366,7 @@ fn read_ogg_packets(bytes: &[u8], max_packets: usize) -> Vec<Vec<u8>> {
 }
 
 fn parse_ogg_metadata(bytes: &[u8], out: &mut MetadataBundle, sr_hint: u32) {
-    let packets = read_ogg_packets(bytes, 16);
+    let packets = read_ogg_packets(bytes, MAX_RAW_META_BLOCKS + 2);
     if packets.is_empty() {
         return;
     }
@@ -2420,6 +2501,7 @@ fn walk_ebml(
             0x1F43_B675 => break, // Cluster (media data)
             0x1549_A966 => {
                 // Info
+                out.push_raw("MKV:Info", &data[pos..end]);
                 let mut ip = 0usize;
                 while ip < payload.len() {
                     let Some((iid, a)) = ebml_vint(payload, ip, false) else {
@@ -2564,7 +2646,14 @@ fn parse_mkv_attachments(att: &[u8], out: &mut MetadataBundle) {
                 sp = se;
             }
             if let Some(img) = fdata {
-                if mime.starts_with("image/") || fname.ends_with(".jpg") || fname.ends_with(".png")
+                if mime.starts_with("image/")
+                    || fname.ends_with(".jpg")
+                    || fname.ends_with(".jpeg")
+                    || fname.ends_with(".png")
+                    || fname.ends_with(".webp")
+                    || fname.ends_with(".gif")
+                    || fname.ends_with(".bmp")
+                    || fname.ends_with(".avif")
                 {
                     let is_front = fname.contains("cover") || fname.contains("front");
                     out.set_artwork(
@@ -2690,7 +2779,7 @@ fn parse_asf_metadata(bytes: &[u8], out: &mut MetadataBundle) {
     let count = u32::from_le_bytes(bytes[24..28].try_into().unwrap()) as usize;
     let mut pos = 30usize;
 
-    for _ in 0..count.min(256) {
+    for _ in 0..count.min(1024) {
         if pos + 24 > hdr_end {
             break;
         }
@@ -2784,11 +2873,17 @@ fn parse_asf_metadata(bytes: &[u8], out: &mut MetadataBundle) {
                         other => other,
                     };
                     out.set_tag(key, &decode_utf16(vdata, false));
+                } else if vtype == 2 && vdata.len() == 4 {
+                    let b = u32::from_le_bytes(vdata.try_into().unwrap()) != 0;
+                    out.set_tag(&name, if b { "true" } else { "false" });
                 } else if vtype == 3 && vdata.len() == 4 {
                     let n = u32::from_le_bytes(vdata.try_into().unwrap());
                     out.set_tag(&name, &n.to_string());
                 } else if vtype == 4 && vdata.len() == 8 {
                     let n = u64::from_le_bytes(vdata.try_into().unwrap());
+                    out.set_tag(&name, &n.to_string());
+                } else if vtype == 5 && vdata.len() == 2 {
+                    let n = u16::from_le_bytes([vdata[0], vdata[1]]);
                     out.set_tag(&name, &n.to_string());
                 }
             }
@@ -2989,5 +3084,132 @@ mod tests {
         let ob = extract_metadata_from_bytes(&ogg);
         assert_eq!(ob.metadata.get("composer"), Some("J. S. Bach"));
         assert!(ob.raw_metadata.iter().any(|r| r.kind == "OGG:OpusTags"));
+    }
+
+    #[test]
+    fn untouched_lyrics_bilingual_uslt_sylt_padded_id3_and_no_fake_wav_tags() {
+        // 1. Bilingual USLT + leading/trailing whitespace & newlines + multiple SYLT + slash value
+        let uslt_eng = b"\x03eng\0  Line 1\nLine 2  \n";
+        let uslt_jpn = b"\x03jpn\0\xE6\xAD\x8C1\n\xE6\xAD\x8C2\n";
+        let comm_eng = b"\x03eng\0  keep spaces  ";
+        let comm_fra = b"\x03fra\0note fr ";
+        let sylt1 = b"\x03eng\x02\x01\0  Hello  \0\x00\x00\x03\xE8";
+        let sylt2 = b"\x03jpn\x02\x01\0World\0\x00\x00\x07\xD0";
+        let id3 = build_id3v23(&[
+            (b"TIT2", b"\x03  Exact Title  "),
+            (b"TPE1", b"\x03A / B\0A"),
+            (b"USLT", uslt_eng),
+            (b"USLT", uslt_jpn),
+            (b"COMM", comm_eng),
+            (b"COMM", comm_fra),
+            (b"SYLT", sylt1),
+            (b"SYLT", sylt2),
+        ]);
+        let b = extract_metadata_with_sr(&id3, 48_000);
+        assert_eq!(b.metadata.get("title"), Some("  Exact Title  "));
+        assert_eq!(b.metadata.get("artist"), Some("A / B / A"));
+        assert_eq!(b.metadata.get("lyrics"), Some("  Line 1\nLine 2  \n"));
+        assert_eq!(b.metadata.get("lyrics:jpn"), Some("歌1\n歌2\n"));
+        assert_eq!(b.metadata.get("comment"), Some("  keep spaces  "));
+        assert_eq!(b.metadata.get("comment:fra"), Some("note fr "));
+        assert_eq!(b.lyrics.len(), 2);
+        assert_eq!(b.lyrics[0].text, "  Hello  ");
+        assert_eq!(b.lyrics[1].text, "World");
+
+        // 2. WAV with WAVE_FORMAT_EXTENSIBLE + iXML + padded id3 chunk: zero fake tags, full padded id3 saved!
+        let mut fmt = Vec::new();
+        fmt.extend_from_slice(&0xFFFEu16.to_le_bytes());
+        fmt.extend_from_slice(&2u16.to_le_bytes());
+        fmt.extend_from_slice(&48_000u32.to_le_bytes());
+        fmt.extend_from_slice(&(48_000u32 * 6).to_le_bytes());
+        fmt.extend_from_slice(&6u16.to_le_bytes());
+        fmt.extend_from_slice(&24u16.to_le_bytes());
+        fmt.extend_from_slice(&22u16.to_le_bytes());
+        fmt.extend_from_slice(&24u16.to_le_bytes()); // valid_bits
+        fmt.extend_from_slice(&3u32.to_le_bytes()); // channel_mask
+        fmt.extend_from_slice(&[0u8; 16]);
+        let mut id3_padded = id3.clone();
+        id3_padded.extend_from_slice(&[0u8; 16]); // trailing padding inside id3 chunk
+        let ixml = b"<BWFXML><NOTE>Raw Only</NOTE></BWFXML>";
+        let mut wav = Vec::from(&b"RIFF\x00\x00\x00\x00WAVE"[..]);
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&(fmt.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&fmt);
+        wav.extend_from_slice(b"iXML");
+        wav.extend_from_slice(&(ixml.len() as u32).to_le_bytes());
+        wav.extend_from_slice(ixml);
+        wav.extend_from_slice(b"id3 ");
+        wav.extend_from_slice(&(id3_padded.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&id3_padded);
+        let sz = (wav.len() - 8) as u32;
+        wav[4..8].copy_from_slice(&sz.to_le_bytes());
+
+        let wb = extract_metadata_with_sr(&wav, 48_000);
+        assert!(wb.metadata.get("wav_valid_bits").is_none());
+        assert!(wb.metadata.get("wav_channel_mask").is_none());
+        assert!(wb.metadata.get("wav_ixml").is_none());
+        assert!(wb
+            .raw_metadata
+            .iter()
+            .any(|r| r.kind == "WAV:iXML" && r.bytes == ixml));
+        assert!(wb
+            .raw_metadata
+            .iter()
+            .any(|r| r.kind == "WAV:ID3v2" && r.bytes == id3_padded));
+
+        // 3. raw_truncated flag round-trips in MetadataBundle
+        let tb = MetadataBundle {
+            raw_truncated: true,
+            ..Default::default()
+        };
+        let dec = MetadataBundle::decode(&tb.encode()).unwrap();
+        assert!(dec.raw_truncated);
+    }
+
+    #[test]
+    fn mp4_chpl_uuid_and_trak_metadata_preserved_verbatim() {
+        let mut chpl_payload = vec![0u8; 8];
+        chpl_payload.push(1);
+        chpl_payload.extend_from_slice(&10_000_000u64.to_be_bytes()); // 1.0s
+        let cname = b" Intro ";
+        chpl_payload.push(cname.len() as u8);
+        chpl_payload.extend_from_slice(cname);
+        let mut chpl = Vec::new();
+        chpl.extend_from_slice(&((8 + chpl_payload.len()) as u32).to_be_bytes());
+        chpl.extend_from_slice(b"chpl");
+        chpl.extend_from_slice(&chpl_payload);
+
+        let mut uuid = Vec::new();
+        let xmp = b"0123456789abcdef<xmp>ok</xmp>";
+        uuid.extend_from_slice(&((8 + xmp.len()) as u32).to_be_bytes());
+        uuid.extend_from_slice(b"uuid");
+        uuid.extend_from_slice(xmp);
+
+        let mut trak = Vec::new();
+        trak.extend_from_slice(&((8 + chpl.len()) as u32).to_be_bytes());
+        trak.extend_from_slice(b"trak");
+        trak.extend_from_slice(&chpl);
+
+        let mut moov = Vec::new();
+        moov.extend_from_slice(&((8 + trak.len()) as u32).to_be_bytes());
+        moov.extend_from_slice(b"moov");
+        moov.extend_from_slice(&trak);
+
+        let mut mp4 = Vec::from(&[0, 0, 0, 16][..]);
+        mp4.extend_from_slice(b"ftypM4A \x00\x00\x00\x00");
+        mp4.extend_from_slice(&moov);
+        mp4.extend_from_slice(&uuid);
+
+        let b = extract_metadata_with_sr(&mp4, 48_000);
+        assert_eq!(b.chapters.len(), 1);
+        assert_eq!(b.chapters[0].title, " Intro ");
+        assert!(b
+            .raw_metadata
+            .iter()
+            .any(|r| r.kind == "MP4:chpl" && r.bytes == chpl));
+        assert!(b
+            .raw_metadata
+            .iter()
+            .any(|r| r.kind == "MP4:uuid" && r.bytes == uuid));
     }
 }

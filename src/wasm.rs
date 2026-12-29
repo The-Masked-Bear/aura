@@ -88,6 +88,25 @@ fn append_raw_meta_json(json: &mut String, blocks: &[RawMetaBlock]) {
     json.push_str("],");
 }
 
+fn append_provenance_json(json: &mut String, prov: &Metadata) {
+    json.push_str("\"provenance\":{");
+    for (i, (k, v)) in prov.tags.iter().enumerate() {
+        if i > 0 {
+            json.push(',');
+        }
+        json.push('"');
+        json.push_str(&json_escape(k));
+        json.push_str("\":\"");
+        json.push_str(&json_escape(v));
+        json.push('"');
+    }
+    json.push_str("},");
+}
+
+fn prov_or_meta<'a>(prov: &'a Metadata, meta: &'a Metadata, key: &str) -> Option<&'a str> {
+    prov.get(key).or_else(|| meta.get(key))
+}
+
 fn pack_vec(v: Vec<u8>) -> u64 {
     let mut b = v.into_boxed_slice();
     let len = b.len() as u64;
@@ -264,18 +283,21 @@ pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
         Err(pcm_err) => {
             if let Ok((dsd, extras)) = decode_dsd_aura_full(input) {
                 let meta = &extras.metadata;
+                let prov = &extras.provenance;
                 let dur = if dsd.sample_rate > 0 {
                     dsd.total_bits as f64 / dsd.sample_rate as f64
                 } else {
                     0.0
                 };
                 let master_hex = blake3::to_hex(&blake3::hash(&dsd.to_canonical_bytes()));
-                let src_fmt = meta.get("aura_source_format").unwrap_or("DSD");
-                let src_lossless = meta
-                    .get("aura_source_lossless")
-                    .map_or(true, |v| v == "true");
-                let origin = meta.get("aura_origin").unwrap_or("direct-encode");
-                let note = meta.get("aura_conversion_note").unwrap_or("");
+                let src_fmt = prov_or_meta(prov, meta, "aura_source_format").unwrap_or("DSD");
+                let src_lossless =
+                    prov_or_meta(prov, meta, "aura_source_lossless").map_or(true, |v| v == "true");
+                let origin = prov_or_meta(prov, meta, "aura_origin").unwrap_or("direct-encode");
+                let note = prov_or_meta(prov, meta, "aura_conversion_note").unwrap_or("");
+                let raw_trunc = prov
+                    .get("aura_raw_meta_truncated")
+                    .map_or(false, |v| v == "true");
                 let has_art = extras.artwork.is_some();
                 let art_mime = extras
                     .artwork
@@ -285,7 +307,7 @@ pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
                 let art_bytes = extras.artwork.as_ref().map(|a| a.bytes.len()).unwrap_or(0);
                 let mut json = String::with_capacity(2048);
                 json.push_str(&format!(
-                    "{{\"isDsd\":true,\"version\":\"1.1\",\"sampleRate\":{},\"format\":\"{}\",\"layout\":\"{} ch DSD\",\"totalFrames\":{},\"duration\":{dur:.4},\"blockSize\":0,\"fileSize\":{},\"rawPcmBytes\":{},\"chunks\":0,\"frames\":0,\"fecStripes\":0,\"verified\":true,\"blake3\":\"{master_hex}\",\"payloadBlake3\":\"{}\",\"title\":\"{}\",\"artist\":\"{}\",\"sourceFormat\":\"{}\",\"sourceLossless\":{src_lossless},\"origin\":\"{}\",\"conversionNote\":\"{}\",\"hasArtwork\":{has_art},\"artworkMime\":\"{}\",\"artworkBytes\":{art_bytes},\"hasSpatial\":false,\"tracks\":[],\"objects\":[],",
+                    "{{\"isDsd\":true,\"version\":\"1.1\",\"sampleRate\":{},\"format\":\"{}\",\"layout\":\"{} ch DSD\",\"totalFrames\":{},\"duration\":{dur:.4},\"blockSize\":0,\"fileSize\":{},\"rawPcmBytes\":{},\"chunks\":0,\"frames\":0,\"fecStripes\":0,\"verified\":true,\"blake3\":\"{master_hex}\",\"payloadBlake3\":\"{}\",\"title\":\"{}\",\"artist\":\"{}\",\"sourceFormat\":\"{}\",\"sourceLossless\":{src_lossless},\"origin\":\"{}\",\"conversionNote\":\"{}\",\"rawMetadataTruncated\":{raw_trunc},\"hasArtwork\":{has_art},\"artworkMime\":\"{}\",\"artworkBytes\":{art_bytes},\"hasSpatial\":false,\"tracks\":[],\"objects\":[],",
                     dsd.sample_rate,
                     json_escape(dsd.name()),
                     dsd.num_channels(),
@@ -293,14 +315,15 @@ pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
                     input.len(),
                     dsd.raw_bytes_len(),
                     blake3::to_hex(&payload_blake3),
-                    json_escape(meta.get("title").unwrap_or("Untitled DSD AURA")),
-                    json_escape(meta.get("artist").unwrap_or("Unknown")),
+                    json_escape(meta.get("title").unwrap_or("")),
+                    json_escape(meta.get("artist").unwrap_or("")),
                     json_escape(src_fmt),
                     json_escape(origin),
                     json_escape(note),
                     json_escape(art_mime),
                 ));
                 append_tags_json(&mut json, meta);
+                append_provenance_json(&mut json, prov);
                 append_raw_meta_json(&mut json, &extras.raw_metadata);
                 json.push_str("\"chapters\":[");
                 for (i, c) in extras.chapters.iter().enumerate() {
@@ -344,13 +367,15 @@ pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
         .values()
         .map(|b| b.raw_pcm_bytes_len())
         .sum();
-    let src_fmt = idx.metadata.get("aura_source_format").unwrap_or("AURA");
-    let src_lossless = idx
-        .metadata
-        .get("aura_source_lossless")
-        .map_or(true, |v| v == "true");
-    let origin = idx.metadata.get("aura_origin").unwrap_or("direct-encode");
-    let note = idx.metadata.get("aura_conversion_note").unwrap_or("");
+    let prov = &idx.provenance;
+    let src_fmt = prov_or_meta(prov, &idx.metadata, "aura_source_format").unwrap_or("AURA");
+    let src_lossless =
+        prov_or_meta(prov, &idx.metadata, "aura_source_lossless").map_or(true, |v| v == "true");
+    let origin = prov_or_meta(prov, &idx.metadata, "aura_origin").unwrap_or("direct-encode");
+    let note = prov_or_meta(prov, &idx.metadata, "aura_conversion_note").unwrap_or("");
+    let raw_trunc = prov
+        .get("aura_raw_meta_truncated")
+        .map_or(false, |v| v == "true");
     let has_artwork = idx.artwork.is_some();
     let art_mime = idx.artwork.as_ref().map(|a| a.mime.as_str()).unwrap_or("");
     let art_bytes = idx.artwork.as_ref().map(|a| a.bytes.len()).unwrap_or(0);
@@ -388,21 +413,23 @@ pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
     ));
     json.push_str(&format!(
         "\"title\":\"{}\",",
-        json_escape(idx.metadata.get("title").unwrap_or("Untitled AURA"))
+        json_escape(idx.metadata.get("title").unwrap_or(""))
     ));
     json.push_str(&format!(
         "\"artist\":\"{}\",",
-        json_escape(idx.metadata.get("artist").unwrap_or("Unknown"))
+        json_escape(idx.metadata.get("artist").unwrap_or(""))
     ));
     json.push_str(&format!("\"sourceFormat\":\"{}\",", json_escape(src_fmt)));
     json.push_str(&format!("\"sourceLossless\":{src_lossless},"));
     json.push_str(&format!("\"origin\":\"{}\",", json_escape(origin)));
     json.push_str(&format!("\"conversionNote\":\"{}\",", json_escape(note)));
+    json.push_str(&format!("\"rawMetadataTruncated\":{raw_trunc},"));
     json.push_str(&format!("\"hasArtwork\":{has_artwork},"));
     json.push_str(&format!("\"artworkMime\":\"{}\",", json_escape(art_mime)));
     json.push_str(&format!("\"artworkBytes\":{art_bytes},"));
     json.push_str(&format!("\"hasSpatial\":{has_spatial},"));
     append_tags_json(&mut json, &idx.metadata);
+    append_provenance_json(&mut json, prov);
     append_raw_meta_json(&mut json, &idx.raw_metadata);
 
     json.push_str("\"tracks\":[");
@@ -580,6 +607,7 @@ pub unsafe extern "C" fn aura_convert_lossless(
             lyrics,
             artwork,
             raw_metadata,
+            raw_truncated,
             source_format,
             source_label,
         } => {
@@ -589,11 +617,15 @@ pub unsafe extern "C" fn aura_convert_lossless(
             if !artist.is_empty() {
                 metadata.set("artist", &artist);
             }
-            metadata.set("aura_source_format", source_format);
-            metadata.set("aura_source_lossless", "true");
-            metadata.set("aura_source_detail", &source_label);
-            metadata.set("aura_origin", origin_tag);
-            metadata.set("aura_encoder", WASM_ENCODER_TAG);
+            let mut provenance = Metadata::default();
+            provenance.set("aura_source_format", source_format);
+            provenance.set("aura_source_lossless", "true");
+            provenance.set("aura_source_detail", &source_label);
+            provenance.set("aura_origin", origin_tag);
+            provenance.set("aura_encoder", WASM_ENCODER_TAG);
+            if raw_truncated {
+                provenance.set("aura_raw_meta_truncated", "true");
+            }
 
             let mut doc = AuraDocument::from_single_buffer(buffer, 4096);
             doc.metadata = metadata;
@@ -601,6 +633,7 @@ pub unsafe extern "C" fn aura_convert_lossless(
             doc.lyrics = lyrics;
             doc.artwork = artwork;
             doc.raw_metadata = raw_metadata;
+            doc.provenance = provenance;
             let opts = EncodeOptions {
                 level: level_from_code(level_code),
                 parity: if with_fec != 0 { Some((8, 2)) } else { None },
@@ -621,6 +654,7 @@ pub unsafe extern "C" fn aura_convert_lossless(
             lyrics,
             artwork,
             raw_metadata,
+            raw_truncated,
             source_format,
             source_label,
         } => {
@@ -630,17 +664,22 @@ pub unsafe extern "C" fn aura_convert_lossless(
             if !artist.is_empty() {
                 metadata.set("artist", &artist);
             }
-            metadata.set("aura_source_format", source_format);
-            metadata.set("aura_source_lossless", "true");
-            metadata.set("aura_source_detail", &source_label);
-            metadata.set("aura_origin", origin_tag);
-            metadata.set("aura_encoder", WASM_ENCODER_TAG);
+            let mut provenance = Metadata::default();
+            provenance.set("aura_source_format", source_format);
+            provenance.set("aura_source_lossless", "true");
+            provenance.set("aura_source_detail", &source_label);
+            provenance.set("aura_origin", origin_tag);
+            provenance.set("aura_encoder", WASM_ENCODER_TAG);
+            if raw_truncated {
+                provenance.set("aura_raw_meta_truncated", "true");
+            }
             let extras = DsdExtras {
                 metadata,
                 chapters,
                 lyrics,
                 artwork,
                 raw_metadata,
+                provenance,
             };
             pack_vec(encode_dsd_aura_full(&buffer, &extras))
         }
@@ -726,7 +765,9 @@ pub unsafe extern "C" fn aura_encode_pcm_f32_with_meta(
     if !artist.is_empty() {
         meta.set("artist", &artist);
     }
-    meta.set(
+
+    let mut provenance = Metadata::default();
+    provenance.set(
         "aura_source_format",
         if src_fmt.is_empty() {
             "PCM"
@@ -734,11 +775,11 @@ pub unsafe extern "C" fn aura_encode_pcm_f32_with_meta(
             src_fmt.as_str()
         },
     );
-    meta.set(
+    provenance.set(
         "aura_source_lossless",
         if src_lossless != 0 { "true" } else { "false" },
     );
-    meta.set(
+    provenance.set(
         "aura_origin",
         if origin.is_empty() {
             "direct-encode"
@@ -747,12 +788,15 @@ pub unsafe extern "C" fn aura_encode_pcm_f32_with_meta(
         },
     );
     if src_lossless == 0 {
-        meta.set(
+        provenance.set(
             "aura_conversion_note",
-            "Decoded from lossy source via Web Audio; wrapped losslessly in Float32 AURA container with all original metadata preserved verbatim.",
+            "Decoded from lossy source via Web Audio; wrapped losslessly in Float32 AURA container with all original metadata preserved untouched.",
         );
     }
-    meta.set("aura_encoder", WASM_ENCODER_TAG);
+    provenance.set("aura_encoder", WASM_ENCODER_TAG);
+    if bundle.raw_truncated {
+        provenance.set("aura_raw_meta_truncated", "true");
+    }
 
     let buf = AudioBuffer::new(
         sample_rate,
@@ -766,6 +810,7 @@ pub unsafe extern "C" fn aura_encode_pcm_f32_with_meta(
     doc.lyrics = bundle.lyrics;
     doc.artwork = bundle.artwork;
     doc.raw_metadata = bundle.raw_metadata;
+    doc.provenance = provenance;
     let opts = EncodeOptions {
         level: level_from_code(level_code),
         parity: if with_fec != 0 { Some((8, 2)) } else { None },
