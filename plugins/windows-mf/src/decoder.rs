@@ -7,6 +7,7 @@ use aura::wav::parse_wav;
 use std::collections::HashMap;
 
 pub const MAX_INPUT_BYTES: usize = 512 * 1024 * 1024;
+pub const MAX_PCM_OUT_BYTES: usize = 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct DecodedStream {
@@ -33,7 +34,8 @@ impl DecodedStream {
         if self.sample_rate == 0 {
             return 0;
         }
-        ((self.total_frames as u128 * 10_000_000u128) / self.sample_rate as u128) as i64
+        let ticks = (self.total_frames as u128 * 10_000_000u128) / self.sample_rate as u128;
+        ticks.min(i64::MAX as u128) as i64
     }
 
     pub fn frame_bytes(&self) -> usize {
@@ -41,11 +43,36 @@ impl DecodedStream {
     }
 }
 
+fn has_dsd1_chunk(bytes: &[u8]) -> bool {
+    let mut pos = 8usize;
+    while pos + 12 <= bytes.len() {
+        let id = &bytes[pos..pos + 4];
+        let Ok(len_bytes) = bytes[pos + 4..pos + 12].try_into() else {
+            break;
+        };
+        let len_u64 = u64::from_le_bytes(len_bytes);
+        if id == b"DSD1" {
+            return true;
+        }
+        let Ok(len) = usize::try_from(len_u64) else {
+            break;
+        };
+        match pos.checked_add(12).and_then(|p| p.checked_add(len)) {
+            Some(next) if next <= bytes.len() => pos = next,
+            _ => break,
+        }
+    }
+    false
+}
+
 pub fn decode_bytes_for_mf(bytes: &[u8]) -> Result<DecodedStream, String> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err("input exceeds 512 MiB limit".into());
     }
     if bytes.len() >= 8 && &bytes[0..8] == b"AURA\x00\x01\x00\x00" {
+        if has_dsd1_chunk(bytes) {
+            return Err("DSD1 1-bit audio is not supported by aura_mf.dll; use `aura info` or `aura dsd-decode`".into());
+        }
         let (doc, _idx) = decode_aura(bytes)?;
         let buf = if doc.objects.is_empty() && doc.tracks_audio.len() == 1 {
             doc.tracks_audio
@@ -86,6 +113,9 @@ pub fn decode_bytes_for_mf(bytes: &[u8]) -> Result<DecodedStream, String> {
 }
 
 fn pack_audio_buffer(buf: &AudioBuffer) -> Result<DecodedStream, String> {
+    if buf.sample_rate == 0 {
+        return Err("invalid zero sample rate".into());
+    }
     let ch = buf.num_channels();
     if ch == 0 || ch > 16 {
         return Err(format!("unsupported channel count {ch} for Media Foundation"));
@@ -100,7 +130,14 @@ fn pack_audio_buffer(buf: &AudioBuffer) -> Result<DecodedStream, String> {
         SampleFormat::Float64 => (32u16, true),
     };
     let bps = (bits_per_sample / 8) as usize;
-    let mut out = Vec::with_capacity(frames * ch * bps);
+    let total_bytes = frames
+        .checked_mul(ch)
+        .and_then(|v| v.checked_mul(bps))
+        .ok_or_else(|| "decoded PCM buffer size overflows usize".to_string())?;
+    if total_bytes > MAX_PCM_OUT_BYTES {
+        return Err("decoded PCM exceeds 1 GiB limit".into());
+    }
+    let mut out = Vec::with_capacity(total_bytes);
     for i in 0..frames {
         for c in 0..ch {
             let s = buf.channels[c][i];

@@ -59,8 +59,37 @@ USAGE:
     );
 }
 
+fn is_known_flag(s: &str) -> bool {
+    matches!(
+        s,
+        "--level"
+            | "--block-size"
+            | "--threads"
+            | "--parity"
+            | "--stream"
+            | "--title"
+            | "--artist"
+            | "--track"
+            | "--all-tracks"
+            | "--duration"
+            | "--sample-rate"
+            | "--target"
+            | "--profile"
+            | "--format"
+            | "--fft-hrtf"
+            | "--hrtf"
+            | "--head-pose"
+            | "--stem"
+            | "--solo"
+            | "--osc-bind"
+            | "--stdout"
+    )
+}
+
 fn parse_flag(args: &[String], flag: &str) -> Option<String> {
-    args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
+    args.windows(2)
+        .find(|w| w[0] == flag && !is_known_flag(&w[1]))
+        .map(|w| w[1].clone())
 }
 
 fn has_flag(args: &[String], flag: &str) -> bool {
@@ -69,7 +98,7 @@ fn has_flag(args: &[String], flag: &str) -> bool {
 
 fn parse_all_flags(args: &[String], flag: &str) -> Vec<String> {
     args.windows(2)
-        .filter(|w| w[0] == flag)
+        .filter(|w| w[0] == flag && !is_known_flag(&w[1]))
         .map(|w| w[1].clone())
         .collect()
 }
@@ -143,6 +172,9 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
             input.display(),
             output.display(),
             dt
+        );
+        eprintln!(
+            "  Note: --stream mode encodes PCM + CLI --title/--artist only; omit --stream to copy embedded WAV metadata/XMET/ARTW."
         );
         println!(
             "  Raw PCM:   {} bytes -> AURA: {} bytes ({:.2}%)",
@@ -380,7 +412,66 @@ fn cmd_info(args: &[String]) -> Result<(), String> {
         return Err("usage: aura info <in.aura>".into());
     }
     let input = Path::new(&args[0]);
-    let (_, idx) = read_aura_file(input)?;
+    let (_, idx) = match read_aura_file(input) {
+        Ok(res) => res,
+        Err(pcm_err) => {
+            if let Ok(raw) = fs::read(input) {
+                if let Ok((dsd, extras)) = aura::container::decode_dsd_aura_full(&raw) {
+                    let dsd_hash = blake3::hash(&dsd.to_canonical_bytes());
+                    println!("=== AURA DSD1 File Info: {} ===", input.display());
+                    println!("Version:       1.1 (DSD1)");
+                    println!(
+                        "File size:     {} bytes (raw DSD: {} bytes)",
+                        raw.len(),
+                        dsd.raw_bytes_len()
+                    );
+                    println!(
+                        "Master format: {} | {} Hz | {} ch (1-bit DSD)",
+                        dsd.name(),
+                        dsd.sample_rate,
+                        dsd.num_channels()
+                    );
+                    println!(
+                        "Duration:      {:.3}s ({} bits/ch)",
+                        dsd.total_bits as f64 / dsd.sample_rate.max(1) as f64,
+                        dsd.total_bits
+                    );
+                    println!(
+                        "Integrity:     VERIFIED | BLAKE3={}",
+                        blake3::to_hex(&dsd_hash)
+                    );
+                    if !extras.metadata.tags.is_empty() {
+                        println!("\nMetadata (META):");
+                        for (k, v) in &extras.metadata.tags {
+                            println!("  {k}: {v}");
+                        }
+                    }
+                    if !extras.provenance.tags.is_empty() {
+                        println!("\nProvenance (PROV):");
+                        for (k, v) in &extras.provenance.tags {
+                            println!("  {k}: {v}");
+                        }
+                    }
+                    if let Some(ref art) = extras.artwork {
+                        println!("\nArtwork: {} ({} bytes)", art.mime, art.bytes.len());
+                    }
+                    if !extras.raw_metadata.is_empty() {
+                        let total: usize = extras.raw_metadata.iter().map(|b| b.bytes.len()).sum();
+                        println!(
+                            "\nPreserved Raw Metadata Blocks (XMET: {} blocks, {} bytes):",
+                            extras.raw_metadata.len(),
+                            total
+                        );
+                        for b in &extras.raw_metadata {
+                            println!("  - {} ({} bytes)", b.kind, b.bytes.len());
+                        }
+                    }
+                    return Ok(());
+                }
+            }
+            return Err(pcm_err);
+        }
+    };
     let h = &idx.header;
     println!("=== AURA File Info: {} ===", input.display());
     println!("Version:       {}.{}", h.version_major, h.version_minor);
@@ -400,7 +491,7 @@ fn cmd_info(args: &[String]) -> Result<(), String> {
     );
     println!(
         "Duration:      {:.3}s ({} frames, block_size={})",
-        h.total_frames as f64 / h.sample_rate as f64,
+        h.total_frames as f64 / h.sample_rate.max(1) as f64,
         h.total_frames,
         h.block_size
     );
@@ -415,8 +506,14 @@ fn cmd_info(args: &[String]) -> Result<(), String> {
     );
 
     if !idx.metadata.tags.is_empty() {
-        println!("\nMetadata:");
+        println!("\nMetadata (META):");
         for (k, v) in &idx.metadata.tags {
+            println!("  {k}: {v}");
+        }
+    }
+    if !idx.provenance.tags.is_empty() {
+        println!("\nProvenance (PROV):");
+        for (k, v) in &idx.provenance.tags {
             println!("  {k}: {v}");
         }
     }
@@ -483,7 +580,7 @@ fn cmd_info(args: &[String]) -> Result<(), String> {
         for c in &idx.chapters {
             println!(
                 "  {:>6.2}s  {}",
-                c.start_frame as f64 / h.sample_rate as f64,
+                c.start_frame as f64 / h.sample_rate.max(1) as f64,
                 c.title
             );
         }
@@ -493,8 +590,8 @@ fn cmd_info(args: &[String]) -> Result<(), String> {
         for l in &idx.lyrics {
             println!(
                 "  [{:.2}s - {:.2}s] {}",
-                l.start_frame as f64 / h.sample_rate as f64,
-                l.end_frame as f64 / h.sample_rate as f64,
+                l.start_frame as f64 / h.sample_rate.max(1) as f64,
+                l.end_frame as f64 / h.sample_rate.max(1) as f64,
                 l.text
             );
         }
@@ -534,8 +631,11 @@ fn cmd_seek_test(args: &[String]) -> Result<(), String> {
     let sliced = read_seek_slice(path, 0, start, count)?;
     let dt = t0.elapsed().as_secs_f64() * 1000.0;
     let (full, _) = read_aura_file(path)?;
-    let track0 = full.tracks_audio.get(&0).unwrap();
-    let end = (start + count).min(track0.num_frames() as u64) as usize;
+    let track0 = full
+        .tracks_audio
+        .get(&0)
+        .ok_or("track 0 not found in container")?;
+    let end = start.saturating_add(count).min(track0.num_frames() as u64) as usize;
     if sliced.to_canonical_le_bytes() == track0.canonical_slice_bytes(start as usize, end) {
         println!(
             "PASS: exact seek slice [{start}..{end}) decoded in {:.2} ms — 100% BIT-EXACT!",
@@ -553,12 +653,19 @@ fn cmd_dsd_encode(args: &[String]) -> Result<(), String> {
     }
     let in_path = Path::new(&args[0]);
     let dsd = read_dsf(in_path)?;
-    let bundle = fs::read(in_path)
-        .ok()
-        .map(|b| extract_metadata_with_sr(&b, dsd.sample_rate))
-        .unwrap_or_default();
+    let raw_in =
+        fs::read(in_path).map_err(|e| format!("failed to read DSF {}: {e}", in_path.display()))?;
+    let bundle = extract_metadata_with_sr(&raw_in, dsd.sample_rate);
+    if bundle.raw_truncated {
+        eprintln!(
+            "Warning: some raw metadata blocks exceeded XMET preservation limits and were truncated."
+        );
+    }
     let mut provenance = Metadata::default();
     provenance.set("format", dsd.name());
+    if bundle.raw_truncated {
+        provenance.set("aura_raw_meta_truncated", "true");
+    }
     let raw = dsd.raw_bytes_len();
     let extras = DsdExtras {
         metadata: bundle.metadata,
@@ -656,7 +763,7 @@ fn cmd_demo_scene(args: &[String]) -> Result<(), String> {
         "  Raw total: {} bytes -> AURA: {} bytes ({:.2}%) in {:.2}s",
         raw_total,
         out_bytes,
-        (out_bytes as f64 / raw_total as f64) * 100.0,
+        (out_bytes as f64 / raw_total.max(1) as f64) * 100.0,
         t0.elapsed().as_secs_f64()
     );
     Ok(())
@@ -917,7 +1024,13 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
     ];
 
     println!("==========================================================================================================");
-    println!("AURA v0.2.2 Multi-Threaded Lossless Benchmark (preset={:?}, block={}, dur={:.1}s, auto-threads)", level, block_size, dur);
+    println!(
+        "AURA v{} Multi-Threaded Lossless Benchmark (preset={:?}, block={}, dur={:.1}s, auto-threads)",
+        env!("CARGO_PKG_VERSION"),
+        level,
+        block_size,
+        dur
+    );
     println!("Every .aura includes SEEK + PEAK + DRCP + per-frame BLAKE3-128 + master BLAKE3-256.");
     println!("==========================================================================================================");
     println!(

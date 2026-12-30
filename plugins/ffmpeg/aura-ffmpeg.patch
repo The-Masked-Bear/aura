@@ -15,7 +15,7 @@ diff --git a/configure b/configure
 +aura_demuxer_deps="libaura"
  av1_demuxer_select="av1_frame_merge_bsf av1_parser"
 @@ -6680,6 +6683,7 @@ enabled libass            && require_pkg_config libass libass "ass/ass.h" ass_li
-+enabled libaura           && require libaura aura_c.h aura_c_open -laura_c
++enabled libaura           && require libaura aura_c.h aura_c_open -laura_c -lpthread -ldl -lm
  enabled libbluray         && require_pkg_config libbluray libbluray "libbluray/bluray.h" bd_open
 diff --git a/libavformat/Makefile b/libavformat/Makefile
 --- a/libavformat/Makefile

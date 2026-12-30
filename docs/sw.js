@@ -1,4 +1,4 @@
-const CACHE_NAME = "aura-pwa-v3";
+const CACHE_NAME = "aura-pwa-v4";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -38,24 +38,36 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first for HTML & JS/WASM so updates roll out cleanly, offline fallback to cache.
+  // Network-first for HTML, JS, WASM, manifest, and downloadable zip bundles so updates roll out cleanly.
   if (
     req.mode === "navigate" ||
     url.pathname.endsWith(".html") ||
     url.pathname.endsWith(".js") ||
     url.pathname.endsWith(".wasm") ||
-    url.pathname.endsWith(".webmanifest")
+    url.pathname.endsWith(".webmanifest") ||
+    url.pathname.endsWith(".zip")
   ) {
     event.respondWith(
       fetch(req)
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+            event.waitUntil(
+              caches
+                .open(CACHE_NAME)
+                .then((cache) => cache.put(req, copy))
+                .catch(() => {})
+            );
           }
           return res;
         })
-        .catch(() => caches.match(req).then((hit) => hit || caches.match("./index.html")))
+        .catch(() =>
+          caches.match(req).then((hit) => {
+            if (hit) return hit;
+            if (req.mode === "navigate") return caches.match("./index.html");
+            return new Response("Offline", { status: 503, statusText: "Offline" });
+          })
+        )
     );
     return;
   }
@@ -65,13 +77,20 @@ self.addEventListener("fetch", (event) => {
     caches.match(req).then(
       (hit) =>
         hit ||
-        fetch(req).then((res) => {
-          if (res.ok && res.type === "basic") {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          }
-          return res;
-        })
+        fetch(req)
+          .then((res) => {
+            if (res.ok && res.type === "basic") {
+              const copy = res.clone();
+              event.waitUntil(
+                caches
+                  .open(CACHE_NAME)
+                  .then((cache) => cache.put(req, copy))
+                  .catch(() => {})
+              );
+            }
+            return res;
+          })
+          .catch(() => new Response("Offline", { status: 503, statusText: "Offline" }))
     )
   );
 });

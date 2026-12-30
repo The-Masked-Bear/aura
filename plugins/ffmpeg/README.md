@@ -21,5 +21,6 @@ make test
    ```bash
    git apply plugins/ffmpeg/aura-ffmpeg.patch
    ```
-3. Configure FFmpeg with `--enable-libaura --extra-cflags="-DAURA_FFMPEG_IN_TREE"` (for FFmpeg 6.x/7.x `FFInputFormat`). For FFmpeg 5.x/standalone `AVInputFormat`, omit `AURA_FFMPEG_IN_TREE`.
-4. Note: [aura-ffmpeg.patch](aura-ffmpeg.patch) is a minimal reference diff; line numbers vary across FFmpeg releases, whereas `auradec.c` itself is compiled and smoke-tested on every CI run.
+3. Configure FFmpeg with `--enable-libaura --extra-cflags="-DAURA_FFMPEG_IN_TREE"` (for FFmpeg 6.x/7.x/8.x `FFInputFormat`). Note that FFmpeg 5.x also uses the internal `FFInputFormat` in-tree; without `AURA_FFMPEG_IN_TREE`, `auradec.c` compiles the standalone `aura_ff_*` C entry points for external linking and smoke testing.
+4. **Current limitations:** Buffers files up to 512 MiB in memory via `libaura_c.a` (no incremental `SEEK` streaming yet), does not decode `DSD1` 1-bit audio, and does not yet expose `META`/`PROV`/`XMET`/`ASIG` through `aura_c.h`.
+5. Note: [aura-ffmpeg.patch](aura-ffmpeg.patch) is a minimal reference diff; line numbers vary across FFmpeg releases, whereas `auradec.c` itself is compiled and smoke-tested on every CI run.

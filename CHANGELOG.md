@@ -3,6 +3,24 @@
 All notable changes to AURA are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.3.2] — 2026-12-30
+
+Deep audit bug-fix & publishing release across core Rust codec, WASM decoder, web studio, MV3 extension (`v1.1.2`), native OS media plugins, and CI/release workflows:
+
+### Fixed
+- **Core Rust codec & container hardening (`src/*.rs`):** Collapsed `lms_apply` onto `i128` accumulation; enforced singleton/post-`ASIG` chunk rejection and `END!` `chunk_count`/`seek_offset` checks; fixed 53-byte empty-label `TrackDesc` bounds; rejected aliased streaming encode paths; guarded peaks/DRC against `NaN`/`Inf` latching; and hardened `bits`, `fec`, `dsd`, `hrtf`, `osc`, `wav`, `wasm`, and `wasm_import` (duplicate AIFF/DFF chunk and truncation rejection).
+- **Web studio & MV3 extension `v1.1.2` (`docs/`, `extension/`):** Added monotonic race guards (`loadGen`/`decodeGen`/`artGen`/`verGen`), Safari `< 15` safe 64-bit chunk parsing (no `getBigUint64`), ARIA tab semantics, simultaneous synced + unsynced lyrics display, `XMET TRUNCATED` badges, `isPinnableSignature` pin gating, 200 ms debounced verify-only expected-fingerprint checking, unity-gain WASM playback gain node, non-blocking `AudioContext.resume()`, `dragleave` flicker fix, `CLEAR LIST` button, `pointercancel` radar cleanup, `setPosition` fallback, `runTermCmd` HTML escaping, reduced-motion cursor gating, URL scheme / literal-`%` / 2 s debounce hardening in `extension/background.js`, and bumped `docs/sw.js` to `aura-pwa-v4`.
+- **Native OS plugins (`plugins/`):**
+  - `plugins/macos-mediaext/aura-c` (`0.3.2`): Pre-slice `MAX_INPUT_BYTES` guard, `catch_unwind` on all `extern "C"` functions, UTF-8-safe error writer, `checked_mul` + 1 GiB cap, explicit `DSD1` rejection, Rust 1.78-compatible bounds check.
+  - `plugins/macos-mediaext/AuraFormatReader`: Replaced `unowned` parent with strong `let parent` (UAF fix), validated `fileLength`/header bounds, checked `CMBlockBuffer*` returns, and fixed partial-chunk `stepInDecodeOrder`.
+  - `plugins/windows-mf` (`0.3.2`): Added `DllLock` RAII guard across COM structs, `catch_unwind` on `extern "system"` entrypoints, poisoned-mutex recovery, `VT_I8` seek/start timestamps, dedicated `AURA.AudioFile` ProgID, and safer install/uninstall PowerShell scripts (little-endian `SubType` GUID in `AppxManifest.xml`).
+  - `plugins/vlc`: Replaced `__uint128_t` with `muldiv_u64_sat`, clamped bitrate/`NaN` seek positions, gated `-Wl,--exclude-libs,ALL` to Linux, and fixed installer paths.
+  - `plugins/ffmpeg`: Fixed FFmpeg 5.1+/6.x/7.x compile error where `av_channel_layout_default` returns `void` (verified locally via `make -C plugins/ffmpeg clean test`), added `AVSEEK_FLAG_BYTE` rejection and `stream_index == -1` handling, and supported tarball layout in `Makefile`.
+- **CI & release workflows (`.github/workflows/`):** Added `--locked`, job timeouts, `SHA256SUMS.txt` generation, WASM `\x00asm` sanity check, `aura-c` fmt/clippy checks, and resilient macOS runner handling (`continue-on-error: true`, `timeout-minutes: 15`) so Linux/Windows/WASM artifacts publish reliably.
+
+### Tests
+- `24/24` root unit tests, `40/40` integration tests (including 6 new `v032_*` tests plus fixed `resign_end_footer` updating `chunk_count`/`seek_offset`), `1/1` `aura-c` unit test, local `cvlc` decode smoke test (`1.5 MB` WAV), local `aura_ffmpeg_smoke` pass, and Node.js WASM smoke tests against the `649,319`-byte (`634 KB`) `aura_decoder.wasm` (16 exports).
+
 ## [0.3.1] — 2026-12-29
 
 Strictly untouched original metadata (`PROV` chunk separation + zero-trim/zero-fabrication parser fixes + locked read-only converter UI):

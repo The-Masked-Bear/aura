@@ -20,7 +20,7 @@
   const dec = new TextDecoder();
 
   function getAudioContext() {
-    if (!sharedAudioCtx) {
+    if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
       const AC = root.AudioContext || root.webkitAudioContext;
       if (!AC) throw new Error("Web Audio API is not supported in this browser.");
       sharedAudioCtx = new AC();
@@ -47,12 +47,15 @@
   }
 
   function unpackBytes(ex, packed) {
-    if (packed === 0n) return null;
-    const ptr = Number(packed >> 32n);
-    const len = Number(packed & 0xffffffffn);
-    const copy = new Uint8Array(ex.memory.buffer, ptr, len).slice();
-    ex.aura_free(ptr, len);
-    return copy;
+    const u = BigInt.asUintN(64, packed);
+    if (u === 0n) return null;
+    const ptr = Number(u >> 32n);
+    const len = Number(u & 0xffffffffn);
+    try {
+      return new Uint8Array(ex.memory.buffer, ptr, len).slice();
+    } finally {
+      ex.aura_free(ptr, len);
+    }
   }
 
   function readLastError(ex) {
@@ -62,14 +65,15 @@
 
   function withInput(ex, bytes, fn) {
     const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-    const ptr = ex.aura_alloc(Math.max(1, u8.length));
-    if (u8.length > 0) {
-      new Uint8Array(ex.memory.buffer, ptr, u8.length).set(u8);
-    }
+    const allocLen = Math.max(1, u8.length);
+    const ptr = ex.aura_alloc(allocLen) >>> 0;
     try {
+      if (u8.length > 0) {
+        new Uint8Array(ex.memory.buffer, ptr, u8.length).set(u8);
+      }
       return fn(ptr, u8.length);
     } finally {
-      ex.aura_free(ptr, Math.max(1, u8.length));
+      ex.aura_free(ptr, allocLen);
     }
   }
 
@@ -81,6 +85,8 @@
 
   const KNOWN_AUDIO_EXT_RE =
     /\.(aura|flac|wav|rf64|aiff?|aifc|au|snd|dsf|dff|mp3|m4a|m4b|mp4|aac|ogg|oga|opus|webm|mkv|wma|asf|alac)$/i;
+  const SAFE_IMAGE_MIME_RE = /^image\/(jpeg|png|webp|gif|bmp|avif)$/i;
+  const MAX_WASM_PCM_BYTES = 256 * 1024 * 1024;
 
   function stripAudioExt(filename) {
     const base = String(filename || "track").replace(/^.*[\\/]/, "");
@@ -122,7 +128,9 @@
     const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
     const mimeLen = dv.getUint32(0, true);
     if (4 + mimeLen >= raw.length) return null;
-    const mime = dec.decode(raw.subarray(4, 4 + mimeLen)) || "image/jpeg";
+    const rawMime = (dec.decode(raw.subarray(4, 4 + mimeLen)) || "").trim().toLowerCase();
+    const mime = SAFE_IMAGE_MIME_RE.test(rawMime) ? rawMime : "application/octet-stream";
+    if (mime === "application/octet-stream") return null;
     const imgBytes = raw.subarray(4 + mimeLen);
     return new Blob([imgBytes], { type: mime });
   }
@@ -162,6 +170,11 @@
     const ch = audioBuf.numberOfChannels;
     const frames = audioBuf.length;
     if (ch > 16) throw new Error(`Too many audio channels (${ch}); max 16 supported in browser.`);
+    if (frames * ch * 4 > MAX_WASM_PCM_BYTES) {
+      throw new Error(
+        `Decoded audio (${formatBytes(frames * ch * 4)}) exceeds the 256 MB browser conversion limit; use the AURA CLI for huge masters.`
+      );
+    }
     const out = new Float32Array(frames * ch);
     const chData = [];
     for (let c = 0; c < ch; c++) chData.push(audioBuf.getChannelData(c));
@@ -243,6 +256,12 @@
           `Cannot decode "${sniffed.format}" audio in this browser (${err && err.message ? err.message : err}).`
         );
       }
+      // Pre-check decoded PCM size before allocating metadata/PCM buffers.
+      if (audioBuf.length * audioBuf.numberOfChannels * 4 > MAX_WASM_PCM_BYTES) {
+        throw new Error(
+          `Decoded audio (${formatBytes(audioBuf.length * audioBuf.numberOfChannels * 4)}) exceeds the 256 MB browser conversion limit; use the AURA CLI for huge masters.`
+        );
+      }
       // Extract the complete MetadataBundle from the original bytes with decoded sample rate
       // BEFORE allocating the f32 PCM buffer in WASM memory, keeping peak WASM RAM minimal.
       const metaBundle = withInput(ex, u8, (p, l) =>
@@ -293,6 +312,11 @@
     // Attach real ECDSA-P256 cryptographic signature bound to masterBlake3 + payloadBlake3
     // (works for both PCM/spatial and DSD1 containers).
     if (opts.sign !== false && root.AuraCrypto && info.verified) {
+      if (!root.crypto || !root.crypto.subtle) {
+        throw new Error(
+          "Web Crypto API (crypto.subtle) requires HTTPS or localhost to sign .aura files; uncheck signing or open over HTTPS."
+        );
+      }
       const sigObj = await root.AuraCrypto.createSignatureRecord(info, {
         signerName: opts.signerName,
         sourceFormat: info.sourceFormat || sourceFormat,
@@ -339,11 +363,21 @@
       )
     );
     if (!raw) throw new Error(readLastError(ex));
+    if (raw.length < 8) throw new Error("Decoded audio buffer header is truncated.");
     const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
     const sr = dv.getUint32(0, true);
     const frames = dv.getUint32(4, true);
+    if (!sr || !frames) throw new Error("Decoded audio stream contains zero frames or invalid sample rate.");
+    if (raw.length < 8 + frames * 8) throw new Error("Decoded audio buffer payload is truncated.");
     const ctx = getAudioContext();
-    const audioBuf = ctx.createBuffer(2, frames, sr);
+    let audioBuf;
+    try {
+      audioBuf = ctx.createBuffer(2, frames, sr);
+    } catch (err) {
+      throw new Error(
+        `Browser Web Audio cannot play ${sr} Hz audio directly (${err && err.message ? err.message : err}).`
+      );
+    }
     const left = audioBuf.getChannelData(0);
     const right = audioBuf.getChannelData(1);
     let off = 8;
@@ -373,15 +407,28 @@
     return { auraBytes: signedBytes, info: updatedInfo, sigReport };
   }
 
+  async function pickUniqueBackupName(dirHandle, baseName) {
+    for (let i = 0; i < 100; i++) {
+      const candidate = i === 0 ? baseName : baseName.replace(/\.orig\./, `.orig.${i}.`);
+      try {
+        await dirHandle.getFileHandle(candidate, { create: false });
+      } catch (e) {
+        if (e && e.name === "NotFoundError") return candidate;
+        return candidate;
+      }
+    }
+    return `${baseName}.${Date.now()}`;
+  }
+
   /**
    * Desktop Chrome/Edge File System Access API helper:
    * Recursively scans a chosen folder for `.aura` files whose raw bytes are NOT yet genuine AURA
    * (i.e. renamed FLAC/WAV/MP3/M4A/OGG/etc.), converts them to real signed `.aura` containers,
-   * optionally saves a `.orig.<ext>` backup first, and overwrites the `.aura` file in place.
+   * optionally saves a non-clobbering `.orig.<ext>` backup first, and overwrites the `.aura` file in place.
    */
   async function scanAndConvertDirectory(dirHandle, opts = {}, onProgress = () => {}) {
     const stats = { scanned: 0, alreadyGenuine: 0, converted: 0, failed: 0, items: [] };
-    const maxDepth = opts.maxDepth || 3;
+    const maxDepth = opts.maxDepth ?? 3;
 
     async function walk(handle, prefix, depth) {
       if (depth > maxDepth) return;
@@ -416,15 +463,26 @@
           });
           if (opts.keepBackup) {
             const ext = s.format.toLowerCase().replace(/[^a-z0-9]/g, "") || "bin";
-            const bakName = name.replace(/\.aura$/i, "") + `.orig.${ext}`;
+            const rawBakName = name.replace(/\.aura$/i, "") + `.orig.${ext}`;
+            const bakName = await pickUniqueBackupName(handle, rawBakName);
             const bakHandle = await handle.getFileHandle(bakName, { create: true });
             const bw = await bakHandle.createWritable();
-            await bw.write(bytes);
-            await bw.close();
+            try {
+              await bw.write(bytes);
+              await bw.close();
+            } catch (writeErr) {
+              await bw.abort().catch(() => {});
+              throw writeErr;
+            }
           }
           const writable = await entry.createWritable();
-          await writable.write(res.auraBytes);
-          await writable.close();
+          try {
+            await writable.write(res.auraBytes);
+            await writable.close();
+          } catch (writeErr) {
+            await writable.abort().catch(() => {});
+            throw writeErr;
+          }
           stats.converted++;
           stats.items.push({
             path: relPath,
@@ -468,7 +526,12 @@
     const out = [];
     for (const [k, v] of Object.entries(info.tags)) {
       const kl = k.toLowerCase();
-      if (kl === "lyrics" || kl === "unsyncedlyrics" || kl.startsWith("lyrics:")) {
+      if (
+        kl === "lyrics" ||
+        kl === "unsyncedlyrics" ||
+        kl === "unsynced lyrics" ||
+        kl.startsWith("lyrics:")
+      ) {
         out.push({ key: k, text: String(v) });
       }
     }
@@ -487,7 +550,8 @@
     }
     if (Array.isArray(info.lyrics) && info.lyrics.length) {
       parts.push(`${info.lyrics.length} synced lyric line${info.lyrics.length === 1 ? "" : "s"}`);
-    } else if (unsyncedLyrics.length) {
+    }
+    if (unsyncedLyrics.length) {
       parts.push(`${unsyncedLyrics.length} lyric tag${unsyncedLyrics.length === 1 ? "" : "s"}`);
     }
     if (rawCount > 0) {
@@ -508,7 +572,7 @@
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
 
   root.AuraEngine = {

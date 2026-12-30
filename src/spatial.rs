@@ -182,10 +182,29 @@ fn dir_vec(az_deg: f64, el_deg: f64) -> [f64; 3] {
 fn compute_speaker_gains(target: RenderTarget, pose: ObjectPose) -> Vec<f64> {
     let dirs = speaker_directions(target);
     let mut gains = vec![0.0f64; dirs.len()];
-    let obj = dir_vec(pose.azimuth_deg, pose.elevation_deg);
+    let obj = if target == RenderTarget::Stereo {
+        let raw = dir_vec(pose.azimuth_deg, pose.elevation_deg);
+        if raw[1] < 0.0 {
+            [raw[0], -raw[1], raw[2]]
+        } else {
+            raw
+        }
+    } else {
+        dir_vec(pose.azimuth_deg, pose.elevation_deg)
+    };
+    let rear_atten = if target == RenderTarget::Stereo {
+        let raw = dir_vec(pose.azimuth_deg, pose.elevation_deg);
+        if raw[1] < 0.0 {
+            lerp(1.0, 0.78, (-raw[1]).clamp(0.0, 1.0))
+        } else {
+            1.0
+        }
+    } else {
+        1.0
+    };
     let sharpness = lerp(6.5, 1.2, pose.spread.clamp(0.0, 1.0));
     let dist_atten = 1.0 / (0.6 + 0.4 * pose.distance_m.max(0.5));
-    let total_gain = pose.gain * dist_atten;
+    let total_gain = pose.gain * dist_atten * rear_atten;
 
     let mut energy = 0.0f64;
     for (i, &(saz, sel)) in dirs.iter().enumerate() {
@@ -198,6 +217,16 @@ fn compute_speaker_gains(target: RenderTarget, pose: ObjectPose) -> Vec<f64> {
         let w = dot.powf(sharpness);
         gains[i] = w;
         energy += w * w;
+    }
+    if energy <= 1e-12 {
+        // Diffuse fallback for nadir (-90 deg elevation) on horizontal/height speaker rigs.
+        for (i, g) in gains.iter_mut().enumerate() {
+            if matches!(target, RenderTarget::Surround51 | RenderTarget::Atmos714) && i == 3 {
+                continue;
+            }
+            *g = 1.0;
+            energy += 1.0;
+        }
     }
     if energy > 1e-12 {
         let norm = total_gain / energy.sqrt();
@@ -305,7 +334,7 @@ fn rotate_pose_for_listener(mut pose: ObjectPose, yaw: f64, pitch: f64, roll: f6
     let (mut x, mut y, mut z) = (el.cos() * az.sin(), el.cos() * az.cos(), el.sin());
 
     // Inverse yaw around Z (head turns right => objects shift left)
-    let yr = -yaw * PI / 180.0;
+    let yr = yaw * PI / 180.0;
     let (cy, sy) = (yr.cos(), yr.sin());
     let nx = x * cy - y * sy;
     let ny = x * sy + y * cy;
@@ -388,6 +417,9 @@ fn apply_drc_profile_stateful(
     if profile.ratio <= 1.001 && profile.makeup_db.abs() < 0.01 {
         return; // Bit-transparent Reference profile!
     }
+    if !env.is_finite() || *env < 0.0 {
+        *env = 0.0;
+    }
     let frames = channels[0].len();
     let chs = channels.len();
     let sr = sample_rate as f64;
@@ -401,13 +433,17 @@ fn apply_drc_profile_stateful(
     for i in 0..frames {
         let mut peak = 0.0f64;
         for ch in channels.iter().take(chs) {
-            let a = ch[i].abs();
-            if a > peak {
-                peak = a;
+            let s = ch[i];
+            if s.is_finite() {
+                let a = s.abs();
+                if a > peak {
+                    peak = a;
+                }
             }
         }
         let coeff = if peak > *env { attack } else { release };
-        *env = coeff * *env + (1.0 - coeff) * peak;
+        let next_env = coeff * *env + (1.0 - coeff) * peak;
+        *env = if next_env.is_finite() { next_env } else { 0.0 };
 
         let db = 20.0 * (env.max(1e-9)).log10();
         let gr_db = if knee > 0.0 && (db - thresh) > -knee * 0.5 && (db - thresh) < knee * 0.5 {
@@ -419,8 +455,13 @@ fn apply_drc_profile_stateful(
             0.0
         };
         let gain = 10.0f64.powf(gr_db / 20.0) * makeup;
+        let safe_gain = if gain.is_finite() { gain } else { 1.0 };
         for ch in channels.iter_mut().take(chs) {
-            ch[i] *= gain;
+            if !ch[i].is_finite() {
+                ch[i] = 0.0;
+            } else {
+                ch[i] *= safe_gain;
+            }
         }
     }
 }
@@ -460,10 +501,19 @@ const HOA_VIRTUAL_DOME: [(f64, f64); 14] = [
     (0.0, -45.0),
 ];
 
+const MAX_RENDER_SAMPLE_RATE: u32 = 1_536_000;
+const MAX_RENDER_MIX_BYTES: u64 = if cfg!(target_arch = "wasm32") {
+    128 * 1024 * 1024
+} else {
+    1024 * 1024 * 1024
+};
+
 fn validate_render_inputs(doc: &AuraDocument, opts: &RenderOptions) -> Result<(), String> {
     let sr = doc.header.sample_rate;
-    if sr == 0 {
-        return Err("cannot render document with sample_rate == 0".into());
+    if sr == 0 || sr > MAX_RENDER_SAMPLE_RATE {
+        return Err(format!(
+            "cannot render document with sample_rate {sr} (must be 1..={MAX_RENDER_SAMPLE_RATE} Hz)"
+        ));
     }
     if opts.target == RenderTarget::Binaural && opts.use_fft_hrtf {
         if let Some(ref b) = opts.hrtf_bank {
@@ -485,8 +535,18 @@ fn validate_render_inputs(doc: &AuraDocument, opts: &RenderOptions) -> Result<()
 pub fn render_document(doc: &AuraDocument, opts: &RenderOptions) -> Result<AudioBuffer, String> {
     validate_render_inputs(doc, opts)?;
     let sr = doc.header.sample_rate;
-    let frames = doc.header.total_frames as usize;
     let out_ch = opts.target.channels();
+    let mix_bytes = doc
+        .header
+        .total_frames
+        .checked_mul(out_ch as u64)
+        .and_then(|v| v.checked_mul(8))
+        .ok_or("render mix buffer size overflow")?;
+    if mix_bytes > MAX_RENDER_MIX_BYTES {
+        return Err("render mix buffer exceeds resource limit".into());
+    }
+    let frames = usize::try_from(doc.header.total_frames)
+        .map_err(|_| "render frame count overflows usize")?;
     let mut mix = vec![vec![0.0f64; frames]; out_ch];
 
     // Map track_id -> stem metadata
@@ -611,6 +671,17 @@ pub fn render_document(doc: &AuraDocument, opts: &RenderOptions) -> Result<Audio
                         RenderTarget::Atmos714
                     });
                     for (c, &(az, el)) in src_dirs.iter().enumerate().take(src_ch) {
+                        if c == 3 {
+                            if matches!(
+                                opts.target,
+                                RenderTarget::Surround51 | RenderTarget::Atmos714
+                            ) {
+                                for (i, sample) in mix[3].iter_mut().enumerate().take(n) {
+                                    *sample += buf.sample_as_f64(3, i) * g;
+                                }
+                            }
+                            continue;
+                        }
                         let pgains = compute_speaker_gains(
                             opts.target,
                             ObjectPose {
@@ -1170,6 +1241,17 @@ where
                             RenderTarget::Atmos714
                         });
                         for (c, &(az, el)) in src_dirs.iter().enumerate().take(src_ch) {
+                            if c == 3 {
+                                if matches!(
+                                    opts.target,
+                                    RenderTarget::Surround51 | RenderTarget::Atmos714
+                                ) {
+                                    for (i, sample) in block[3].iter_mut().enumerate().take(n) {
+                                        *sample += buf.sample_as_f64(3, pos + i) * g;
+                                    }
+                                }
+                                continue;
+                            }
                             let pgains = compute_speaker_gains(
                                 opts.target,
                                 ObjectPose {

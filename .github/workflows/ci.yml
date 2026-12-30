@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -30,36 +37,42 @@ jobs:
 
       - name: Check formatting
         if: matrix.os == 'ubuntu-latest'
-        run: cargo fmt --check
+        run: |
+          cargo fmt --check
+          cargo fmt --check --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
 
       - name: Run Clippy
         if: matrix.os == 'ubuntu-latest'
-        run: cargo clippy --all-targets -- -D warnings
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --all-targets --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml -- -D warnings
 
       - name: Run unit & integration tests (release)
-        run: cargo test --release
+        run: cargo test --locked --release
 
       - name: Build zero-dependency WASM decoder
-        run: cargo rustc --lib --target wasm32-unknown-unknown --release --crate-type cdylib
+        run: |
+          cargo rustc --lib --locked --target wasm32-unknown-unknown --release --crate-type cdylib
+          python3 -c 'import os; p="target/wasm32-unknown-unknown/release/aura.wasm"; b=open(p,"rb").read(4); assert b==b"\x00asm" and os.path.getsize(p)>100000, (b, os.path.getsize(p))'
 
       - name: Verify v1.0 & v1.1 spatial demos, streaming verify & seek integrity
         run: |
-          cargo run --release -- verify examples/orbital_horizon_3d.aura
-          cargo run --release -- verify examples/orbital_horizon_3d.aura --stream
-          cargo run --release -- verify docs/orbital_horizon_fec.aura --stream
-          cargo run --release -- seek-test examples/orbital_horizon_3d.aura 95000 60000
+          cargo run --locked --release -- verify examples/orbital_horizon_3d.aura
+          cargo run --locked --release -- verify examples/orbital_horizon_3d.aura --stream
+          cargo run --locked --release -- verify docs/orbital_horizon_fec.aura --stream
+          cargo run --locked --release -- seek-test examples/orbital_horizon_3d.aura 95000 60000
 
       - name: Benchmark smoke test vs FLAC & WavPack (Linux)
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq flac wavpack
-          cargo run --release -- bench --duration 2 --level default --block-size 4096
+          cargo run --locked --release -- bench --duration 2 --level default --block-size 4096
 
       - name: Build & test macOS 15 MediaExtension static library (libaura_c.a)
         if: matrix.os == 'macos-latest'
         run: |
-          cargo test --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
-          cargo build --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
+          cargo test --locked --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
+          cargo build --locked --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
 
       - name: Type-check Swift MediaExtension Format Reader (macOS 15)
         if: matrix.os == 'macos-latest'

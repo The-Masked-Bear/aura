@@ -5,10 +5,12 @@ use aura::format::{AudioBuffer, SampleFormat};
 use aura::spatial::{render_document, RenderOptions, RenderTarget};
 use aura::wav::parse_wav;
 use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 use std::slice;
 
 const MAX_INPUT_BYTES: usize = 512 * 1024 * 1024;
+const MAX_PCM_OUT_BYTES: usize = 1024 * 1024 * 1024;
 
 pub struct AuraHandle {
     sample_rate: u32,
@@ -34,10 +36,34 @@ unsafe fn write_err(err_buf: *mut u8, err_cap: usize, msg: &str) {
     if err_buf.is_null() || err_cap == 0 {
         return;
     }
-    let bytes = msg.as_bytes();
-    let n = bytes.len().min(err_cap - 1);
-    ptr::copy_nonoverlapping(bytes.as_ptr(), err_buf, n);
+    let mut n = msg.len().min(err_cap - 1);
+    while n > 0 && !msg.is_char_boundary(n) {
+        n -= 1;
+    }
+    ptr::copy_nonoverlapping(msg.as_bytes().as_ptr(), err_buf, n);
     *err_buf.add(n) = 0;
+}
+
+fn has_dsd1_chunk(bytes: &[u8]) -> bool {
+    let mut pos = 8usize;
+    while pos + 12 <= bytes.len() {
+        let id = &bytes[pos..pos + 4];
+        let Ok(len_bytes) = bytes[pos + 4..pos + 12].try_into() else {
+            break;
+        };
+        let len_u64 = u64::from_le_bytes(len_bytes);
+        if id == b"DSD1" {
+            return true;
+        }
+        let Ok(len) = usize::try_from(len_u64) else {
+            break;
+        };
+        match pos.checked_add(12).and_then(|p| p.checked_add(len)) {
+            Some(next) if next <= bytes.len() => pos = next,
+            _ => break,
+        }
+    }
+    false
 }
 
 fn pack_buffer(buf: &AudioBuffer) -> Result<AuraHandle, String> {
@@ -54,7 +80,14 @@ fn pack_buffer(buf: &AudioBuffer) -> Result<AuraHandle, String> {
         SampleFormat::Float64 => (32u16, 1u32),
     };
     let bps = (bits / 8) as usize;
-    let mut out = Vec::with_capacity(frames * ch * bps);
+    let total_bytes = frames
+        .checked_mul(ch)
+        .and_then(|v| v.checked_mul(bps))
+        .ok_or_else(|| "decoded PCM buffer size overflows usize".to_string())?;
+    if total_bytes > MAX_PCM_OUT_BYTES {
+        return Err("decoded PCM exceeds 1 GiB limit".into());
+    }
+    let mut out = Vec::with_capacity(total_bytes);
     for i in 0..frames {
         for c in 0..ch {
             let s = buf.channels[c][i];
@@ -88,6 +121,9 @@ fn decode_any(bytes: &[u8]) -> Result<AuraHandle, String> {
         return Err("input exceeds 512 MiB limit".into());
     }
     if bytes.len() >= 8 && &bytes[0..8] == b"AURA\x00\x01\x00\x00" {
+        if has_dsd1_chunk(bytes) {
+            return Err("DSD1 1-bit audio is not supported by libaura_c; use `aura info` or `aura dsd-decode`".into());
+        }
         let (doc, _) = decode_aura(bytes)?;
         let buf = if doc.objects.is_empty() && doc.tracks_audio.len() == 1 {
             doc.tracks_audio
@@ -135,11 +171,22 @@ pub unsafe extern "C" fn aura_c_open(
         write_err(err_buf, err_cap, "empty input buffer");
         return ptr::null_mut();
     }
-    let bytes = slice::from_raw_parts(data, len);
-    match decode_any(bytes) {
-        Ok(h) => Box::into_raw(Box::new(h)),
-        Err(e) => {
+    if len > MAX_INPUT_BYTES {
+        write_err(err_buf, err_cap, "input exceeds 512 MiB limit");
+        return ptr::null_mut();
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let bytes = slice::from_raw_parts(data, len);
+        decode_any(bytes)
+    }));
+    match res {
+        Ok(Ok(h)) => Box::into_raw(Box::new(h)),
+        Ok(Err(e)) => {
             write_err(err_buf, err_cap, &e);
+            ptr::null_mut()
+        }
+        Err(_) => {
+            write_err(err_buf, err_cap, "internal panic while decoding input");
             ptr::null_mut()
         }
     }
@@ -148,28 +195,28 @@ pub unsafe extern "C" fn aura_c_open(
 /// # Safety
 /// `handle` and `out_info` must be valid pointers or null.
 #[no_mangle]
-pub unsafe extern "C" fn aura_c_info(
-    handle: *const AuraHandle,
-    out_info: *mut AuraCInfo,
-) -> i32 {
+pub unsafe extern "C" fn aura_c_info(handle: *const AuraHandle, out_info: *mut AuraCInfo) -> i32 {
     if handle.is_null() || out_info.is_null() {
         return -1;
     }
-    let h = &*handle;
-    let dur = if h.sample_rate > 0 {
-        h.total_frames as f64 / h.sample_rate as f64
-    } else {
-        0.0
-    };
-    *out_info = AuraCInfo {
-        sample_rate: h.sample_rate,
-        channels: h.channels,
-        bits_per_sample: h.bits_per_sample,
-        is_float: h.is_float,
-        total_frames: h.total_frames,
-        duration_sec: dur,
-    };
-    0
+    catch_unwind(AssertUnwindSafe(|| {
+        let h = &*handle;
+        let dur = if h.sample_rate > 0 {
+            h.total_frames as f64 / h.sample_rate as f64
+        } else {
+            0.0
+        };
+        *out_info = AuraCInfo {
+            sample_rate: h.sample_rate,
+            channels: h.channels,
+            bits_per_sample: h.bits_per_sample,
+            is_float: h.is_float,
+            total_frames: h.total_frames,
+            duration_sec: dur,
+        };
+        0
+    }))
+    .unwrap_or(-1)
 }
 
 /// # Safety
@@ -185,20 +232,38 @@ pub unsafe extern "C" fn aura_c_read_pcm(
     if handle.is_null() || out_buf.is_null() {
         return -1;
     }
-    let h = &*handle;
-    if start_frame >= h.total_frames {
-        return 0;
-    }
-    let fb = h.channels as usize * (h.bits_per_sample as usize / 8);
-    if fb == 0 {
-        return -1;
-    }
-    let cap_frames = (out_buf_bytes / fb) as u64;
-    let take = (h.total_frames - start_frame).min(max_frames).min(cap_frames);
-    let byte_off = start_frame as usize * fb;
-    let byte_len = take as usize * fb;
-    ptr::copy_nonoverlapping(h.interleaved.as_ptr().add(byte_off), out_buf, byte_len);
-    take as i64
+    catch_unwind(AssertUnwindSafe(|| {
+        let h = &*handle;
+        if start_frame >= h.total_frames || max_frames == 0 {
+            return 0;
+        }
+        let fb = (h.channels as usize).saturating_mul((h.bits_per_sample / 8) as usize);
+        if fb == 0 || out_buf_bytes < fb {
+            return -1;
+        }
+        let cap_frames = (out_buf_bytes / fb) as u64;
+        let take = (h.total_frames - start_frame)
+            .min(max_frames)
+            .min(cap_frames);
+        let Some(byte_off) = usize::try_from(start_frame)
+            .ok()
+            .and_then(|s| s.checked_mul(fb))
+        else {
+            return -1;
+        };
+        let Some(byte_len) = usize::try_from(take).ok().and_then(|t| t.checked_mul(fb)) else {
+            return -1;
+        };
+        let Some(end) = byte_off.checked_add(byte_len) else {
+            return -1;
+        };
+        if end > h.interleaved.len() {
+            return -1;
+        }
+        ptr::copy_nonoverlapping(h.interleaved.as_ptr().add(byte_off), out_buf, byte_len);
+        take as i64
+    }))
+    .unwrap_or(-1)
 }
 
 /// # Safety
@@ -206,15 +271,17 @@ pub unsafe extern "C" fn aura_c_read_pcm(
 #[no_mangle]
 pub unsafe extern "C" fn aura_c_close(handle: *mut AuraHandle) {
     if !handle.is_null() {
-        drop(Box::from_raw(handle));
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            drop(Box::from_raw(handle));
+        }));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aura::container::{encode_aura, AuraDocument};
     use aura::codec::CompressionLevel;
+    use aura::container::{encode_aura, AuraDocument};
     use aura::format::ChannelLayout;
 
     #[test]
@@ -222,7 +289,12 @@ mod tests {
         let frames = 1024usize;
         let l: Vec<i64> = (0..frames).map(|i| ((i * 37) % 1000) as i64).collect();
         let r: Vec<i64> = (0..frames).map(|i| -(((i * 19) % 1000) as i64)).collect();
-        let buf = AudioBuffer::new(48_000, SampleFormat::Int16, ChannelLayout::Stereo, vec![l, r]);
+        let buf = AudioBuffer::new(
+            48_000,
+            SampleFormat::Int16,
+            ChannelLayout::Stereo,
+            vec![l, r],
+        );
         let mut doc = AuraDocument::from_single_buffer(buf, 512);
         let bytes = encode_aura(&mut doc, CompressionLevel::Default).unwrap();
 

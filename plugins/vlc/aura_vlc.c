@@ -77,23 +77,36 @@ static uint32_t channel_mask_for(uint16_t channels)
         case 5: return AOUT_CHANS_5_0;
         case 6: return AOUT_CHANS_5_1;
         case 8: return AOUT_CHANS_7_1;
-        default: return AOUT_CHANS_2_0;
+        default: return 0;
     }
+}
+
+static uint64_t muldiv_u64_sat(uint64_t a, uint64_t b, uint64_t d, uint64_t cap)
+{
+    if (d == 0 || a == 0 || b == 0)
+        return 0;
+    uint64_t q = a / d;
+    uint64_t r = a % d;
+    if (q > cap / b)
+        return cap;
+    uint64_t hi = q * b;
+    /* r < d; avoid overflow when r * b fits or split via scaling. */
+    uint64_t lo = (r <= UINT64_MAX / b) ? ((r * b) / d) : (uint64_t)(((double)r * (double)b) / (double)d);
+    if (lo > cap - hi)
+        return cap;
+    return hi + lo;
 }
 
 static mtime_t frames_to_ticks(uint64_t frames, uint32_t sample_rate)
 {
-    if (sample_rate == 0)
-        return 0;
-    return (mtime_t)(((__uint128_t)frames * (__uint128_t)CLOCK_FREQ) / (__uint128_t)sample_rate);
+    return (mtime_t)muldiv_u64_sat(frames, (uint64_t)CLOCK_FREQ, (uint64_t)sample_rate, (uint64_t)INT64_MAX);
 }
 
 static uint64_t ticks_to_frames(mtime_t ticks, uint32_t sample_rate, uint64_t total_frames)
 {
     if (ticks <= 0 || sample_rate == 0)
         return 0;
-    __uint128_t f = ((__uint128_t)(uint64_t)ticks * (__uint128_t)sample_rate) / (__uint128_t)CLOCK_FREQ;
-    return f > total_frames ? total_frames : (uint64_t)f;
+    return muldiv_u64_sat((uint64_t)ticks, (uint64_t)sample_rate, (uint64_t)CLOCK_FREQ, total_frames);
 }
 
 static int Open(vlc_object_t *obj)
@@ -166,13 +179,13 @@ static int Open(vlc_object_t *obj)
         return VLC_EGENERIC;
     }
 
-    if (info.is_float) {
+    if (info.is_float && info.bits_per_sample == 32) {
         codec = VLC_CODEC_F32L;
-    } else if (info.bits_per_sample == 16) {
+    } else if (!info.is_float && info.bits_per_sample == 16) {
         codec = VLC_CODEC_S16L;
-    } else if (info.bits_per_sample == 24) {
+    } else if (!info.is_float && info.bits_per_sample == 24) {
         codec = VLC_CODEC_S24L;
-    } else if (info.bits_per_sample == 32) {
+    } else if (!info.is_float && info.bits_per_sample == 32) {
         codec = VLC_CODEC_S32L;
     } else {
         aura_c_close(handle);
@@ -196,7 +209,8 @@ static int Open(vlc_object_t *obj)
     fmt.audio.i_bitspersample = info.bits_per_sample;
     fmt.audio.i_blockalign = sys->frame_bytes;
     fmt.audio.i_physical_channels = channel_mask_for(info.channels);
-    fmt.i_bitrate = (int)((uint64_t)info.sample_rate * sys->frame_bytes * 8U);
+    uint64_t bitrate = (uint64_t)info.sample_rate * (uint64_t)sys->frame_bytes * UINT64_C(8);
+    fmt.i_bitrate = bitrate > (uint64_t)INT_MAX ? INT_MAX : (int)bitrate;
 
     sys->es = es_out_Add(demux->out, &fmt);
     es_format_Clean(&fmt);
@@ -302,9 +316,13 @@ static int Control(demux_t *demux, int query, va_list args)
 
         case DEMUX_SET_POSITION: {
             double pos = va_arg(args, double);
-            if (pos < 0.0) pos = 0.0;
-            if (pos > 1.0) pos = 1.0;
-            sys->cursor_frame = (uint64_t)(pos * (double)sys->info.total_frames);
+            if (!(pos >= 0.0)) pos = 0.0;
+            if (pos >= 1.0) {
+                sys->cursor_frame = sys->info.total_frames;
+            } else {
+                uint64_t f = (uint64_t)(pos * (double)sys->info.total_frames);
+                sys->cursor_frame = f > sys->info.total_frames ? sys->info.total_frames : f;
+            }
             es_out_Control(demux->out, ES_OUT_RESET_PCR);
             return VLC_SUCCESS;
         }

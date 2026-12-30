@@ -150,6 +150,7 @@ struct BinRangeDec<'a> {
     data: &'a [u8],
     byte_pos: usize,
     bit_pos: u8,
+    overrun_bits: usize,
     low: u64,
     high: u64,
     code: u64,
@@ -157,8 +158,14 @@ struct BinRangeDec<'a> {
 
 impl<'a> BinRangeDec<'a> {
     #[inline]
-    fn next_bit(data: &[u8], byte_pos: &mut usize, bit_pos: &mut u8) -> u64 {
+    fn next_bit(
+        data: &[u8],
+        byte_pos: &mut usize,
+        bit_pos: &mut u8,
+        overrun_bits: &mut usize,
+    ) -> u64 {
         if *byte_pos >= data.len() {
+            *overrun_bits = overrun_bits.saturating_add(1);
             return 0;
         }
         let b = ((data[*byte_pos] >> (7 - *bit_pos)) & 1) as u64;
@@ -173,14 +180,17 @@ impl<'a> BinRangeDec<'a> {
     fn new(data: &'a [u8]) -> Self {
         let mut byte_pos = 0usize;
         let mut bit_pos = 0u8;
+        let mut overrun_bits = 0usize;
         let mut code = 0u64;
         for _ in 0..32 {
-            code = (code << 1) | Self::next_bit(data, &mut byte_pos, &mut bit_pos);
+            code =
+                (code << 1) | Self::next_bit(data, &mut byte_pos, &mut bit_pos, &mut overrun_bits);
         }
         Self {
             data,
             byte_pos,
             bit_pos,
+            overrun_bits,
             low: 0,
             high: AC_MAX,
             code,
@@ -188,7 +198,7 @@ impl<'a> BinRangeDec<'a> {
     }
 
     #[inline]
-    fn decode_bit(&mut self, prob_zero: u16) -> u8 {
+    fn decode_bit(&mut self, prob_zero: u16) -> Result<u8, &'static str> {
         let p = prob_zero.clamp(16, 4080) as u64;
         let range = self.high - self.low + 1;
         let split = self.low + ((range * p) >> 12);
@@ -215,10 +225,20 @@ impl<'a> BinRangeDec<'a> {
             }
             self.low <<= 1;
             self.high = (self.high << 1) | 1;
-            let nb = Self::next_bit(self.data, &mut self.byte_pos, &mut self.bit_pos);
+            let nb = Self::next_bit(
+                self.data,
+                &mut self.byte_pos,
+                &mut self.bit_pos,
+                &mut self.overrun_bits,
+            );
+            // BinRangeEnc::finish writes 32 flush bits; allow modest trailing zero padding (<= 128 bits)
+            // while cutting off crafted truncated payloads immediately instead of zero-filling hundreds of MiB.
+            if self.overrun_bits > 128 {
+                return Err("truncated DSD1 arithmetic bitstream");
+            }
             self.code = ((self.code << 1) | nb) & AC_MAX;
         }
-        bit
+        Ok(bit)
     }
 }
 
@@ -241,7 +261,12 @@ fn encode_o10(bytes: &[u8]) -> Vec<u8> {
     enc.finish()
 }
 
-fn decode_o10(data: &[u8], byte_len: usize) -> Vec<u8> {
+fn decode_o10(data: &[u8], byte_len: usize) -> Result<Vec<u8>, &'static str> {
+    // Reject absurd expansion ratios before allocating large output buffers.
+    // Even pure all-zero DSD compresses to ~1 bit per ~100 bits via adaptive p=4080/4096 (~1:256 max practical).
+    if byte_len > 1024 && (data.len() as u64).saturating_mul(1024) < byte_len as u64 {
+        return Err("DSD1 arithmetic payload too small for declared output size");
+    }
     let mut probs = [2048u16; 1024];
     let mut dec = BinRangeDec::new(data);
     let mut ctx: usize = 0;
@@ -251,7 +276,7 @@ fn decode_o10(data: &[u8], byte_len: usize) -> Vec<u8> {
         let mut b = 0u8;
         for bit_idx in 0..8 {
             let p = probs[ctx];
-            let bit = dec.decode_bit(p);
+            let bit = dec.decode_bit(p)?;
             b |= bit << bit_idx;
             let target = if bit == 0 { 4096i32 } else { 0i32 };
             probs[ctx] = (p as i32 + ((target - p as i32) >> 5)).clamp(16, 4080) as u16;
@@ -259,7 +284,7 @@ fn decode_o10(data: &[u8], byte_len: usize) -> Vec<u8> {
         }
         *byte_slot = b;
     }
-    out
+    Ok(out)
 }
 
 /// Compress a `DsdBuffer` into a compact `DSD1` chunk payload with BLAKE3-256 verification.
@@ -401,7 +426,7 @@ pub fn decode_dsd_chunk(data: &[u8]) -> Result<DsdBuffer, &'static str> {
                 if end > data.len() {
                     return Err("truncated DSD1 arithmetic payload");
                 }
-                channels.push(decode_o10(&data[pos..end], ch_len));
+                channels.push(decode_o10(&data[pos..end], ch_len)?);
                 pos = end;
             }
             if mode == MODE_ARITH_O10_XOR {
@@ -522,54 +547,79 @@ pub fn read_dsf(path: &Path) -> Result<DsdBuffer, String> {
 
 /// Write a standard Sony `.dsf` file (4096-byte interleaved channel blocks, LSB-first).
 pub fn write_dsf(path: &Path, buf: &DsdBuffer) -> Result<(), String> {
+    use std::io::BufWriter;
     let ch_count = buf.num_channels();
+    if ch_count == 0 || ch_count > MAX_DSD_CHANNELS {
+        return Err("DSF channel count out of range".into());
+    }
     let block_size = 4096usize;
     let ch_bytes = buf.channels.first().map_or(0, Vec::len);
     let num_blocks = ch_bytes.div_ceil(block_size);
-    let sample_data_len = (num_blocks * ch_count * block_size) as u64;
-    let total_size = 28 + 52 + 12 + sample_data_len;
+    let sample_data_len = (num_blocks as u64)
+        .checked_mul(ch_count as u64)
+        .and_then(|v| v.checked_mul(block_size as u64))
+        .ok_or("DSF sample data size overflow")?;
+    let total_size = 92u64
+        .checked_add(sample_data_len)
+        .ok_or("DSF total file size overflow")?;
+    let channel_type: u32 = match ch_count {
+        1 => 1, // mono
+        2 => 2, // stereo
+        3 => 3, // 3 channels
+        4 => 4, // quad
+        5 => 6, // 5 channels
+        6 => 7, // 5.1 channels
+        _ => 2, // Sony DSF defines 1..=7; fall back cleanly for higher counts
+    };
 
-    let mut out = Vec::with_capacity(total_size as usize);
+    let f =
+        File::create(path).map_err(|e| format!("failed to create DSF {}: {e}", path.display()))?;
+    let mut w = BufWriter::with_capacity(64 * 1024, f);
+    let write_err = |e: std::io::Error| format!("failed to write DSF {}: {e}", path.display());
+
     // DSD chunk (28 bytes)
-    out.extend_from_slice(b"DSD ");
-    out.extend_from_slice(&28u64.to_le_bytes());
-    out.extend_from_slice(&total_size.to_le_bytes());
-    out.extend_from_slice(&0u64.to_le_bytes()); // no ID3v2 pointer
+    w.write_all(b"DSD ").map_err(write_err)?;
+    w.write_all(&28u64.to_le_bytes()).map_err(write_err)?;
+    w.write_all(&total_size.to_le_bytes()).map_err(write_err)?;
+    w.write_all(&0u64.to_le_bytes()).map_err(write_err)?; // no ID3v2 pointer
 
     // fmt chunk (52 bytes)
-    out.extend_from_slice(b"fmt ");
-    out.extend_from_slice(&52u64.to_le_bytes());
-    out.extend_from_slice(&1u32.to_le_bytes()); // format version
-    out.extend_from_slice(&0u32.to_le_bytes()); // DSD raw
-    out.extend_from_slice(&(if ch_count == 1 { 1u32 } else { 2u32 }).to_le_bytes());
-    out.extend_from_slice(&(ch_count as u32).to_le_bytes());
-    out.extend_from_slice(&buf.sample_rate.to_le_bytes());
-    out.extend_from_slice(&1u32.to_le_bytes()); // 1 bit per sample
-    out.extend_from_slice(&buf.total_bits.to_le_bytes());
-    out.extend_from_slice(&(block_size as u32).to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
+    w.write_all(b"fmt ").map_err(write_err)?;
+    w.write_all(&52u64.to_le_bytes()).map_err(write_err)?;
+    w.write_all(&1u32.to_le_bytes()).map_err(write_err)?; // format version
+    w.write_all(&0u32.to_le_bytes()).map_err(write_err)?; // DSD raw
+    w.write_all(&channel_type.to_le_bytes())
+        .map_err(write_err)?;
+    w.write_all(&(ch_count as u32).to_le_bytes())
+        .map_err(write_err)?;
+    w.write_all(&buf.sample_rate.to_le_bytes())
+        .map_err(write_err)?;
+    w.write_all(&1u32.to_le_bytes()).map_err(write_err)?; // 1 bit per sample
+    w.write_all(&buf.total_bits.to_le_bytes())
+        .map_err(write_err)?;
+    w.write_all(&(block_size as u32).to_le_bytes())
+        .map_err(write_err)?;
+    w.write_all(&0u32.to_le_bytes()).map_err(write_err)?;
 
     // data chunk (12 + payload)
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&(12 + sample_data_len).to_le_bytes());
+    w.write_all(b"data").map_err(write_err)?;
+    w.write_all(&(12 + sample_data_len).to_le_bytes())
+        .map_err(write_err)?;
+    let zeros = [0u8; 4096];
     for b in 0..num_blocks {
         let off = b * block_size;
         for ch in &buf.channels {
             let end = (off + block_size).min(ch.len());
             if off < ch.len() {
-                out.extend_from_slice(&ch[off..end]);
+                w.write_all(&ch[off..end]).map_err(write_err)?;
             }
             let pad = block_size - end.saturating_sub(off);
             if pad > 0 {
-                out.resize(out.len() + pad, 0);
+                w.write_all(&zeros[..pad]).map_err(write_err)?;
             }
         }
     }
-
-    File::create(path)
-        .map_err(|e| format!("failed to create DSF {}: {e}", path.display()))?
-        .write_all(&out)
-        .map_err(|e| format!("failed to write DSF {}: {e}", path.display()))
+    w.flush().map_err(write_err)
 }
 
 /// Generate a realistic 1-bit sigma-delta DSD64 test buffer (2nd-order noise-shaped sine).

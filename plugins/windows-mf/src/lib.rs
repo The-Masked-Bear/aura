@@ -8,6 +8,7 @@ pub mod decoder;
 mod win_impl {
     use crate::decoder::{decode_bytes_for_mf, DecodedStream, MAX_INPUT_BYTES};
     use std::ffi::c_void;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::ptr;
     use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
     use std::sync::{Arc, Mutex};
@@ -39,8 +40,9 @@ mod win_impl {
     use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl};
     use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
     use windows::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE,
-        KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
+        RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegOpenKeyExW,
+        RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE,
+        REG_SZ,
     };
     use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 
@@ -50,9 +52,40 @@ mod win_impl {
     const CLSID_STR: &str = "{8F4B9A2E-7D61-4C5A-B3E2-1F9A0C4D8E71}";
     const STREAM_ID: u32 = 1;
     const CHUNK_FRAMES: usize = 4096;
+    const CLASS_E_NOAGGREGATION: HRESULT = HRESULT(0x8004_0110_u32 as i32);
+    const MF_E_INVALIDREQUEST: HRESULT = HRESULT(0xC00D_36B2_u32 as i32);
+    const MF_E_UNSUPPORTED_TIME_FORMAT: HRESULT = HRESULT(0xC00D_36B8_u32 as i32);
+    const WIN32_ERROR_FILE_NOT_FOUND: u32 = 2;
 
     static DLL_MODULE: AtomicI64 = AtomicI64::new(0);
     static LOCK_COUNT: AtomicU32 = AtomicU32::new(0);
+
+    fn dec_lock_count() {
+        let mut cur = LOCK_COUNT.load(Ordering::SeqCst);
+        while let Err(next) = LOCK_COUNT.compare_exchange(
+            cur,
+            cur.saturating_sub(1),
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            cur = next;
+        }
+    }
+
+    struct DllLock;
+
+    impl DllLock {
+        fn new() -> Self {
+            LOCK_COUNT.fetch_add(1, Ordering::SeqCst);
+            Self
+        }
+    }
+
+    impl Drop for DllLock {
+        fn drop(&mut self) {
+            dec_lock_count();
+        }
+    }
 
     #[no_mangle]
     pub extern "system" fn DllMain(hinst: HINSTANCE, reason: u32, _reserved: *mut c_void) -> BOOL {
@@ -81,11 +114,17 @@ mod win_impl {
             return E_POINTER;
         }
         *ppv = ptr::null_mut();
-        if *rclsid != CLSID_AURA_BYTE_STREAM_HANDLER {
-            return CLASS_E_CLASSNOTAVAILABLE;
-        }
-        let factory: IClassFactory = AuraClassFactory.into();
-        factory.query(riid, ppv)
+        catch_unwind(AssertUnwindSafe(|| {
+            if *rclsid != CLSID_AURA_BYTE_STREAM_HANDLER {
+                return CLASS_E_CLASSNOTAVAILABLE;
+            }
+            let factory: IClassFactory = AuraClassFactory {
+                _lock: DllLock::new(),
+            }
+            .into();
+            factory.query(riid, ppv)
+        }))
+        .unwrap_or(E_FAIL)
     }
 
     fn wide_nul(s: &str) -> Vec<u16> {
@@ -151,12 +190,32 @@ mod win_impl {
         Ok(())
     }
 
+    unsafe fn reg_delete_value_if_exists(root: HKEY, subkey: &str, name: &str) -> Result<()> {
+        let sk = wide_nul(subkey);
+        let mut hkey = HKEY::default();
+        let st = RegOpenKeyExW(root, PCWSTR(sk.as_ptr()), 0, KEY_WRITE, &mut hkey);
+        if st.0 == WIN32_ERROR_FILE_NOT_FOUND {
+            return Ok(());
+        }
+        if st.is_err() {
+            return Err(Error::from(st));
+        }
+        let nm = wide_nul(name);
+        let dr = RegDeleteValueW(hkey, PCWSTR(nm.as_ptr()));
+        let _ = RegCloseKey(hkey);
+        if dr.0 == 0 || dr.0 == WIN32_ERROR_FILE_NOT_FOUND {
+            Ok(())
+        } else {
+            Err(Error::from(dr))
+        }
+    }
+
     unsafe fn current_dll_path() -> Result<String> {
         let raw = DLL_MODULE.load(Ordering::SeqCst) as isize as *mut c_void;
         let hinst = HINSTANCE(raw);
         let mut buf = vec![0u16; 1024];
         let len = GetModuleFileNameW(hinst, &mut buf) as usize;
-        if len == 0 {
+        if len == 0 || len >= buf.len() {
             return Err(Error::from_win32());
         }
         Ok(String::from_utf16_lossy(&buf[..len]))
@@ -164,81 +223,110 @@ mod win_impl {
 
     #[no_mangle]
     pub unsafe extern "system" fn DllRegisterServer() -> HRESULT {
-        let res = (|| -> Result<()> {
-            let dll = current_dll_path()?;
-            let clsid_key = format!("SOFTWARE\\Classes\\CLSID\\{CLSID_STR}");
-            reg_set_sz(
-                HKEY_LOCAL_MACHINE,
-                &clsid_key,
-                None,
-                "AURA Lossless Audio Byte Stream Handler",
-            )?;
-            reg_set_sz(
-                HKEY_LOCAL_MACHINE,
-                &format!("{clsid_key}\\InprocServer32"),
-                None,
-                &dll,
-            )?;
-            reg_set_sz(
-                HKEY_LOCAL_MACHINE,
-                &format!("{clsid_key}\\InprocServer32"),
-                Some("ThreadingModel"),
-                "Both",
-            )?;
-            reg_set_sz(
-                HKEY_LOCAL_MACHINE,
-                "SOFTWARE\\Microsoft\\Windows Media Foundation\\ByteStreamHandlers\\.aura",
-                Some(CLSID_STR),
-                "AURA Lossless Audio",
-            )?;
-            reg_set_sz(
-                HKEY_LOCAL_MACHINE,
-                "SOFTWARE\\Microsoft\\Windows Media Foundation\\ByteStreamHandlers\\audio/x-aura",
-                Some(CLSID_STR),
-                "AURA Lossless Audio",
-            )?;
-            reg_set_sz(
-                HKEY_LOCAL_MACHINE,
-                "SOFTWARE\\Classes\\.aura",
-                Some("Content Type"),
-                "audio/x-aura",
-            )?;
-            reg_set_sz(
-                HKEY_LOCAL_MACHINE,
-                "SOFTWARE\\Classes\\.aura",
-                Some("PerceivedType"),
-                "audio",
-            )?;
-            // Register .aura extension inside classic Windows Media Player Legacy.
-            let wmp_ext = "SOFTWARE\\Microsoft\\Multimedia\\WMPlayer\\Extensions\\.aura";
-            reg_set_dword(HKEY_LOCAL_MACHINE, wmp_ext, "Permissions", 15)?;
-            reg_set_dword(HKEY_LOCAL_MACHINE, wmp_ext, "Runtime", 7)?;
-            reg_set_sz(HKEY_LOCAL_MACHINE, wmp_ext, Some("PerceivedType"), "audio")?;
-            Ok(())
-        })();
-        match res {
-            Ok(()) => S_OK,
-            Err(e) => e.code(),
-        }
+        catch_unwind(AssertUnwindSafe(|| {
+            let res = (|| -> Result<()> {
+                let dll = current_dll_path()?;
+                let clsid_key = format!("SOFTWARE\\Classes\\CLSID\\{CLSID_STR}");
+                reg_set_sz(
+                    HKEY_LOCAL_MACHINE,
+                    &clsid_key,
+                    None,
+                    "AURA Lossless Audio Byte Stream Handler",
+                )?;
+                reg_set_sz(
+                    HKEY_LOCAL_MACHINE,
+                    &format!("{clsid_key}\\InprocServer32"),
+                    None,
+                    &dll,
+                )?;
+                reg_set_sz(
+                    HKEY_LOCAL_MACHINE,
+                    &format!("{clsid_key}\\InprocServer32"),
+                    Some("ThreadingModel"),
+                    "Both",
+                )?;
+                reg_set_sz(
+                    HKEY_LOCAL_MACHINE,
+                    "SOFTWARE\\Microsoft\\Windows Media Foundation\\ByteStreamHandlers\\.aura",
+                    Some(CLSID_STR),
+                    "AURA Lossless Audio",
+                )?;
+                reg_set_sz(
+                    HKEY_LOCAL_MACHINE,
+                    "SOFTWARE\\Microsoft\\Windows Media Foundation\\ByteStreamHandlers\\audio/x-aura",
+                    Some(CLSID_STR),
+                    "AURA Lossless Audio",
+                )?;
+                reg_set_sz(
+                    HKEY_LOCAL_MACHINE,
+                    "SOFTWARE\\Classes\\.aura",
+                    Some("Content Type"),
+                    "audio/x-aura",
+                )?;
+                reg_set_sz(
+                    HKEY_LOCAL_MACHINE,
+                    "SOFTWARE\\Classes\\.aura",
+                    Some("PerceivedType"),
+                    "audio",
+                )?;
+                // Register .aura extension inside classic Windows Media Player Legacy.
+                let wmp_ext = "SOFTWARE\\Microsoft\\Multimedia\\WMPlayer\\Extensions\\.aura";
+                reg_set_dword(HKEY_LOCAL_MACHINE, wmp_ext, "Permissions", 15)?;
+                reg_set_dword(HKEY_LOCAL_MACHINE, wmp_ext, "Runtime", 7)?;
+                reg_set_sz(HKEY_LOCAL_MACHINE, wmp_ext, Some("PerceivedType"), "audio")?;
+                Ok(())
+            })();
+            match res {
+                Ok(()) => S_OK,
+                Err(e) => e.code(),
+            }
+        }))
+        .unwrap_or(E_FAIL)
     }
 
     #[no_mangle]
     pub unsafe extern "system" fn DllUnregisterServer() -> HRESULT {
-        for key in [
-            format!("SOFTWARE\\Classes\\CLSID\\{CLSID_STR}"),
-            "SOFTWARE\\Microsoft\\Windows Media Foundation\\ByteStreamHandlers\\.aura".to_string(),
-            "SOFTWARE\\Microsoft\\Windows Media Foundation\\ByteStreamHandlers\\audio/x-aura"
-                .to_string(),
-            "SOFTWARE\\Microsoft\\Multimedia\\WMPlayer\\Extensions\\.aura".to_string(),
-        ] {
-            let w = wide_nul(&key);
-            let _ = RegDeleteTreeW(HKEY_LOCAL_MACHINE, PCWSTR(w.as_ptr()));
-        }
-        S_OK
+        catch_unwind(AssertUnwindSafe(|| {
+            let res = (|| -> Result<()> {
+                reg_delete_value_if_exists(
+                    HKEY_LOCAL_MACHINE,
+                    "SOFTWARE\\Microsoft\\Windows Media Foundation\\ByteStreamHandlers\\.aura",
+                    CLSID_STR,
+                )?;
+                reg_delete_value_if_exists(
+                    HKEY_LOCAL_MACHINE,
+                    "SOFTWARE\\Microsoft\\Windows Media Foundation\\ByteStreamHandlers\\audio/x-aura",
+                    CLSID_STR,
+                )?;
+                reg_delete_value_if_exists(
+                    HKEY_LOCAL_MACHINE,
+                    "SOFTWARE\\Classes\\.aura\\OpenWithProgids",
+                    "AURA.AudioFile",
+                )?;
+                for key in [
+                    format!("SOFTWARE\\Classes\\CLSID\\{CLSID_STR}"),
+                    "SOFTWARE\\Microsoft\\Multimedia\\WMPlayer\\Extensions\\.aura".to_string(),
+                ] {
+                    let w = wide_nul(&key);
+                    let st = RegDeleteTreeW(HKEY_LOCAL_MACHINE, PCWSTR(w.as_ptr()));
+                    if st.0 != 0 && st.0 != WIN32_ERROR_FILE_NOT_FOUND {
+                        return Err(Error::from(st));
+                    }
+                }
+                Ok(())
+            })();
+            match res {
+                Ok(()) => S_OK,
+                Err(e) => e.code(),
+            }
+        }))
+        .unwrap_or(E_FAIL)
     }
 
     #[implement(IClassFactory)]
-    struct AuraClassFactory;
+    struct AuraClassFactory {
+        _lock: DllLock,
+    }
 
     impl IClassFactory_Impl for AuraClassFactory_Impl {
         fn CreateInstance(
@@ -247,13 +335,19 @@ mod win_impl {
             riid: *const GUID,
             ppvobject: *mut *mut c_void,
         ) -> Result<()> {
-            if punkouter.is_some() {
-                return Err(Error::from(E_FAIL));
-            }
-            if riid.is_null() || ppvobject.is_null() {
+            if ppvobject.is_null() || riid.is_null() {
                 return Err(Error::from(E_POINTER));
             }
-            let handler: IMFByteStreamHandler = AuraByteStreamHandler.into();
+            unsafe {
+                *ppvobject = ptr::null_mut();
+            }
+            if punkouter.is_some() {
+                return Err(Error::from(CLASS_E_NOAGGREGATION));
+            }
+            let handler: IMFByteStreamHandler = AuraByteStreamHandler {
+                _lock: DllLock::new(),
+            }
+            .into();
             unsafe { handler.query(riid, ppvobject).ok() }
         }
 
@@ -261,21 +355,14 @@ mod win_impl {
             if flock.as_bool() {
                 LOCK_COUNT.fetch_add(1, Ordering::SeqCst);
             } else {
-                let mut cur = LOCK_COUNT.load(Ordering::SeqCst);
-                while let Err(next) = LOCK_COUNT.compare_exchange(
-                    cur,
-                    cur.saturating_sub(1),
-                    Ordering::SeqCst,
-                    Ordering::SeqCst,
-                ) {
-                    cur = next;
-                }
+                dec_lock_count();
             }
             Ok(())
         }
     }
 
     unsafe fn read_all_bytes(stream: &IMFByteStream) -> Result<Vec<u8>> {
+        stream.SetCurrentPosition(0)?;
         let mut out = Vec::new();
         let mut tmp = vec![0u8; 64 * 1024];
         loop {
@@ -293,7 +380,9 @@ mod win_impl {
     }
 
     #[implement(IMFByteStreamHandler)]
-    struct AuraByteStreamHandler;
+    struct AuraByteStreamHandler {
+        _lock: DllLock,
+    }
 
     impl IMFByteStreamHandler_Impl for AuraByteStreamHandler_Impl {
         fn BeginCreateObject(
@@ -313,15 +402,21 @@ mod win_impl {
             }
             let stream = pbytestream.ok_or_else(|| Error::from(E_INVALIDARG))?;
             let cb = pcallback.ok_or_else(|| Error::from(E_INVALIDARG))?;
-            let raw = unsafe { read_all_bytes(stream)? };
-            let decoded = decode_bytes_for_mf(&raw).map_err(|_| Error::from(E_FAIL))?;
-            let source: IMFMediaSource = AuraMediaSource::new(decoded)?.into();
-            let source_unk: IUnknown = source.cast()?;
-            let result = unsafe { MFCreateAsyncResult(Some(&source_unk), cb, punkstate)? };
-            unsafe {
-                MFInvokeCallback(&result)?;
+            let res = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
+                let raw = unsafe { read_all_bytes(stream)? };
+                let decoded = decode_bytes_for_mf(&raw).map_err(|_| Error::from(E_FAIL))?;
+                let source: IMFMediaSource = AuraMediaSource::new(decoded)?.into();
+                let source_unk: IUnknown = source.cast()?;
+                let result = unsafe { MFCreateAsyncResult(Some(&source_unk), cb, punkstate)? };
+                unsafe {
+                    MFInvokeCallback(&result)?;
+                }
+                Ok(())
+            }));
+            match res {
+                Ok(r) => r,
+                Err(_) => Err(Error::from(E_FAIL)),
             }
-            Ok(())
         }
 
         fn EndCreateObject(
@@ -332,6 +427,9 @@ mod win_impl {
         ) -> Result<()> {
             if pobjecttype.is_null() || ppobject.is_null() {
                 return Err(Error::from(E_POINTER));
+            }
+            unsafe {
+                *ppobject = None;
             }
             let res = presult.ok_or_else(|| Error::from(E_INVALIDARG))?;
             unsafe {
@@ -372,6 +470,7 @@ mod win_impl {
 
     #[implement(IMFMediaSource)]
     struct AuraMediaSource {
+        _lock: DllLock,
         data: Arc<DecodedStream>,
         pd: IMFPresentationDescriptor,
         sd: IMFStreamDescriptor,
@@ -408,12 +507,15 @@ mod win_impl {
 
         let pd = MFCreatePresentationDescriptor(Some(&[Some(sd.clone())]))?;
         pd.SelectStream(0)?;
-        pd.SetUINT64(&MF_PD_DURATION, data.duration_hns() as u64)?;
+        pd.SetUINT64(&MF_PD_DURATION, data.duration_hns().max(0) as u64)?;
         Ok((pd, sd))
     }
 
     impl AuraMediaSource {
         fn new(data: DecodedStream) -> Result<Self> {
+            if data.sample_rate == 0 {
+                return Err(Error::from(E_FAIL));
+            }
             unsafe {
                 let (pd, sd) = build_descriptors(&data)?;
                 let events = MFCreateEventQueue()?;
@@ -426,6 +528,7 @@ mod win_impl {
                     queue: stream_events,
                 }));
                 Ok(Self {
+                    _lock: DllLock::new(),
                     data: Arc::new(data),
                     pd,
                     sd,
@@ -441,7 +544,8 @@ mod win_impl {
         }
 
         fn ensure_not_shutdown(&self) -> Result<()> {
-            if self.state.lock().unwrap().shutdown {
+            let guard = self.state.lock().map_err(|_| Error::from(E_FAIL))?;
+            if guard.shutdown {
                 return Err(Error::from(MF_E_SHUTDOWN));
             }
             Ok(())
@@ -490,51 +594,73 @@ mod win_impl {
         fn Start(
             &self,
             _ppresentationdescriptor: Option<&IMFPresentationDescriptor>,
-            _pguidtimeformat: *const GUID,
+            pguidtimeformat: *const GUID,
             pvarstartposition: *const PROPVARIANT,
         ) -> Result<()> {
             self.ensure_not_shutdown()?;
+            if self.data.sample_rate == 0 {
+                return Err(Error::from(E_FAIL));
+            }
+            if !pguidtimeformat.is_null() && unsafe { *pguidtimeformat != GUID::zeroed() } {
+                return Err(Error::from(MF_E_UNSUPPORTED_TIME_FORMAT));
+            }
             let mut seek_hns: Option<i64> = None;
             if !pvarstartposition.is_null() {
                 unsafe {
                     let pv = &*pvarstartposition;
                     if pv.as_raw().Anonymous.Anonymous.vt == 20 {
                         // VT_I8 (100-ns ticks)
-                        seek_hns = Some(pv.as_raw().Anonymous.Anonymous.Anonymous.hVal);
+                        let val = pv.as_raw().Anonymous.Anonymous.Anonymous.hVal;
+                        if val < 0 {
+                            return Err(Error::from(E_INVALIDARG));
+                        }
+                        seek_hns = Some(val);
                     }
                 }
             }
 
-            let mut guard = self.state.lock().unwrap();
-            let stream_state = guard.stream_state.clone();
-            let mut ss = stream_state.lock().unwrap();
-            let start_frame = if let Some(hns) = seek_hns {
-                let f = ((hns.max(0) as u128 * self.data.sample_rate as u128) / 10_000_000u128)
-                    as u64;
-                f.min(self.data.total_frames)
-            } else {
-                ss.cursor_frame
-            };
-            ss.cursor_frame = start_frame;
-            ss.ended_sent = false;
-            ss.active = true;
-
-            let was_started = guard.started;
-            guard.started = true;
-            let stream_obj = if let Some(ref existing) = guard.stream {
-                existing.clone()
-            } else {
-                let s: IMFMediaStream = AuraMediaStream {
-                    source: self.to_interface::<IMFMediaSource>(),
-                    sd: self.sd.clone(),
-                    data: self.data.clone(),
-                    state: stream_state.clone(),
+            let (was_started, stream_obj, stream_queue, start_hns) = {
+                let mut guard = self.state.lock().map_err(|_| Error::from(E_FAIL))?;
+                if guard.shutdown {
+                    return Err(Error::from(MF_E_SHUTDOWN));
                 }
-                .into();
-                guard.stream = Some(s.clone());
-                s
+                let stream_state = guard.stream_state.clone();
+                let mut ss = stream_state.lock().map_err(|_| Error::from(E_FAIL))?;
+                let start_frame = if let Some(hns) = seek_hns {
+                    let f = ((hns as u128 * self.data.sample_rate as u128) / 10_000_000u128) as u64;
+                    f.min(self.data.total_frames)
+                } else {
+                    ss.cursor_frame
+                };
+                ss.cursor_frame = start_frame;
+                ss.ended_sent = false;
+                ss.active = true;
+                let stream_queue = ss.queue.clone();
+                let start_hns = (((start_frame as u128 * 10_000_000u128)
+                    / self.data.sample_rate as u128)
+                    .min(i64::MAX as u128)) as i64;
+                drop(ss);
+
+                let was_started = guard.started;
+                guard.started = true;
+                let stream_obj = if let Some(ref existing) = guard.stream {
+                    existing.clone()
+                } else {
+                    let s: IMFMediaStream = AuraMediaStream {
+                        _lock: DllLock::new(),
+                        source: self.to_interface::<IMFMediaSource>(),
+                        sd: self.sd.clone(),
+                        data: self.data.clone(),
+                        state: stream_state,
+                    }
+                    .into();
+                    guard.stream = Some(s.clone());
+                    s
+                };
+                (was_started, stream_obj, stream_queue, start_hns)
             };
 
+            let ts_pv = PROPVARIANT::from(start_hns);
             unsafe {
                 let ev_type = if was_started {
                     MEUpdatedStream.0 as u32
@@ -550,27 +676,33 @@ mod win_impl {
                     MESourceStarted.0 as u32
                 };
                 self.events
-                    .QueueEventParamVar(src_ev, &GUID::zeroed(), S_OK, ptr::null())?;
+                    .QueueEventParamVar(src_ev, &GUID::zeroed(), S_OK, &ts_pv)?;
                 let str_ev = if was_started && seek_hns.is_some() {
                     MEStreamSeeked.0 as u32
                 } else {
                     MEStreamStarted.0 as u32
                 };
-                ss.queue
-                    .QueueEventParamVar(str_ev, &GUID::zeroed(), S_OK, ptr::null())?;
+                stream_queue
+                    .QueueEventParamVar(str_ev, &GUID::zeroed(), S_OK, &ts_pv)?;
             }
             Ok(())
         }
 
         fn Stop(&self) -> Result<()> {
             self.ensure_not_shutdown()?;
-            let guard = self.state.lock().unwrap();
-            let mut ss = guard.stream_state.lock().unwrap();
-            ss.active = false;
-            ss.cursor_frame = 0;
-            ss.ended_sent = false;
+            let stream_queue = {
+                let guard = self.state.lock().map_err(|_| Error::from(E_FAIL))?;
+                if guard.shutdown {
+                    return Err(Error::from(MF_E_SHUTDOWN));
+                }
+                let mut ss = guard.stream_state.lock().map_err(|_| Error::from(E_FAIL))?;
+                ss.active = false;
+                ss.cursor_frame = 0;
+                ss.ended_sent = false;
+                ss.queue.clone()
+            };
             unsafe {
-                ss.queue.QueueEventParamVar(
+                stream_queue.QueueEventParamVar(
                     MEStreamStopped.0 as u32,
                     &GUID::zeroed(),
                     S_OK,
@@ -588,11 +720,17 @@ mod win_impl {
 
         fn Pause(&self) -> Result<()> {
             self.ensure_not_shutdown()?;
-            let guard = self.state.lock().unwrap();
-            let mut ss = guard.stream_state.lock().unwrap();
-            ss.active = false;
+            let stream_queue = {
+                let guard = self.state.lock().map_err(|_| Error::from(E_FAIL))?;
+                if guard.shutdown {
+                    return Err(Error::from(MF_E_SHUTDOWN));
+                }
+                let mut ss = guard.stream_state.lock().map_err(|_| Error::from(E_FAIL))?;
+                ss.active = false;
+                ss.queue.clone()
+            };
             unsafe {
-                ss.queue.QueueEventParamVar(
+                stream_queue.QueueEventParamVar(
                     MEStreamPaused.0 as u32,
                     &GUID::zeroed(),
                     S_OK,
@@ -609,22 +747,27 @@ mod win_impl {
         }
 
         fn Shutdown(&self) -> Result<()> {
-            let mut guard = self.state.lock().unwrap();
-            guard.shutdown = true;
-            guard.stream = None;
-            let mut ss = guard.stream_state.lock().unwrap();
-            ss.shutdown = true;
-            ss.active = false;
+            let (dropped_stream, stream_queue) = {
+                let mut guard = self.state.lock().map_err(|_| Error::from(E_FAIL))?;
+                guard.shutdown = true;
+                let dropped_stream = guard.stream.take();
+                let mut ss = guard.stream_state.lock().map_err(|_| Error::from(E_FAIL))?;
+                ss.shutdown = true;
+                ss.active = false;
+                (dropped_stream, ss.queue.clone())
+            };
             unsafe {
-                let _ = ss.queue.Shutdown();
+                let _ = stream_queue.Shutdown();
                 let _ = self.events.Shutdown();
             }
+            drop(dropped_stream);
             Ok(())
         }
     }
 
     #[implement(IMFMediaStream)]
     struct AuraMediaStream {
+        _lock: DllLock,
         source: IMFMediaSource,
         sd: IMFStreamDescriptor,
         data: Arc<DecodedStream>,
@@ -633,7 +776,7 @@ mod win_impl {
 
     impl IMFMediaEventGenerator_Impl for AuraMediaStream_Impl {
         fn GetEvent(&self, dwflags: MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS) -> Result<IMFMediaEvent> {
-            let q = self.state.lock().unwrap().queue.clone();
+            let q = self.state.lock().map_err(|_| Error::from(E_FAIL))?.queue.clone();
             unsafe { q.GetEvent(dwflags.0) }
         }
 
@@ -642,12 +785,12 @@ mod win_impl {
             pcallback: Option<&IMFAsyncCallback>,
             punkstate: Option<&IUnknown>,
         ) -> Result<()> {
-            let q = self.state.lock().unwrap().queue.clone();
+            let q = self.state.lock().map_err(|_| Error::from(E_FAIL))?.queue.clone();
             unsafe { q.BeginGetEvent(pcallback, punkstate) }
         }
 
         fn EndGetEvent(&self, presult: Option<&IMFAsyncResult>) -> Result<IMFMediaEvent> {
-            let q = self.state.lock().unwrap().queue.clone();
+            let q = self.state.lock().map_err(|_| Error::from(E_FAIL))?.queue.clone();
             unsafe { q.EndGetEvent(presult) }
         }
 
@@ -658,13 +801,17 @@ mod win_impl {
             hrstatus: HRESULT,
             pvvalue: *const PROPVARIANT,
         ) -> Result<()> {
-            let q = self.state.lock().unwrap().queue.clone();
+            let q = self.state.lock().map_err(|_| Error::from(E_FAIL))?.queue.clone();
             unsafe { q.QueueEventParamVar(met, guidextendedtype, hrstatus, pvvalue) }
         }
     }
 
     impl IMFMediaStream_Impl for AuraMediaStream_Impl {
         fn GetMediaSource(&self) -> Result<IMFMediaSource> {
+            let ss = self.state.lock().map_err(|_| Error::from(E_FAIL))?;
+            if ss.shutdown {
+                return Err(Error::from(MF_E_SHUTDOWN));
+            }
             Ok(self.source.clone())
         }
 
@@ -673,15 +820,35 @@ mod win_impl {
         }
 
         fn RequestSample(&self, ptoken: Option<&IUnknown>) -> Result<()> {
-            let mut ss = self.state.lock().unwrap();
-            if ss.shutdown {
-                return Err(Error::from(MF_E_SHUTDOWN));
+            if self.data.sample_rate == 0 {
+                return Err(Error::from(E_FAIL));
             }
-            if ss.cursor_frame >= self.data.total_frames {
-                if !ss.ended_sent {
+            let sample_info = {
+                let mut ss = self.state.lock().map_err(|_| Error::from(E_FAIL))?;
+                if ss.shutdown {
+                    return Err(Error::from(MF_E_SHUTDOWN));
+                }
+                if !ss.active {
+                    return Err(Error::from(MF_E_INVALIDREQUEST));
+                }
+                let q = ss.queue.clone();
+                if ss.cursor_frame >= self.data.total_frames {
+                    let send_eos = !ss.ended_sent;
                     ss.ended_sent = true;
+                    (q, None, send_eos)
+                } else {
+                    let start_f = ss.cursor_frame;
+                    let count = (self.data.total_frames - start_f).min(CHUNK_FRAMES as u64) as usize;
+                    ss.cursor_frame += count as u64;
+                    (q, Some((start_f, count)), false)
+                }
+            };
+
+            let (queue, chunk, send_eos) = sample_info;
+            let Some((start_f, count)) = chunk else {
+                if send_eos {
                     unsafe {
-                        ss.queue.QueueEventParamVar(
+                        queue.QueueEventParamVar(
                             MEEndOfStream.0 as u32,
                             &GUID::zeroed(),
                             S_OK,
@@ -696,19 +863,25 @@ mod win_impl {
                     }
                 }
                 return Ok(());
-            }
+            };
 
-            let start_f = ss.cursor_frame;
-            let count = (self.data.total_frames - start_f).min(CHUNK_FRAMES as u64) as usize;
             let fb = self.data.frame_bytes();
-            let byte_off = start_f as usize * fb;
-            let byte_len = count * fb;
-            let slice = &self.data.interleaved_bytes[byte_off..byte_off + byte_len];
-            let ts_hns =
-                ((start_f as u128 * 10_000_000u128) / self.data.sample_rate as u128) as i64;
-            let dur_hns =
-                ((count as u128 * 10_000_000u128) / self.data.sample_rate as u128) as i64;
-            ss.cursor_frame += count as u64;
+            let byte_off = (start_f as usize)
+                .checked_mul(fb)
+                .ok_or_else(|| Error::from(E_FAIL))?;
+            let byte_len = count.checked_mul(fb).ok_or_else(|| Error::from(E_FAIL))?;
+            let end_off = byte_off
+                .checked_add(byte_len)
+                .ok_or_else(|| Error::from(E_FAIL))?;
+            let slice = self
+                .data
+                .interleaved_bytes
+                .get(byte_off..end_off)
+                .ok_or_else(|| Error::from(E_FAIL))?;
+            let ts_hns = (((start_f as u128 * 10_000_000u128) / self.data.sample_rate as u128)
+                .min(i64::MAX as u128)) as i64;
+            let dur_hns = (((count as u128 * 10_000_000u128) / self.data.sample_rate as u128)
+                .min(i64::MAX as u128)) as i64;
 
             unsafe {
                 let sample = MFCreateSample()?;
@@ -725,7 +898,7 @@ mod win_impl {
                     sample.SetUnknown(&MFSampleExtension_Token, tok)?;
                 }
                 let sample_unk: IUnknown = sample.cast()?;
-                ss.queue.QueueEventParamUnk(
+                queue.QueueEventParamUnk(
                     MEMediaSample.0 as u32,
                     &GUID::zeroed(),
                     S_OK,

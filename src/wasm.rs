@@ -136,16 +136,200 @@ fn level_from_code(code: u32) -> CompressionLevel {
     }
 }
 
-/// Scan a validated `.aura` container for the first `ASIG` chunk and compute the canonical
-/// `payload_blake3` digest (covering everything prior to `ASIG`, or prior to `END!` if unsigned).
-fn scan_asig_and_payload_hash(bytes: &[u8]) -> (Option<String>, [u8; 32]) {
+/// Strict depth-limited RFC 8259 validator ensuring `s` is exactly one JSON object `{...}`
+/// with zero trailing tokens (prevents JSON key-injection into `aura_inspect_json`).
+fn is_valid_json_object(s: &str) -> bool {
+    struct P<'a> {
+        b: &'a [u8],
+        i: usize,
+    }
+    impl<'a> P<'a> {
+        fn ws(&mut self) {
+            while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\r' | b'\n') {
+                self.i += 1;
+            }
+        }
+        fn parse_str(&mut self) -> bool {
+            if self.b.get(self.i) != Some(&b'"') {
+                return false;
+            }
+            self.i += 1;
+            while self.i < self.b.len() {
+                let c = self.b[self.i];
+                self.i += 1;
+                if c == b'"' {
+                    return true;
+                }
+                if c < 0x20 {
+                    return false;
+                }
+                if c == b'\\' {
+                    let Some(&esc) = self.b.get(self.i) else {
+                        return false;
+                    };
+                    self.i += 1;
+                    if matches!(esc, b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') {
+                        continue;
+                    }
+                    if esc == b'u' {
+                        if self.i + 4 > self.b.len()
+                            || !self.b[self.i..self.i + 4]
+                                .iter()
+                                .all(|h| h.is_ascii_hexdigit())
+                        {
+                            return false;
+                        }
+                        self.i += 4;
+                    } else {
+                        return false;
+                    }
+                }
+            }
+            false
+        }
+        fn parse_num(&mut self) -> bool {
+            if self.b.get(self.i) == Some(&b'-') {
+                self.i += 1;
+            }
+            match self.b.get(self.i) {
+                Some(b'0') => self.i += 1,
+                Some(b'1'..=b'9') => {
+                    while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
+                        self.i += 1;
+                    }
+                }
+                _ => return false,
+            }
+            if self.b.get(self.i) == Some(&b'.') {
+                self.i += 1;
+                let start = self.i;
+                while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
+                    self.i += 1;
+                }
+                if self.i == start {
+                    return false;
+                }
+            }
+            if matches!(self.b.get(self.i), Some(b'e' | b'E')) {
+                self.i += 1;
+                if matches!(self.b.get(self.i), Some(b'+' | b'-')) {
+                    self.i += 1;
+                }
+                let start = self.i;
+                while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
+                    self.i += 1;
+                }
+                if self.i == start {
+                    return false;
+                }
+            }
+            true
+        }
+        fn parse_val(&mut self, depth: u8) -> bool {
+            if depth > 32 {
+                return false;
+            }
+            self.ws();
+            match self.b.get(self.i) {
+                Some(b'{') => self.parse_obj(depth + 1),
+                Some(b'[') => {
+                    self.i += 1;
+                    self.ws();
+                    if self.b.get(self.i) == Some(&b']') {
+                        self.i += 1;
+                        return true;
+                    }
+                    loop {
+                        if !self.parse_val(depth + 1) {
+                            return false;
+                        }
+                        self.ws();
+                        match self.b.get(self.i) {
+                            Some(b',') => self.i += 1,
+                            Some(b']') => {
+                                self.i += 1;
+                                return true;
+                            }
+                            _ => return false,
+                        }
+                    }
+                }
+                Some(b'"') => self.parse_str(),
+                Some(b't') if self.b[self.i..].starts_with(b"true") => {
+                    self.i += 4;
+                    true
+                }
+                Some(b'f') if self.b[self.i..].starts_with(b"false") => {
+                    self.i += 5;
+                    true
+                }
+                Some(b'n') if self.b[self.i..].starts_with(b"null") => {
+                    self.i += 4;
+                    true
+                }
+                Some(b'-' | b'0'..=b'9') => self.parse_num(),
+                _ => false,
+            }
+        }
+        fn parse_obj(&mut self, depth: u8) -> bool {
+            if depth > 32 || self.b.get(self.i) != Some(&b'{') {
+                return false;
+            }
+            self.i += 1;
+            self.ws();
+            if self.b.get(self.i) == Some(&b'}') {
+                self.i += 1;
+                return true;
+            }
+            loop {
+                self.ws();
+                if !self.parse_str() {
+                    return false;
+                }
+                self.ws();
+                if self.b.get(self.i) != Some(&b':') {
+                    return false;
+                }
+                self.i += 1;
+                if !self.parse_val(depth) {
+                    return false;
+                }
+                self.ws();
+                match self.b.get(self.i) {
+                    Some(b',') => self.i += 1,
+                    Some(b'}') => {
+                        self.i += 1;
+                        return true;
+                    }
+                    _ => return false,
+                }
+            }
+        }
+    }
+    let mut p = P {
+        b: s.as_bytes(),
+        i: 0,
+    };
+    p.ws();
+    if !p.parse_obj(0) {
+        return false;
+    }
+    p.ws();
+    p.i == p.b.len()
+}
+
+/// Scan a validated `.aura` container for the trailing `ASIG` chunk (must immediately precede `END!`)
+/// and compute the canonical `payload_blake3` digest (covering everything prior to `ASIG` or `END!`).
+/// Returns `(sig_json, payload_blake3, asig_malformed)`.
+fn scan_asig_and_payload_hash(bytes: &[u8]) -> (Option<String>, [u8; 32], bool) {
     if bytes.len() < 8 || &bytes[0..8] != MAGIC {
-        return (None, [0u8; 32]);
+        return (None, [0u8; 32], false);
     }
     let mut pos = 8usize;
     let mut sig_json: Option<String> = None;
     let mut sig_start: Option<usize> = None;
     let mut end_start: Option<usize> = None;
+    let mut asig_malformed = false;
 
     while pos + 12 <= bytes.len() {
         let chunk_start = pos;
@@ -163,11 +347,23 @@ fn scan_asig_and_payload_hash(bytes: &[u8]) -> (Option<String>, [u8; 32]) {
         if pend > bytes.len() {
             break;
         }
-        if fourcc == b"ASIG" && sig_start.is_none() && plen <= MAX_ASIG_BYTES {
-            if let Ok(s) = std::str::from_utf8(&bytes[pstart..pend]) {
-                sig_json = Some(s.to_string());
-                sig_start = Some(chunk_start);
+        if sig_start.is_some() && fourcc != b"END!" {
+            // Post-ASIG chunk injection is invalid; treat signature as malformed.
+            return (None, [0u8; 32], true);
+        }
+        if fourcc == b"ASIG" {
+            if sig_start.is_some() || plen > MAX_ASIG_BYTES {
+                return (None, [0u8; 32], true);
             }
+            match std::str::from_utf8(&bytes[pstart..pend]) {
+                Ok(s) if is_valid_json_object(s) => {
+                    sig_json = Some(s.trim().to_string());
+                }
+                _ => {
+                    asig_malformed = true;
+                }
+            }
+            sig_start = Some(chunk_start);
         } else if fourcc == b"END!" {
             end_start = Some(chunk_start);
             break;
@@ -176,7 +372,7 @@ fn scan_asig_and_payload_hash(bytes: &[u8]) -> (Option<String>, [u8; 32]) {
     }
 
     let cut = sig_start.or(end_start).unwrap_or(bytes.len());
-    (sig_json, blake3::hash(&bytes[..cut]))
+    (sig_json, blake3::hash(&bytes[..cut]), asig_malformed)
 }
 
 /// Allocate `len` bytes in linear WASM memory for JS to copy input bytes into.
@@ -271,11 +467,8 @@ pub unsafe extern "C" fn aura_extract_metadata_bundle(
 #[no_mangle]
 pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
     let input = slice::from_raw_parts(ptr, len);
-    let (sig_json, payload_blake3) = scan_asig_and_payload_hash(input);
-    let sig_field = sig_json
-        .as_deref()
-        .filter(|s| s.trim_start().starts_with('{'))
-        .unwrap_or("null");
+    let (sig_json, payload_blake3, asig_malformed) = scan_asig_and_payload_hash(input);
+    let sig_field = sig_json.as_deref().unwrap_or("null");
 
     // Check DSD1 container if standard PCM decode fails
     let (doc, idx) = match decode_aura(input) {
@@ -348,7 +541,9 @@ pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
                         json_escape(&l.text)
                     ));
                 }
-                json.push_str(&format!("],\"peaks\":[],\"signature\":{sig_field}}}"));
+                json.push_str(&format!(
+                    "],\"peaks\":[],\"asigMalformed\":{asig_malformed},\"signature\":{sig_field}}}"
+                ));
                 return pack_vec(json.into_bytes());
             }
             set_err(pcm_err);
@@ -504,7 +699,9 @@ pub unsafe extern "C" fn aura_inspect_json(ptr: *const u8, len: usize) -> u64 {
         }
     }
     json.push_str("],");
-    json.push_str(&format!("\"signature\":{sig_field}}}"));
+    json.push_str(&format!(
+        "\"asigMalformed\":{asig_malformed},\"signature\":{sig_field}}}"
+    ));
     pack_vec(json.into_bytes())
 }
 

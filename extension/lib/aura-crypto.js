@@ -28,6 +28,8 @@
   // Kept empty until an official offline release-signing keypair is published.
   const OFFICIAL_TRUSTED_KEYS = Object.freeze([]);
 
+  let keyGenPromise = null;
+
   function hasChromeStorage() {
     return typeof chrome !== "undefined" && Boolean(chrome.storage && chrome.storage.local);
   }
@@ -51,11 +53,16 @@
 
   async function kvGet(key) {
     if (hasChromeStorage()) {
-      const obj = await chrome.storage.local.get(key);
-      return obj ? obj[key] : undefined;
+      try {
+        const obj = await chrome.storage.local.get(key);
+        return obj ? obj[key] : undefined;
+      } catch {
+        return undefined;
+      }
     }
+    let db;
     try {
-      const db = await idbOpen();
+      db = await idbOpen();
       return await new Promise((resolve, reject) => {
         const tx = db.transaction(DB_STORE, "readonly");
         const req = tx.objectStore(DB_STORE).get(key);
@@ -69,16 +76,23 @@
       } catch {
         return undefined;
       }
+    } finally {
+      if (db) db.close();
     }
   }
 
   async function kvSet(key, val) {
     if (hasChromeStorage()) {
-      await chrome.storage.local.set({ [key]: val });
+      try {
+        await chrome.storage.local.set({ [key]: val });
+      } catch {
+        // Ignore storage write errors (e.g. quota or context invalidated)
+      }
       return;
     }
+    let db;
     try {
-      const db = await idbOpen();
+      db = await idbOpen();
       await new Promise((resolve, reject) => {
         const tx = db.transaction(DB_STORE, "readwrite");
         tx.objectStore(DB_STORE).put(val, key);
@@ -86,7 +100,13 @@
         tx.onerror = () => reject(tx.error);
       });
     } catch {
-      localStorage.setItem(DB_NAME + ":" + key, JSON.stringify(val));
+      try {
+        localStorage.setItem(DB_NAME + ":" + key, JSON.stringify(val));
+      } catch {
+        // Ignore private-mode / quota errors
+      }
+    } finally {
+      if (db) db.close();
     }
   }
 
@@ -115,6 +135,10 @@
     return hex;
   }
 
+  function isHex64(s) {
+    return typeof s === "string" && /^[0-9a-f]{64}$/i.test(s);
+  }
+
   function formatFingerprint(hex) {
     const clean = String(hex || "").toUpperCase().replace(/[^0-9A-F]/g, "");
     if (!clean) return "—";
@@ -129,7 +153,24 @@
       .replace(/[^0-9a-f]/g, "");
   }
 
+  function validateExpectedFingerprint(raw) {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) return { empty: true, hex: "" };
+    const stripped = trimmed.replace(/^aura-key\s*/i, "").replace(/[:\-\s]/g, "");
+    if (!/^[0-9a-f]+$/i.test(stripped) || stripped.length < 16) {
+      return {
+        empty: false,
+        invalid: true,
+        hex: stripped.toLowerCase(),
+      };
+    }
+    return { empty: false, invalid: false, hex: stripped.toLowerCase() };
+  }
+
   async function sha256Hex(bytes) {
+    if (!root.crypto || !root.crypto.subtle) {
+      throw new Error("Web Crypto API (crypto.subtle) requires HTTPS or localhost.");
+    }
     const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     const digest = await crypto.subtle.digest("SHA-256", buf);
     return bytesToHex(digest);
@@ -147,7 +188,7 @@
       signerFingerprint: obj.signerFingerprint,
       signerName: obj.signerName,
       sourceFormat: obj.sourceFormat,
-      sourceLossless: Boolean(obj.sourceLossless),
+      sourceLossless: obj.sourceLossless === true,
       totalFrames: obj.totalFrames,
       v: obj.v,
     };
@@ -155,6 +196,9 @@
   }
 
   async function generateKeypairRecord(label) {
+    if (!root.crypto || !root.crypto.subtle) {
+      throw new Error("Web Crypto API (crypto.subtle) requires HTTPS or localhost.");
+    }
     const pair = await crypto.subtle.generateKey(
       { name: "ECDSA", namedCurve: "P-256" },
       true,
@@ -179,13 +223,14 @@
   async function getOrCreateSignerKey(label) {
     const existing = await kvGet(KEY_SLOT);
     if (existing && existing.privJwk && existing.spkiB64 && existing.fingerprint) {
-      if (label && label.trim() && existing.label !== label.trim().slice(0, 64)) {
-        existing.label = label.trim().slice(0, 64);
-        await kvSet(KEY_SLOT, existing);
-      }
       return existing;
     }
-    return await generateKeypairRecord(label);
+    if (!keyGenPromise) {
+      keyGenPromise = generateKeypairRecord(label).finally(() => {
+        keyGenPromise = null;
+      });
+    }
+    return await keyGenPromise;
   }
 
   async function rotateSignerKey(label) {
@@ -218,8 +263,11 @@
   }
 
   async function pinSigner(fingerprint, label, spkiB64) {
-    const fp = normalizeFingerprint(fingerprint);
-    if (fp.length < 16) throw new Error("Fingerprint must be at least 16 hex characters.");
+    const check = validateExpectedFingerprint(fingerprint);
+    if (check.empty || check.invalid) {
+      throw new Error("Fingerprint must contain at least 16 valid hex characters.");
+    }
+    const fp = check.hex;
     const list = await getPinnedSigners();
     const filtered = list.filter((x) => normalizeFingerprint(x.fingerprint) !== fp);
     filtered.unshift({
@@ -245,6 +293,9 @@
    * Returns canonical JSON object ready to embed inside the `ASIG` chunk right before `END!`.
    */
   async function createSignatureRecord(info, opts = {}) {
+    if (!root.crypto || !root.crypto.subtle) {
+      throw new Error("Web Crypto API (crypto.subtle) requires HTTPS or localhost.");
+    }
     const rec = await getOrCreateSignerKey(opts.signerName);
     const privKey = await crypto.subtle.importKey(
       "jwk",
@@ -262,9 +313,10 @@
       format: String(info.format || ""),
       totalFrames: Number(info.totalFrames || 0),
       sourceFormat: String(opts.sourceFormat || info.sourceFormat || "AURA"),
-      sourceLossless: Boolean(
-        typeof opts.sourceLossless === "boolean" ? opts.sourceLossless : info.sourceLossless
-      ),
+      sourceLossless:
+        typeof opts.sourceLossless === "boolean"
+          ? opts.sourceLossless
+          : info.sourceLossless === true,
       origin: String(opts.origin || info.origin || "direct-encode"),
       signerName: String(opts.signerName || rec.label || "Local AURA Creator").slice(0, 64),
       signerFingerprint: rec.fingerprint,
@@ -284,7 +336,7 @@
   /**
    * Verify an `.aura` file's embedded `ASIG` cryptographic signature and provenance.
    * @param {object} info - Output of `aura_inspect_json`
-   * @param {string} [expectedFingerprint] - Optional fingerprint/prefix user expects
+   * @param {string} [expectedFingerprint] - Optional fingerprint/prefix user expects (min 16 hex chars)
    */
   async function verifySignature(info, expectedFingerprint) {
     if (!info || !info.verified) {
@@ -297,8 +349,19 @@
       };
     }
 
+    if (info.asigMalformed) {
+      return {
+        status: "invalid-signature",
+        badge: "INVALID / MALFORMED ASIG CHUNK",
+        tone: "err",
+        detail:
+          "Container audio BLAKE3 passed, but the ASIG signature chunk is malformed or misplaced.",
+        signed: true,
+      };
+    }
+
     const sig = info.signature;
-    if (!sig || typeof sig !== "object") {
+    if (!sig || typeof sig !== "object" || Array.isArray(sig)) {
       return {
         status: "unsigned",
         badge: "GENUINE CONTAINER · UNSIGNED",
@@ -309,7 +372,16 @@
       };
     }
 
-    if (sig.v !== 1 || sig.alg !== "ECDSA-P256-SHA256" || !sig.publicKeySpkiB64 || !sig.sigB64) {
+    if (
+      sig.v !== 1 ||
+      sig.alg !== "ECDSA-P256-SHA256" ||
+      typeof sig.publicKeySpkiB64 !== "string" ||
+      !sig.publicKeySpkiB64 ||
+      typeof sig.sigB64 !== "string" ||
+      !sig.sigB64 ||
+      typeof sig.signerFingerprint !== "string" ||
+      !isHex64(sig.signerFingerprint)
+    ) {
       return {
         status: "invalid-signature",
         badge: "INVALID SIGNATURE FORMAT",
@@ -320,18 +392,24 @@
     }
 
     // 1. Check content binding against inspected container values.
-    if (String(sig.masterBlake3 || "") !== String(info.blake3 || "")) {
+    if (
+      !isHex64(sig.masterBlake3) ||
+      !isHex64(info.blake3) ||
+      sig.masterBlake3.toLowerCase() !== info.blake3.toLowerCase()
+    ) {
       return {
         status: "mismatch-master",
         badge: "TAMPERED · MASTER HASH MISMATCH",
         tone: "err",
         detail: "Embedded signature was issued for a different master audio BLAKE3-256 hash.",
         signed: true,
-        signerFingerprint: sig.signerFingerprint,
-        signerName: sig.signerName,
       };
     }
-    if (String(sig.payloadBlake3 || "") !== String(info.payloadBlake3 || "")) {
+    if (
+      !isHex64(sig.payloadBlake3) ||
+      !isHex64(info.payloadBlake3) ||
+      sig.payloadBlake3.toLowerCase() !== info.payloadBlake3.toLowerCase()
+    ) {
       return {
         status: "mismatch-payload",
         badge: "TAMPERED · PAYLOAD MODIFIED",
@@ -339,36 +417,45 @@
         detail:
           "Metadata, artwork, or container chunks changed after signing (payload BLAKE3-256 mismatch).",
         signed: true,
-        signerFingerprint: sig.signerFingerprint,
-        signerName: sig.signerName,
       };
     }
-    if (Boolean(sig.sourceLossless) !== Boolean(info.sourceLossless)) {
+    if (typeof sig.sourceLossless !== "boolean" || sig.sourceLossless !== (info.sourceLossless === true)) {
       return {
         status: "mismatch-provenance",
         badge: "TAMPERED · PROVENANCE MISMATCH",
         tone: "err",
-        detail: "Signed lossless provenance flag disagrees with container META tags.",
+        detail: "Signed lossless provenance flag disagrees with container PROV/META tags.",
         signed: true,
-        signerFingerprint: sig.signerFingerprint,
-        signerName: sig.signerName,
       };
     }
     if (
       (sig.sampleRate !== undefined && Number(sig.sampleRate) !== Number(info.sampleRate)) ||
       (sig.totalFrames !== undefined && Number(sig.totalFrames) !== Number(info.totalFrames)) ||
+      (sig.format !== undefined && typeof sig.format === "string" && sig.format !== String(info.format || "")) ||
       (sig.sourceFormat !== undefined &&
-        String(sig.sourceFormat) !== String(info.sourceFormat || "AURA"))
+        String(sig.sourceFormat) !== String(info.sourceFormat || "AURA")) ||
+      (sig.origin !== undefined &&
+        info.origin !== undefined &&
+        String(sig.origin) !== String(info.origin))
     ) {
       return {
         status: "mismatch-stream-params",
         badge: "TAMPERED · STREAM HEADER MISMATCH",
         tone: "err",
         detail:
-          "Signed sample rate, frame count, or source format disagrees with the inspected container.",
+          "Signed sample rate, frame count, format, origin, or source format disagrees with the inspected container.",
         signed: true,
-        signerFingerprint: sig.signerFingerprint,
-        signerName: sig.signerName,
+      };
+    }
+
+    if (!root.crypto || !root.crypto.subtle) {
+      return {
+        status: "invalid-signature",
+        badge: "CRYPTO UNAVAILABLE (NEEDS HTTPS)",
+        tone: "warn",
+        detail:
+          "Container BLAKE3 passed, but Web Crypto (crypto.subtle) requires HTTPS or localhost to verify ECDSA signatures.",
+        signed: true,
       };
     }
 
@@ -388,8 +475,19 @@
       };
     }
 
-    const computedFp = await sha256Hex(spkiBytes);
-    if (computedFp !== String(sig.signerFingerprint || "").toLowerCase()) {
+    let computedFp;
+    try {
+      computedFp = await sha256Hex(spkiBytes);
+    } catch (e) {
+      return {
+        status: "invalid-signature",
+        badge: "SIGNATURE VERIFICATION ERROR",
+        tone: "err",
+        detail: String(e && e.message ? e.message : e),
+        signed: true,
+      };
+    }
+    if (computedFp !== sig.signerFingerprint.toLowerCase()) {
       return {
         status: "mismatch-fingerprint",
         badge: "FORGED · KEY FINGERPRINT MISMATCH",
@@ -432,15 +530,30 @@
         tone: "err",
         detail: "ECDSA-P256-SHA256 cryptographic signature check failed — file was altered or forged.",
         signed: true,
-        signerFingerprint: computedFp,
-        signerName: sig.signerName,
       };
     }
 
     // 3. Evaluate trust status honestly (official list, user-pinned list, or expected fingerprint).
-    const exp = normalizeFingerprint(expectedFingerprint);
-    if (exp) {
-      if (!computedFp.startsWith(exp)) {
+    const expCheck = validateExpectedFingerprint(expectedFingerprint);
+    if (!expCheck.empty) {
+      if (expCheck.invalid) {
+        return {
+          status: "untrusted-mismatch",
+          badge: "INVALID EXPECTED FINGERPRINT",
+          tone: "warn",
+          detail:
+            "Expected fingerprint must contain at least 16 valid hexadecimal characters (0–9, A–F).",
+          signed: true,
+          trusted: false,
+          signerFingerprint: computedFp,
+          signerFingerprintDisplay: formatFingerprint(computedFp),
+          signerName: sig.signerName,
+          issuedAt: sig.issuedAt,
+          origin: sig.origin,
+          publicKeySpkiB64: sig.publicKeySpkiB64,
+        };
+      }
+      if (!computedFp.startsWith(expCheck.hex)) {
         return {
           status: "untrusted-mismatch",
           badge: "VALID SIGNATURE · WRONG SIGNER",
@@ -462,7 +575,7 @@
         badge: "VERIFIED · MATCHES EXPECTED KEY",
         tone: "ok",
         detail:
-          "Genuine AURA container, intact BLAKE3 hashes, valid ECDSA-P256 signature, and exact match to your expected signer fingerprint.",
+          "Genuine AURA container, intact BLAKE3 hashes, valid ECDSA-P256 signature, and match to your expected signer fingerprint.",
         signed: true,
         trusted: true,
         signerFingerprint: computedFp,
@@ -478,7 +591,10 @@
       (k) => normalizeFingerprint(k.fingerprint) === computedFp
     );
     const pinned = await getPinnedSigners();
-    const pinnedHit = pinned.find((k) => normalizeFingerprint(k.fingerprint) === computedFp);
+    const pinnedHit = pinned.find((k) => {
+      const pf = normalizeFingerprint(k.fingerprint);
+      return pf.length >= 16 && computedFp.startsWith(pf);
+    });
     const localRec = await kvGet(KEY_SLOT);
     const isOwnKey = localRec && localRec.fingerprint === computedFp;
 

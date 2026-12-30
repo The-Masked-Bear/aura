@@ -28,8 +28,8 @@ targets:
       path: AuraFormatReader/Info.plist
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.themaskedbear.aura.host.formatreader
-      SWIFT_OBJC_BRIDGING_HEADER: AuraFormatReader/AuraFormatReader-Bridging-Header.h
-      HEADER_SEARCH_PATHS: aura-c/include
-      LIBRARY_SEARCH_PATHS: aura-c/target/release
-      OTHER_LDFLAGS: -laura_c
+      SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/AuraFormatReader/AuraFormatReader-Bridging-Header.h
+      HEADER_SEARCH_PATHS: $(inherited) $(SRCROOT)/aura-c/include
+      LIBRARY_SEARCH_PATHS: $(inherited) $(SRCROOT)/aura-c/target/release
+      OTHER_LDFLAGS: $(inherited) -laura_c
       CODE_SIGN_STYLE: Automatic

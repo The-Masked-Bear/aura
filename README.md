@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="AURA v0.3.1 — Zero-Compromise Pure Lossless Audio Codec &amp; 3D Spatial Container" width="100%" />
+  <img src="assets/banner.svg" alt="AURA v0.3.2 — Zero-Compromise Pure Lossless Audio Codec &amp; 3D Spatial Container" width="100%" />
 </p>
 
 <p align="center">
   <a href="https://github.com/The-Masked-Bear/aura/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/The-Masked-Bear/aura/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <img src="https://img.shields.io/badge/Rust-1.78%2B%20%7C%200%20deps-8CFFFB?style=flat-square&labelColor=111111" alt="Zero-dependency Pure Rust" />
-  <img src="https://img.shields.io/badge/WASM-618%20KB-FFDE59?style=flat-square&labelColor=111111" alt="WASM Decoder" />
+  <img src="https://img.shields.io/badge/WASM-634%20KB-FFDE59?style=flat-square&labelColor=111111" alt="WASM Decoder" />
   <img src="https://img.shields.io/badge/Lossless-100%25%20Bit--Exact-B2FF9E?style=flat-square&labelColor=111111" alt="100% Bit-Exact Lossless" />
   <img src="https://img.shields.io/badge/License-MIT%20%7C%20Apache--2.0-FF90E8?style=flat-square&labelColor=111111" alt="MIT OR Apache-2.0 License" />
 </p>
@@ -26,6 +26,12 @@
 Built around one non-negotiable rule: **no lossy layers, no psychoacoustic discarding, and no forced resampling—ever.** Every sample stays mathematically identical from studio master to speaker, whether CD-quality stereo, `+3.8 dBFS` 32-bit float DXD, 1-bit **DSD64–DSD512**, 12-channel `7.1.4` surround, or a multi-stem scene with moving 3D audio objects.
 
 ---
+
+## What's New in v0.3.2 (Deep Audit Hardening & Publishing Release)
+
+- **Core Rust Codec & Container Audit Fixes:** Hardened `bits`, `fec`, `dsd`, `hrtf`, `osc`, `wav`, `codec`, `spatial`, `container`, `wasm`, `wasm_import`, and CLI (`src/main.rs`) — including `i128` LMS accumulation, strict singleton & post-`ASIG` chunk rejection, `END!` `chunk_count`/`seek_offset` checks, 53-byte empty-label `TrackDesc` parsing, aliased streaming path rejection, `NaN`/`Inf` peak & DRC safety, and expanded unit/integration tests (`24/24` unit, `40/40` integration, `1/1` `aura-c`).
+- **Website, MV3 Extension (`v1.1.2`) & Native OS Plugins:** Added race guards, Safari `< 15` 64-bit chunk length parsing, ARIA tabs, synced + unsynced lyrics display, `XMET TRUNCATED` verify badges, debounced verify-only expected-fingerprint checking, unity-gain WASM playback, `catch_unwind` + `DSD1` guards in `libaura_c`, FFmpeg 5.1+ `void av_channel_layout_default` compile fix (tested locally via `aura_ffmpeg_smoke` and `cvlc`), Windows MF COM/RAII/registry fixes, macOS MediaExtension `unowned` UAF fix, and resilient CI/release workflows (`--locked`, `SHA256SUMS.txt`).
+- **WASM Decoder:** `649,319` bytes (`634 KB`) zero-dependency `wasm32-unknown-unknown` binary with 16 C-ABI exports, synced identically across `docs/` and `extension/lib/`.
 
 ## What's New in v0.3.1 (Strictly Untouched Original Metadata)
 
@@ -53,7 +59,7 @@ Built around one non-negotiable rule: **no lossy layers, no psychoacoustic disca
 
 ## Why AURA Exists
 
-| Capability | WAV / RF64 | FLAC 1.4 | WavPack 5.6 | Streaming Atmos (`E-AC-3 JOC`) | **AURA v0.3.1** |
+| Capability | WAV / RF64 | FLAC 1.4 | WavPack 5.6 | Streaming Atmos (`E-AC-3 JOC`) | **AURA v0.3.2** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **100% Bit-Exact Lossless** | Yes | Yes | Yes | No | **Yes** |
 | **IEEE 32/64-bit Float (`>0 dBFS`)** | Yes | No | 32f | No | **Yes (`f32` & `f64` `to_bits()`)** |
@@ -151,7 +157,7 @@ cargo rustc --lib --target wasm32-unknown-unknown --release --crate-type cdylib
 cargo test --release
 ```
 
-Unit tests + 20 integration & audit regression tests verify official `BLAKE3-team/BLAKE3` chunk-boundary vectors (`1`–`8192` bytes), all 5 PCM formats × 3 presets, pathological IEEE-754 floats, `7.1.4` MST spanning tree, transient sub-block splits, `FPAR` Reed-Solomon multi-frame recovery, bounded-RAM streaming WAV→AURA + `verify --stream` (including tampered per-track/master hash rejection), hostile truncated/overflow container rejection, AmbiX `HOA1/2/3` non-zero channel decoding + `Custom` error rejection, live UDP OSC block updates, strict WAV/DSF/AHRI validation, `RF64` header emission above 4 GiB, and frame-straddling seek accuracy.
+24 unit tests + 40 integration & audit regression tests (plus `1/1` `aura-c` C-ABI unit test) verify official `BLAKE3-team/BLAKE3` chunk-boundary vectors (`1`–`8192` bytes), all 5 PCM formats × 3 presets, pathological IEEE-754 floats, `7.1.4` MST spanning tree, transient sub-block splits, `FPAR` Reed-Solomon multi-frame recovery, bounded-RAM streaming WAV→AURA + `verify --stream` (including tampered per-track/master hash rejection), hostile truncated/overflow container rejection, AmbiX `HOA1/2/3` non-zero channel decoding + `Custom` error rejection, live UDP OSC block updates, strict WAV/DSF/AHRI validation, `RF64` header emission above 4 GiB, frame-straddling seek accuracy, `PROV`/`XMET`/`ASIG` separation & singleton checks, and `NaN`/`Inf` peak/DRC safety.
 
 ---
 

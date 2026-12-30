@@ -6,12 +6,18 @@ on:
     paths:
       - "plugins/**"
       - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "docs/orbital_horizon_fec.aura"
       - ".github/workflows/native-plugins.yml"
   pull_request:
     branches: [main]
     paths:
       - "plugins/**"
       - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "docs/orbital_horizon_fec.aura"
       - ".github/workflows/native-plugins.yml"
   workflow_dispatch:
 
@@ -26,6 +32,7 @@ jobs:
   windows-mf:
     name: Windows Media Foundation DLL (aura_mf.dll)
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -54,12 +61,16 @@ jobs:
           Copy-Item plugins\windows-mf\AppxManifest.xml dist\windows-mf\
           Copy-Item plugins\windows-mf\README.md dist\windows-mf\
           Compress-Archive -Path dist\windows-mf\* -DestinationPath aura-windows-mf-x64.zip -Force
+          $hash = (Get-FileHash -Algorithm SHA256 aura-windows-mf-x64.zip).Hash.ToLower()
+          "$hash  aura-windows-mf-x64.zip" | Out-File -Encoding ascii aura-windows-mf-x64.sha256
 
       - name: Upload Windows Media Foundation artifact
         uses: actions/upload-artifact@v4
         with:
           name: aura-windows-mf-x64
-          path: aura-windows-mf-x64.zip
+          path: |
+            aura-windows-mf-x64.zip
+            aura-windows-mf-x64.sha256
 
   linux-vlc-ffmpeg:
     name: Linux VLC Plugin & FFmpeg Demuxer
@@ -80,8 +91,8 @@ jobs:
 
       - name: Test and build shared libaura_c.a
         run: |
-          cargo test --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
-          cargo build --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
+          cargo test --locked --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
+          cargo build --locked --release --manifest-path plugins/macos-mediaext/aura-c/Cargo.toml
 
       - name: Build and smoke-test FFmpeg libavformat demuxer
         run: make -C plugins/ffmpeg test
@@ -91,7 +102,7 @@ jobs:
           make -C plugins/vlc all
           mkdir -p /tmp/vlc-aura/demux
           cp plugins/vlc/build/libaura_plugin.so /tmp/vlc-aura/demux/
-          VLC_PLUGIN_PATH=/tmp/vlc-aura cvlc -I dummy --no-video \
+          timeout 60 env VLC_PLUGIN_PATH=/tmp/vlc-aura cvlc -I dummy --no-video \
             --aout=afile --audiofile-file=/tmp/vlc-aura/out.wav --audiofile-format=s16 \
             --play-and-exit docs/orbital_horizon_fec.aura
           test -s /tmp/vlc-aura/out.wav
@@ -106,6 +117,7 @@ jobs:
           cp plugins/macos-mediaext/aura-c/include/aura_c.h dist/ffmpeg-linux-x64/
           cp plugins/macos-mediaext/aura-c/target/release/libaura_c.a dist/ffmpeg-linux-x64/lib/
           tar -czf aura-ffmpeg-linux-x64.tar.gz -C dist ffmpeg-linux-x64
+          sha256sum aura-vlc-linux-x64.tar.gz aura-ffmpeg-linux-x64.tar.gz > SHA256SUMS-linux-plugins.txt
 
       - name: Upload VLC Linux plugin artifact
         uses: actions/upload-artifact@v4
@@ -118,3 +130,9 @@ jobs:
         with:
           name: aura-ffmpeg-linux-x64
           path: aura-ffmpeg-linux-x64.tar.gz
+
+      - name: Upload Linux plugin checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-plugins-sha256
+          path: SHA256SUMS-linux-plugins.txt

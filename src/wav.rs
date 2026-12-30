@@ -17,12 +17,23 @@ const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: [u8; 16] = [
     0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
 ];
 
+const MAX_WAV_READ_BYTES: u64 = 1024 * 1024 * 1024;
+
 pub fn read_wav(path: &Path) -> Result<AudioBuffer, String> {
-    let mut bytes = Vec::new();
-    File::open(path)
-        .map_err(|e| format!("failed to open WAV {}: {e}", path.display()))?
+    let f = File::open(path).map_err(|e| format!("failed to open WAV {}: {e}", path.display()))?;
+    let meta_len = f.metadata().map_err(|e| e.to_string())?.len();
+    if meta_len > MAX_WAV_READ_BYTES {
+        return Err(
+            "WAV file exceeds 1 GiB in-memory read limit; use streaming --stream encoder".into(),
+        );
+    }
+    let mut bytes = Vec::with_capacity(meta_len as usize);
+    f.take(MAX_WAV_READ_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| format!("failed to read WAV {}: {e}", path.display()))?;
+    if bytes.len() as u64 > MAX_WAV_READ_BYTES {
+        return Err("WAV file grew past 1 GiB in-memory read limit".into());
+    }
     parse_wav(&bytes)
 }
 
@@ -106,6 +117,9 @@ pub fn parse_wav(bytes: &[u8]) -> Result<AudioBuffer, String> {
                 rf64_ds64 = Some(parse_ds64_chunk(chunk)?);
             }
             b"fmt " => {
+                if fmt_found {
+                    return Err("duplicate WAV fmt chunk".into());
+                }
                 if chunk.len() < 16 {
                     return Err("invalid fmt chunk".into());
                 }
@@ -119,12 +133,19 @@ pub fn parse_wav(bytes: &[u8]) -> Result<AudioBuffer, String> {
                     if chunk.len() < 40 {
                         return Err("truncated WAVE_FORMAT_EXTENSIBLE fmt chunk".into());
                     }
+                    let cb_size = u16::from_le_bytes([chunk[16], chunk[17]]);
+                    if cb_size < 22 {
+                        return Err("WAVE_FORMAT_EXTENSIBLE cbSize must be >= 22".into());
+                    }
                     valid_bits = u16::from_le_bytes([chunk[18], chunk[19]]);
                     subformat.copy_from_slice(&chunk[24..40]);
                 }
                 fmt_found = true;
             }
             b"data" => {
+                if data_slice.is_some() {
+                    return Err("duplicate WAV data chunk".into());
+                }
                 data_slice = Some(chunk);
             }
             _ => {}
@@ -138,8 +159,8 @@ pub fn parse_wav(bytes: &[u8]) -> Result<AudioBuffer, String> {
         return Err("WAV missing fmt chunk".into());
     }
     let data = data_slice.ok_or("WAV missing data chunk")?;
-    if channels == 0 || sample_rate == 0 {
-        return Err("WAV has zero channels or sample rate".into());
+    if channels == 0 || (channels as usize) > crate::container::MAX_CHANNELS || sample_rate == 0 {
+        return Err("WAV channels (must be 1..=64) or sample rate invalid".into());
     }
     if is_rf64 {
         let (riff_size, ds64_data, _) = rf64_ds64.ok_or("RF64 file missing required ds64 chunk")?;
@@ -169,6 +190,12 @@ pub fn parse_wav(bytes: &[u8]) -> Result<AudioBuffer, String> {
     } else {
         return Err(format!("unsupported WAV format tag: {format_tag}"));
     };
+
+    if format_tag == WAVE_FORMAT_EXTENSIBLE && valid_bits != 0 && valid_bits != bits_per_sample {
+        return Err(format!(
+            "unsupported WAVE_FORMAT_EXTENSIBLE valid_bits ({valid_bits}) != container bits_per_sample ({bits_per_sample})"
+        ));
+    }
 
     let format = match (is_float, bits_per_sample) {
         (false, 16) => SampleFormat::Int16,

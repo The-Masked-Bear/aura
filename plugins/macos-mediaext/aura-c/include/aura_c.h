@@ -19,7 +19,8 @@ typedef struct AuraCInfo {
     double duration_sec;
 } AuraCInfo;
 
-/* Open and BLAKE3-verify a genuine .aura (or renamed WAV/RF64) byte buffer. */
+/* Open and decode a BLAKE3-verified PCM/Float .aura buffer (or unverified WAV/RF64 fallback).
+ * DSD1 1-bit .aura files are not supported by libaura_c. */
 AuraHandle *aura_c_open(const uint8_t *data, size_t len, char *err_buf, size_t err_cap);
 
 /* Fill stream format info for an open handle. Returns 0 on success, -1 on null input. */

@@ -12,6 +12,8 @@ jobs:
   build:
     name: Build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout }}
+    continue-on-error: ${{ matrix.optional }}
     strategy:
       fail-fast: false
       matrix:
@@ -20,14 +22,20 @@ jobs:
             target: x86_64-unknown-linux-gnu
             bin: aura
             archive: aura-linux-x86_64.tar.gz
+            timeout: 20
+            optional: false
           - os: macos-latest
             target: aarch64-apple-darwin
             bin: aura
             archive: aura-macos-arm64.tar.gz
+            timeout: 15
+            optional: true
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             bin: aura.exe
             archive: aura-windows-x86_64.zip
+            timeout: 20
+            optional: false
 
     steps:
       - uses: actions/checkout@v4
@@ -37,8 +45,11 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      - name: Run release tests
+        run: cargo test --release --locked --target ${{ matrix.target }}
+
       - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Package Unix archive
         if: matrix.os != 'windows-latest'
@@ -49,7 +60,7 @@ jobs:
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
-          Compress-Archive -Path target/${{ matrix.target }}/release/${{ matrix.bin }} -DestinationPath ${{ matrix.archive }}
+          Compress-Archive -Path target/${{ matrix.target }}/release/${{ matrix.bin }} -DestinationPath ${{ matrix.archive }} -Force
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -60,6 +71,7 @@ jobs:
   build-wasm:
     name: Build aura_decoder.wasm
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -70,8 +82,9 @@ jobs:
 
       - name: Build zero-dependency WASM decoder
         run: |
-          cargo rustc --lib --target wasm32-unknown-unknown --release --crate-type cdylib
+          cargo rustc --lib --locked --target wasm32-unknown-unknown --release --crate-type cdylib
           cp target/wasm32-unknown-unknown/release/aura.wasm aura_decoder.wasm
+          python3 -c 'b=open("aura_decoder.wasm","rb").read(4); assert b==b"\x00asm", b'
 
       - name: Upload WASM artifact
         uses: actions/upload-artifact@v4
@@ -81,9 +94,10 @@ jobs:
 
   publish:
     name: Attach release binaries
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build-wasm.result == 'success'
     needs: [build, build-wasm]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -92,9 +106,30 @@ jobs:
           merge-multiple: true
           path: dist
 
+      - name: Verify required artifacts and generate SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          ls -lh dist/
+          test -s dist/aura-linux-x86_64.tar.gz
+          test -s dist/aura-windows-x86_64.zip
+          test -s dist/aura_decoder.wasm
+          if [[ ! -s dist/aura-macos-arm64.tar.gz ]]; then
+            echo "::warning::aura-macos-arm64.tar.gz was not produced (likely macOS runner queue timeout)."
+          fi
+          (cd dist && sha256sum $(ls -1 | grep -v '^SHA256SUMS\.txt$') > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
       - name: Upload to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          gh release upload "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --clobber || gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --generate-notes
+          set -euo pipefail
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            EXTRA=()
+            if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+              EXTRA+=(--prerelease)
+            fi
+            gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --generate-notes "${EXTRA[@]}"
+          fi

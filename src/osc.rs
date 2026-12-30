@@ -23,10 +23,16 @@ impl HeadPose {
         if parts.len() != 3 {
             return Err("expected --head-pose yaw,pitch,roll (e.g. 45,0,0)".into());
         }
+        let yaw_deg: f64 = parts[0].trim().parse().map_err(|_| "invalid yaw")?;
+        let pitch_deg: f64 = parts[1].trim().parse().map_err(|_| "invalid pitch")?;
+        let roll_deg: f64 = parts[2].trim().parse().map_err(|_| "invalid roll")?;
+        if !yaw_deg.is_finite() || !pitch_deg.is_finite() || !roll_deg.is_finite() {
+            return Err("head pose angles must be finite numbers".into());
+        }
         Ok(Self {
-            yaw_deg: parts[0].trim().parse().map_err(|_| "invalid yaw")?,
-            pitch_deg: parts[1].trim().parse().map_err(|_| "invalid pitch")?,
-            roll_deg: parts[2].trim().parse().map_err(|_| "invalid roll")?,
+            yaw_deg,
+            pitch_deg,
+            roll_deg,
         })
     }
 }
@@ -84,23 +90,38 @@ pub fn parse_osc_head_pose(packet: &[u8]) -> Option<HeadPose> {
         });
     }
     if addr == "/quaternion" && typetags.starts_with("ffff") {
-        let w = read_f32_be(packet, &mut pos)? as f64;
-        let x = read_f32_be(packet, &mut pos)? as f64;
-        let y = read_f32_be(packet, &mut pos)? as f64;
-        let z = read_f32_be(packet, &mut pos)? as f64;
-        // Convert quaternion to Tait-Bryan yaw/pitch/roll in degrees
-        let sinp = 2.0 * (w * y - z * x);
-        let pitch = if sinp.abs() >= 1.0 {
-            sinp.signum() * 90.0
+        let mut w = read_f32_be(packet, &mut pos)? as f64;
+        let mut x = read_f32_be(packet, &mut pos)? as f64;
+        let mut y = read_f32_be(packet, &mut pos)? as f64;
+        let mut z = read_f32_be(packet, &mut pos)? as f64;
+        let norm_sq = w * w + x * x + y * y + z * z;
+        if !norm_sq.is_finite() || norm_sq < 1e-12 {
+            return None;
+        }
+        let inv_norm = norm_sq.sqrt().recip();
+        w *= inv_norm;
+        x *= inv_norm;
+        y *= inv_norm;
+        z *= inv_norm;
+        // Convert unit quaternion to intrinsic Z (yaw) -> X (pitch) -> Y (roll) Euler angles
+        // matching spatial.rs (+X right, +Y front, +Z up).
+        let r01 = 2.0 * (x * y - w * z);
+        let r11 = 1.0 - 2.0 * (x * x + z * z);
+        let r20 = 2.0 * (x * z - w * y);
+        let r21 = 2.0 * (y * z + w * x);
+        let r22 = 1.0 - 2.0 * (x * x + y * y);
+        let sinp = r21.clamp(-1.0, 1.0);
+        let pitch = sinp.asin().to_degrees();
+        let (yaw, roll) = if sinp.abs() < 0.999_999 {
+            (
+                (-r01).atan2(r11).to_degrees(),
+                (-r20).atan2(r22).to_degrees(),
+            )
         } else {
-            sinp.asin().to_degrees()
+            let r10 = 2.0 * (x * y + w * z);
+            let r00 = 1.0 - 2.0 * (y * y + z * z);
+            (r10.atan2(r00).to_degrees(), 0.0)
         };
-        let yaw = (2.0 * (w * z + x * y))
-            .atan2(1.0 - 2.0 * (y * y + z * z))
-            .to_degrees();
-        let roll = (2.0 * (w * x + y * z))
-            .atan2(1.0 - 2.0 * (x * x + y * y))
-            .to_degrees();
         if yaw.is_finite() && pitch.is_finite() && roll.is_finite() {
             return Some(HeadPose {
                 yaw_deg: yaw,
@@ -184,5 +205,31 @@ mod tests {
         assert!((hp.yaw_deg - 42.5).abs() < 1e-4);
         assert!((hp.pitch_deg + 12.0).abs() < 1e-4);
         assert!((hp.roll_deg - 3.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn osc_quaternion_axes_and_validation() {
+        let mk_quat = |w: f32, x: f32, y: f32, z: f32| {
+            let mut pkt = Vec::new();
+            pkt.extend_from_slice(b"/quaternion\0"); // 12 bytes
+            pkt.extend_from_slice(b",ffff\0\0\0"); // 8 bytes
+            for v in [w, x, y, z] {
+                pkt.extend_from_slice(&v.to_be_bytes());
+            }
+            pkt
+        };
+        // Reject zero-norm and NaN quaternions
+        assert!(parse_osc_head_pose(&mk_quat(0.0, 0.0, 0.0, 0.0)).is_none());
+        assert!(parse_osc_head_pose(&mk_quat(f32::NAN, 0.0, 0.0, 0.0)).is_none());
+        assert!(HeadPose::parse_str("NaN,0,0").is_err());
+        assert!(HeadPose::parse_str("0,inf,0").is_err());
+
+        // Non-unit +90 deg Z-rotation (yaw) should normalize cleanly
+        let s = (std::f32::consts::FRAC_PI_4).sin();
+        let c = (std::f32::consts::FRAC_PI_4).cos();
+        let hp = parse_osc_head_pose(&mk_quat(2.0 * c, 0.0, 0.0, 2.0 * s)).unwrap();
+        assert!((hp.yaw_deg.abs() - 90.0).abs() < 1e-3, "yaw={}", hp.yaw_deg);
+        assert!(hp.pitch_deg.abs() < 1e-3, "pitch={}", hp.pitch_deg);
+        assert!(hp.roll_deg.abs() < 1e-3, "roll={}", hp.roll_deg);
     }
 }

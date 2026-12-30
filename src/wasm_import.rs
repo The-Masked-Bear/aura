@@ -882,13 +882,20 @@ fn decode_aiff(bytes: &[u8]) -> Result<(AudioBuffer, String), String> {
         }
         let chunk = &bytes[pos..end];
         if id == b"COMM" {
+            if channels != 0 {
+                return Err("Duplicate AIFF COMM chunk".into());
+            }
             if chunk.len() < 18 {
                 return Err("Truncated AIFF COMM chunk".into());
             }
             channels = u16::from_be_bytes(chunk[0..2].try_into().unwrap()) as usize;
             num_frames = u32::from_be_bytes(chunk[2..6].try_into().unwrap()) as usize;
             bits = u16::from_be_bytes(chunk[6..8].try_into().unwrap());
-            sample_rate = parse_f80_be(&chunk[8..18]).round() as u32;
+            let sr_f = parse_f80_be(&chunk[8..18]).round();
+            if !sr_f.is_finite() || sr_f <= 0.0 || sr_f > u32::MAX as f64 {
+                return Err("Invalid AIFF sample rate".into());
+            }
+            sample_rate = sr_f as u32;
             if is_aifc {
                 if chunk.len() < 22 {
                     return Err("Truncated AIFC compression type".into());
@@ -896,6 +903,9 @@ fn decode_aiff(bytes: &[u8]) -> Result<(AudioBuffer, String), String> {
                 comp.copy_from_slice(&chunk[18..22]);
             }
         } else if id == b"SSND" {
+            if ssnd.is_some() {
+                return Err("Duplicate AIFF SSND chunk".into());
+            }
             if chunk.len() < 8 {
                 return Err("Truncated AIFF SSND chunk".into());
             }
@@ -1162,7 +1172,8 @@ fn decode_dff(bytes: &[u8]) -> Result<DsdBuffer, String> {
 
     while pos + 12 <= bytes.len() {
         let id = &bytes[pos..pos + 4];
-        let sz = u64::from_be_bytes(bytes[pos + 4..pos + 12].try_into().unwrap()) as usize;
+        let sz_u64 = u64::from_be_bytes(bytes[pos + 4..pos + 12].try_into().unwrap());
+        let sz = usize::try_from(sz_u64).map_err(|_| "DFF chunk length overflow")?;
         pos += 12;
         let end = pos.checked_add(sz).ok_or("DFF chunk overflow")?;
         if end > bytes.len() {
@@ -1173,11 +1184,13 @@ fn decode_dff(bytes: &[u8]) -> Result<DsdBuffer, String> {
             let mut sp = 4usize;
             while sp + 12 <= chunk.len() {
                 let sid = &chunk[sp..sp + 4];
-                let ssz = u64::from_be_bytes(chunk[sp + 4..sp + 12].try_into().unwrap()) as usize;
+                let ssz_u64 = u64::from_be_bytes(chunk[sp + 4..sp + 12].try_into().unwrap());
+                let ssz =
+                    usize::try_from(ssz_u64).map_err(|_| "DFF PROP sub-chunk length overflow")?;
                 sp += 12;
                 let send = sp.checked_add(ssz).ok_or("DFF PROP overflow")?;
                 if send > chunk.len() {
-                    break;
+                    return Err("Truncated DFF PROP sub-chunk".into());
                 }
                 let sub = &chunk[sp..send];
                 if sid == b"FS  " && sub.len() >= 4 {
@@ -1190,6 +1203,9 @@ fn decode_dff(bytes: &[u8]) -> Result<DsdBuffer, String> {
                 sp = send.saturating_add(ssz & 1);
             }
         } else if id == b"DSD " {
+            if dsd_slice.is_some() {
+                return Err("Duplicate DFF DSD audio chunk".into());
+            }
             dsd_slice = Some(chunk);
         } else if id == b"DST " {
             return Err("Compressed DST inside .dff is not supported.".into());
@@ -1219,4 +1235,66 @@ fn decode_dff(bytes: &[u8]) -> Result<DsdBuffer, String> {
         channels: planar,
         total_bits: (ch_len as u64) * 8,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_duplicate_aiff_and_dff_chunks_and_truncation() {
+        // AIFF with duplicate COMM chunk
+        let mut aiff = Vec::from(&b"FORM\x00\x00\x00\x00AIFF"[..]);
+        for _ in 0..2 {
+            aiff.extend_from_slice(b"COMM");
+            aiff.extend_from_slice(&18u32.to_be_bytes());
+            aiff.extend_from_slice(&2u16.to_be_bytes());
+            aiff.extend_from_slice(&1u32.to_be_bytes());
+            aiff.extend_from_slice(&16u16.to_be_bytes());
+            aiff.extend_from_slice(&[0x40, 0x0E, 0xBB, 0x80, 0, 0, 0, 0, 0, 0]);
+            // 48000 Hz f80
+        }
+        aiff.extend_from_slice(b"SSND");
+        aiff.extend_from_slice(&12u32.to_be_bytes());
+        aiff.extend_from_slice(&0u32.to_be_bytes());
+        aiff.extend_from_slice(&0u32.to_be_bytes());
+        aiff.extend_from_slice(&[0u8; 4]);
+        let sz = (aiff.len() - 8) as u32;
+        aiff[4..8].copy_from_slice(&sz.to_be_bytes());
+        assert!(decode_aiff(&aiff).is_err());
+
+        // DFF with truncated PROP sub-chunk
+        let mut dff = Vec::from(&b"FRM8\x00\x00\x00\x00\x00\x00\x00\x00DSD "[..]);
+        let prop_body = b"SND FS  \x00\x00\x00\x00\x00\x00\x00\xFF\x00"; // claims 255 bytes
+        dff.extend_from_slice(b"PROP");
+        dff.extend_from_slice(&(prop_body.len() as u64).to_be_bytes());
+        dff.extend_from_slice(prop_body);
+        let dff_sz = (dff.len() - 12) as u64;
+        dff[4..12].copy_from_slice(&dff_sz.to_be_bytes());
+        assert!(decode_dff(&dff).is_err());
+
+        // DFF with duplicate DSD chunk
+        let mut dff2 = Vec::from(&b"FRM8\x00\x00\x00\x00\x00\x00\x00\x00DSD "[..]);
+        let mut prop = Vec::from(&b"SND "[..]);
+        prop.extend_from_slice(b"FS  ");
+        prop.extend_from_slice(&4u64.to_be_bytes());
+        prop.extend_from_slice(&2_822_400u32.to_be_bytes());
+        prop.extend_from_slice(b"CHNL");
+        prop.extend_from_slice(&2u64.to_be_bytes());
+        prop.extend_from_slice(&1u16.to_be_bytes());
+        prop.extend_from_slice(b"CMPR");
+        prop.extend_from_slice(&4u64.to_be_bytes());
+        prop.extend_from_slice(b"DSD ");
+        dff2.extend_from_slice(b"PROP");
+        dff2.extend_from_slice(&(prop.len() as u64).to_be_bytes());
+        dff2.extend_from_slice(&prop);
+        for _ in 0..2 {
+            dff2.extend_from_slice(b"DSD ");
+            dff2.extend_from_slice(&4u64.to_be_bytes());
+            dff2.extend_from_slice(&[0x69; 4]);
+        }
+        let dff2_sz = (dff2.len() - 12) as u64;
+        dff2[4..12].copy_from_slice(&dff2_sz.to_be_bytes());
+        assert!(decode_dff(&dff2).is_err());
+    }
 }

@@ -101,6 +101,15 @@ impl HrirBank {
         let sr = sample_rate as f64;
         let head_r = 0.0875;
         let speed = 343.0;
+        let max_itd_samples = ((head_r / speed) * (PI * 0.5 + 1.0) * sr).ceil() as usize;
+        // Scale impulse length and FFT window so high sample rates (88.2–384 kHz) never wrap or truncate ITD.
+        let min_ir_len = max_itd_samples
+            .saturating_mul(2)
+            .saturating_add(32)
+            .next_power_of_two()
+            .max(64);
+        let ir_len = ir_len.max(min_ir_len);
+        let n_fft = ir_len.next_power_of_two().max(64);
         let mut pairs = Vec::with_capacity(36 * 7);
         let elevs = [-30.0, -15.0, 0.0, 15.0, 30.0, 50.0, 75.0];
 
@@ -111,7 +120,7 @@ impl HrirBank {
                 let el = el_deg * PI / 180.0;
                 let eff_sin = (az.sin() * el.cos()).clamp(-1.0, 1.0);
                 let itd_sec = (head_r / speed) * (eff_sin + eff_sin.asin());
-                let base_delay = ir_len as f64 * 0.25;
+                let base_delay = (ir_len as f64 * 0.25).max(8.0);
                 let (d_l, d_r) = if itd_sec >= 0.0 {
                     (base_delay + itd_sec * sr, base_delay)
                 } else {
@@ -119,7 +128,6 @@ impl HrirBank {
                 };
 
                 // Spectral pinna + head-shadow shaping synthesized via IFFT for smooth phase.
-                let n_fft = ir_len.next_power_of_two().max(64);
                 let make_ear = |delay: f64, contra: f64| -> Vec<f64> {
                     let mut spec = vec![Cpx::new(0.0, 0.0); n_fft];
                     let fc_shadow = 1600.0 + (1.0 - contra) * 14000.0;
@@ -139,7 +147,12 @@ impl HrirBank {
                         let mag = (shadow * pinna * rear_hf * front_boost * (1.0 - 0.48 * contra))
                             .clamp(0.04, 1.3);
                         let ph = -2.0 * PI * k as f64 * delay / n_fft as f64;
-                        *slot = Cpx::new(mag * ph.cos(), mag * ph.sin());
+                        let im = if k == 0 || k == n_fft / 2 {
+                            0.0
+                        } else {
+                            mag * ph.sin()
+                        };
+                        *slot = Cpx::new(mag * ph.cos(), im);
                     }
                     for k in 1..(n_fft / 2) {
                         spec[n_fft - k] = Cpx::new(spec[k].re, -spec[k].im);
@@ -353,5 +366,18 @@ mod tests {
         let e_l: f64 = pair.left.iter().map(|v| v * v).sum();
         let e_r: f64 = pair.right.iter().map(|v| v * v).sum();
         assert!(e_r > e_l * 1.8, "expected right-ear energy dominance");
+
+        // At 96 kHz, ir_len must scale beyond 64 so ITD delay never truncates or wraps.
+        let bank96 = HrirBank::parametric(96_000, 64);
+        assert!(bank96.ir_len >= 128, "ir_len={}", bank96.ir_len);
+        let p96 = bank96.nearest(90.0, 0.0);
+        let el96: f64 = p96.left.iter().map(|v| v * v).sum();
+        let er96: f64 = p96.right.iter().map(|v| v * v).sum();
+        assert!(er96 > el96 * 1.8, "expected 96 kHz right-ear dominance");
+        assert!(p96
+            .left
+            .iter()
+            .chain(p96.right.iter())
+            .all(|v| v.is_finite()));
     }
 }

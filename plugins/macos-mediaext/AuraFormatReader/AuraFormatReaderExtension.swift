@@ -27,10 +27,11 @@ final class AuraFormatReader: NSObject, MEFormatReader {
 
     init(byteSource: MEByteSource) throws {
         self.byteSource = byteSource
-        let fileLen = Int(byteSource.fileLength)
-        guard fileLen > 8 && fileLen <= 512 * 1024 * 1024 else {
+        let rawLen = byteSource.fileLength
+        guard rawLen > 8 && rawLen <= 512 * 1024 * 1024 else {
             throw MEError(.parsingFailure)
         }
+        let fileLen = Int(rawLen)
         var data = Data()
         data.reserveCapacity(fileLen)
         var total = 0
@@ -66,11 +67,20 @@ final class AuraFormatReader: NSObject, MEFormatReader {
         guard let validHandle = opened else {
             throw MEError(.parsingFailure)
         }
-        self.handle = validHandle
         var info = AuraCInfo()
-        _ = aura_c_info(validHandle, &info)
+        guard aura_c_info(validHandle, &info) == 0,
+              info.sample_rate >= 1,
+              info.sample_rate <= UInt32(Int32.max),
+              info.channels >= 1,
+              info.channels <= 16,
+              (info.bits_per_sample == 16 || info.bits_per_sample == 24 || info.bits_per_sample == 32),
+              info.total_frames <= UInt64(Int64.max) else {
+            aura_c_close(validHandle)
+            throw MEError(.parsingFailure)
+        }
+        self.handle = validHandle
         self.streamInfo = info
-        self.sampleRate = Double(max(1, info.sample_rate))
+        self.sampleRate = Double(info.sample_rate)
         super.init()
     }
 
@@ -112,7 +122,7 @@ final class AuraFormatReader: NSObject, MEFormatReader {
 }
 
 final class AuraTrackReader: NSObject, METrackReader {
-    private unowned let parent: AuraFormatReader
+    private let parent: AuraFormatReader
     private let info: AuraCInfo
     private let formatDesc: CMAudioFormatDescription
     private let chunkFrames: UInt64 = 4096
@@ -169,11 +179,22 @@ final class AuraTrackReader: NSObject, METrackReader {
         atPresentationTimeStamp presentationTimeStamp: CMTime,
         completionHandler: @escaping ((any MESampleCursor)?, (any Error)?) -> Void
     ) {
-        let secs = presentationTimeStamp.isNumeric ? presentationTimeStamp.seconds : (presentationTimeStamp == .positiveInfinity ? Double.greatestFiniteMagnitude : 0)
-        let rawFrame = secs >= Double(info.total_frames) / Double(max(1, info.sample_rate))
-            ? Int64(info.total_frames)
-            : max(0, Int64(secs * Double(info.sample_rate)))
-        let cursor = AuraSampleCursor(parent: parent, info: info, formatDesc: formatDesc, frame: UInt64(rawFrame), chunkFrames: chunkFrames)
+        let maxFrame = Int64(info.total_frames)
+        let sr = Double(info.sample_rate)
+        let clampedFrame: Int64
+        if presentationTimeStamp == .positiveInfinity {
+            clampedFrame = maxFrame
+        } else if !presentationTimeStamp.isNumeric || !presentationTimeStamp.seconds.isFinite || presentationTimeStamp.seconds <= 0 {
+            clampedFrame = 0
+        } else {
+            let scaled = presentationTimeStamp.seconds * sr
+            if !scaled.isFinite || scaled >= Double(maxFrame) {
+                clampedFrame = maxFrame
+            } else {
+                clampedFrame = max(0, Int64(scaled))
+            }
+        }
+        let cursor = AuraSampleCursor(parent: parent, info: info, formatDesc: formatDesc, frame: UInt64(clampedFrame), chunkFrames: chunkFrames)
         completionHandler(cursor, nil)
     }
 
@@ -203,7 +224,8 @@ final class AuraTrackReader: NSObject, METrackReader {
 
     func loadTotalSampleDataLength(completionHandler: @escaping (Int64, (any Error)?) -> Void) {
         let fb = Int64(info.channels) * Int64(info.bits_per_sample / 8)
-        completionHandler(Int64(info.total_frames) * fb, nil)
+        let prod = Int64(info.total_frames).multipliedReportingOverflow(by: fb)
+        completionHandler(prod.overflow ? Int64.max : prod.partialValue, nil)
     }
 
     func loadEstimatedDataRate(completionHandler: @escaping (Float, (any Error)?) -> Void) {
@@ -217,7 +239,7 @@ final class AuraTrackReader: NSObject, METrackReader {
 }
 
 final class AuraSampleCursor: NSObject, MESampleCursor, NSCopying {
-    private unowned let parent: AuraFormatReader
+    private let parent: AuraFormatReader
     private let info: AuraCInfo
     private let formatDesc: CMAudioFormatDescription
     private var currentFrame: UInt64
@@ -250,14 +272,30 @@ final class AuraSampleCursor: NSObject, MESampleCursor, NSCopying {
     }
 
     func stepInDecodeOrder(by stepCount: Int64, completionHandler: @escaping (Int64, (any Error)?) -> Void) {
-        let delta = stepCount.multipliedReportingOverflow(by: Int64(chunkFrames))
+        let cur = Int64(currentFrame)
+        let total = Int64(info.total_frames)
+        let chunk = Int64(chunkFrames)
+        let delta = stepCount.multipliedReportingOverflow(by: chunk)
         let target: Int64
         if delta.overflow {
-            target = stepCount > 0 ? Int64(info.total_frames) : 0
+            target = stepCount > 0 ? total : 0
         } else {
-            target = max(0, min(Int64(info.total_frames), Int64(currentFrame) + delta.partialValue))
+            let sum = cur.addingReportingOverflow(delta.partialValue)
+            if sum.overflow {
+                target = delta.partialValue > 0 ? total : 0
+            } else {
+                target = max(0, min(total, sum.partialValue))
+            }
         }
-        let moved = (target - Int64(currentFrame)) / Int64(chunkFrames)
+        let diff = target - cur
+        let moved: Int64
+        if diff > 0 {
+            moved = (diff + chunk - 1) / chunk
+        } else if diff < 0 {
+            moved = -(((-diff) + chunk - 1) / chunk)
+        } else {
+            moved = 0
+        }
         currentFrame = UInt64(target)
         completionHandler(moved, nil)
     }
@@ -267,9 +305,22 @@ final class AuraSampleCursor: NSObject, MESampleCursor, NSCopying {
     }
 
     func stepByDecodeTime(_ deltaDecodeTime: CMTime, completionHandler: @escaping (CMTime, Bool, (any Error)?) -> Void) {
-        let deltaFrames = deltaDecodeTime.isNumeric ? Int64(deltaDecodeTime.seconds * Double(info.sample_rate)) : 0
-        let target = max(0, min(Int64(info.total_frames), Int64(currentFrame) + deltaFrames))
-        let actual = target - Int64(currentFrame)
+        let cur = Int64(currentFrame)
+        let total = Int64(info.total_frames)
+        var target = cur
+        if deltaDecodeTime.isNumeric && deltaDecodeTime.seconds.isFinite {
+            let scaled = deltaDecodeTime.seconds * Double(info.sample_rate)
+            if scaled.isFinite {
+                let deltaFrames = scaled >= Double(Int64.max / 2) ? total : (scaled <= Double(Int64.min / 2) ? -total : Int64(scaled))
+                let sum = cur.addingReportingOverflow(deltaFrames)
+                if sum.overflow {
+                    target = deltaFrames > 0 ? total : 0
+                } else {
+                    target = max(0, min(total, sum.partialValue))
+                }
+            }
+        }
+        let actual = target - cur
         currentFrame = UInt64(target)
         completionHandler(CMTime(value: actual, timescale: CMTimeScale(info.sample_rate)), false, nil)
     }
@@ -311,7 +362,7 @@ final class AuraSampleCursor: NSObject, MESampleCursor, NSCopying {
 
         let actualBytes = Int(framesGot) * fb
         var blockBuf: CMBlockBuffer?
-        CMBlockBufferCreateWithMemoryBlock(
+        let bbStatus = CMBlockBufferCreateWithMemoryBlock(
             allocator: kCFAllocatorDefault,
             memoryBlock: nil,
             blockLength: actualBytes,
@@ -322,14 +373,19 @@ final class AuraSampleCursor: NSObject, MESampleCursor, NSCopying {
             flags: 0,
             blockBufferOut: &blockBuf
         )
-        guard let bb = blockBuf else {
+        guard bbStatus == kCMBlockBufferNoErr, let bb = blockBuf else {
             completionHandler(nil, MEError(.parsingFailure))
             return
         }
+        var replaceStatus: OSStatus = kCMBlockBufferNoErr
         rawData.withUnsafeBytes { buf in
             if let base = buf.baseAddress {
-                CMBlockBufferReplaceDataBytes(with: base, blockBuffer: bb, offsetIntoDestination: 0, dataLength: actualBytes)
+                replaceStatus = CMBlockBufferReplaceDataBytes(with: base, blockBuffer: bb, offsetIntoDestination: 0, dataLength: actualBytes)
             }
+        }
+        guard replaceStatus == kCMBlockBufferNoErr else {
+            completionHandler(nil, MEError(.parsingFailure))
+            return
         }
         var sampleBuf: CMSampleBuffer?
         let pts = CMTime(value: Int64(currentFrame), timescale: CMTimeScale(info.sample_rate))

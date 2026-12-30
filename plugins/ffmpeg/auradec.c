@@ -14,6 +14,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+#include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,7 +40,7 @@ typedef struct AuraDemuxContext {
 
 static int aura_probe(const AVProbeData *p)
 {
-    if (p->buf_size >= 8 && memcmp(p->buf, "AURA\x00\x01\x00\x00", 8) == 0)
+    if (p && p->buf && p->buf_size >= 8 && memcmp(p->buf, "AURA\x00\x01\x00\x00", 8) == 0)
         return AVPROBE_SCORE_MAX;
     return 0;
 }
@@ -54,6 +55,9 @@ static int aura_read_header(AVFormatContext *s)
     char err_buf[256] = {0};
     AVStream *st = NULL;
     enum AVCodecID codec_id = AV_CODEC_ID_NONE;
+
+    if (!pb)
+        return AVERROR(EINVAL);
 
     buf = av_malloc(cap);
     if (!buf)
@@ -95,19 +99,21 @@ static int aura_read_header(AVFormatContext *s)
 
     if (aura_c_info(ctx->handle, &ctx->info) != 0 ||
         ctx->info.sample_rate == 0 ||
-        ctx->info.channels == 0 || ctx->info.channels > 16) {
+        ctx->info.sample_rate > (uint32_t)INT_MAX ||
+        ctx->info.channels == 0 || ctx->info.channels > 16 ||
+        ctx->info.total_frames > (uint64_t)INT64_MAX) {
         aura_c_close(ctx->handle);
         ctx->handle = NULL;
         return AVERROR_INVALIDDATA;
     }
 
-    if (ctx->info.is_float) {
+    if (ctx->info.is_float && ctx->info.bits_per_sample == 32) {
         codec_id = AV_CODEC_ID_PCM_F32LE;
-    } else if (ctx->info.bits_per_sample == 16) {
+    } else if (!ctx->info.is_float && ctx->info.bits_per_sample == 16) {
         codec_id = AV_CODEC_ID_PCM_S16LE;
-    } else if (ctx->info.bits_per_sample == 24) {
+    } else if (!ctx->info.is_float && ctx->info.bits_per_sample == 24) {
         codec_id = AV_CODEC_ID_PCM_S24LE;
-    } else if (ctx->info.bits_per_sample == 32) {
+    } else if (!ctx->info.is_float && ctx->info.bits_per_sample == 32) {
         codec_id = AV_CODEC_ID_PCM_S32LE;
     } else {
         aura_c_close(ctx->handle);
@@ -134,6 +140,10 @@ static int aura_read_header(AVFormatContext *s)
     st->codecpar->bit_rate = (int64_t)ctx->info.sample_rate * (int64_t)ctx->frame_bytes * 8;
 #if LIBAVUTIL_VERSION_MAJOR >= 58 || (LIBAVUTIL_VERSION_MAJOR == 57 && LIBAVUTIL_VERSION_MINOR >= 24)
     av_channel_layout_default(&st->codecpar->ch_layout, ctx->info.channels);
+    if (st->codecpar->ch_layout.nb_channels <= 0) {
+        st->codecpar->ch_layout.order = AV_CHANNEL_ORDER_UNSPEC;
+        st->codecpar->ch_layout.nb_channels = ctx->info.channels;
+    }
 #else
     st->codecpar->channels = ctx->info.channels;
     st->codecpar->channel_layout = (uint64_t)av_get_default_channel_layout(ctx->info.channels);
@@ -184,18 +194,27 @@ static int aura_read_packet(AVFormatContext *s, AVPacket *pkt)
 static int aura_read_seek(AVFormatContext *s, int stream_index, int64_t timestamp, int flags)
 {
     AuraDemuxContext *ctx = s->priv_data;
-    (void)stream_index;
-    (void)flags;
+    int64_t target_frame;
 
     if (!ctx->handle)
         return AVERROR(EINVAL);
+    if (flags & AVSEEK_FLAG_BYTE)
+        return AVERROR(ENOSYS);
+    if (stream_index == -1) {
+        AVRational tb = { 1, (int)ctx->info.sample_rate };
+        target_frame = timestamp <= 0 ? 0 : av_rescale_q(timestamp, AV_TIME_BASE_Q, tb);
+    } else if (stream_index == 0) {
+        target_frame = timestamp;
+    } else {
+        return AVERROR(EINVAL);
+    }
 
-    if (timestamp <= 0) {
+    if (target_frame <= 0) {
         ctx->cursor_frame = 0;
-    } else if ((uint64_t)timestamp >= ctx->info.total_frames) {
+    } else if ((uint64_t)target_frame >= ctx->info.total_frames) {
         ctx->cursor_frame = ctx->info.total_frames;
     } else {
-        ctx->cursor_frame = (uint64_t)timestamp;
+        ctx->cursor_frame = (uint64_t)target_frame;
     }
     return 0;
 }

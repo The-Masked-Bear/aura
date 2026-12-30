@@ -99,7 +99,7 @@ int main(int argc, char **argv)
     printf("FFMPEG_SMOKE READ: packets=%d total_frames=%lld\n", packets, (long long)total_frames);
 
     /* Sample-accurate seek test to halfway through the track. */
-    {
+    if (fmt->streams[0]->duration > 0) {
         int64_t mid = fmt->streams[0]->duration / 2;
         ret = aura_ff_read_seek(fmt, 0, mid, 0);
         assert(ret >= 0);
@@ -109,6 +109,15 @@ int main(int argc, char **argv)
         printf("FFMPEG_SMOKE SEEK: target=%lld got_pts=%lld duration=%lld\n",
                (long long)mid, (long long)pkt->pts, (long long)pkt->duration);
         av_packet_unref(pkt);
+
+        ret = aura_ff_read_seek(fmt, -1, 0, 0);
+        assert(ret >= 0);
+        ret = aura_ff_read_packet(fmt, pkt);
+        assert(ret >= 0 && pkt->pts == 0);
+        av_packet_unref(pkt);
+
+        assert(aura_ff_read_seek(fmt, 5, 0, 0) < 0);
+        assert(aura_ff_read_seek(fmt, 0, 0, AVSEEK_FLAG_BYTE) < 0);
     }
 
     av_packet_free(&pkt);

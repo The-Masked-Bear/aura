@@ -24,16 +24,27 @@ Copy-Item -Force -Path $srcDll -Destination $dstDll
 
 # Allow packaged/sandboxed readers to load the DLL when permitted by OS policy.
 icacls $installDir /grant "*S-1-15-2-1:(OI)(CI)RX" | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    Write-Warning "icacls returned exit code $LASTEXITCODE; continuing with install."
+}
 
-$reg = Start-Process -FilePath "regsvr32.exe" -ArgumentList "/s `"$dstDll`"" -Wait -PassThru
+$regsvr = Join-Path $env:SystemRoot "System32\regsvr32.exe"
+$reg = Start-Process -FilePath $regsvr -ArgumentList "/s `"$dstDll`"" -Wait -PassThru
 if ($reg.ExitCode -ne 0) {
     Write-Error "regsvr32 failed with exit code $($reg.ExitCode)"
     exit $reg.ExitCode
 }
 
-# Associate .aura OpenWithProgids with Windows Media Player Legacy for convenient opening.
+# Register dedicated AURA.AudioFile ProgID pointing to Windows Media Player Legacy (without altering MP3 associations).
+$wmpExe = Join-Path ${env:ProgramFiles(x86)} "Windows Media Player\wmplayer.exe"
+if (-not (Test-Path $wmpExe)) {
+    $wmpExe = Join-Path $env:ProgramFiles "Windows Media Player\wmplayer.exe"
+}
+New-Item -Path "HKLM:\SOFTWARE\Classes\AURA.AudioFile\shell\open\command" -Force | Out-Null
+Set-ItemProperty -Path "HKLM:\SOFTWARE\Classes\AURA.AudioFile" -Name "(Default)" -Value "AURA Lossless Audio File" | Out-Null
+Set-ItemProperty -Path "HKLM:\SOFTWARE\Classes\AURA.AudioFile\shell\open\command" -Name "(Default)" -Value "`"$wmpExe`" `"%1`"" | Out-Null
 New-Item -Path "HKLM:\SOFTWARE\Classes\.aura\OpenWithProgids" -Force | Out-Null
-New-ItemProperty -Path "HKLM:\SOFTWARE\Classes\.aura\OpenWithProgids" -Name "WMP11.AssocFile.MP3" -PropertyType String -Value "" -Force | Out-Null
+New-ItemProperty -Path "HKLM:\SOFTWARE\Classes\.aura\OpenWithProgids" -Name "AURA.AudioFile" -PropertyType String -Value "" -Force | Out-Null
 
 Write-Host "Installed AURA Media Foundation extension to $dstDll" -ForegroundColor Green
 Write-Host "Windows Media Player Legacy (wmplayer.exe) and Win32 Media Foundation apps can now play .aura files." -ForegroundColor Cyan

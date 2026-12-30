@@ -55,6 +55,9 @@ pub fn validate_block_size(block_size: usize) -> Result<(), String> {
 }
 
 fn check_master_track_agreement(hdr: &StreamHeader) -> Result<(), String> {
+    if (hdr.flags & 1) == 0 && hdr.tracks.is_empty() {
+        return Err("PCM AHDR must declare at least one audio track".into());
+    }
     if let Some(t0) = hdr.tracks.first() {
         if t0.sample_rate != hdr.sample_rate
             || t0.format != hdr.format
@@ -526,6 +529,9 @@ pub(crate) fn decode_artwork(payload: &[u8]) -> Result<Artwork, &'static str> {
         return Err("ARTW image exceeds resource limit");
     }
     let img = read_bytes(payload, &mut ap, blen).map_err(|_| "ARTW truncated image bytes")?;
+    if ap != payload.len() {
+        return Err("trailing bytes in ARTW payload");
+    }
     Ok(Artwork {
         mime,
         bytes: img.to_vec(),
@@ -559,9 +565,15 @@ impl WaveformPeaks {
             for i in f..end {
                 let mut sum = 0.0f64;
                 for c in 0..chs {
-                    sum += buf.sample_as_f64(c, i);
+                    let s = buf.sample_as_f64(c, i);
+                    sum += if s.is_finite() { s } else { 0.0 };
                 }
-                let avg = (sum / chs as f64).clamp(-1.0, 1.0);
+                let raw_avg = sum / chs as f64;
+                let avg = if raw_avg.is_finite() {
+                    raw_avg.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                };
                 if avg < mn {
                     mn = avg;
                 }
@@ -798,6 +810,10 @@ fn encode_header(h: &StreamHeader) -> Vec<u8> {
 }
 
 fn decode_header(data: &[u8]) -> Result<StreamHeader, &'static str> {
+    decode_header_inner(data, true)
+}
+
+fn decode_header_inner(data: &[u8], check_pcm_cap: bool) -> Result<StreamHeader, &'static str> {
     let mut pos = 0;
     let version_major = read_u16_le(data, &mut pos)?;
     let version_minor = read_u16_le(data, &mut pos)?;
@@ -822,7 +838,8 @@ fn decode_header(data: &[u8]) -> Result<StreamHeader, &'static str> {
     let mut master_blake3 = [0u8; 32];
     master_blake3.copy_from_slice(read_bytes(data, &mut pos, 32)?);
 
-    let tc = checked_count(track_count as u64, data.len() - pos, 54, MAX_TRACKS)?;
+    // Minimum TrackDesc with empty label: 4 + 1 + 1 + 2 + 1 + 4 + 8 + 32 = 53 bytes.
+    let tc = checked_count(track_count as u64, data.len() - pos, 53, MAX_TRACKS)?;
     let mut tracks = Vec::with_capacity(tc);
     let mut agg_pcm_bytes = 0u64;
     for _ in 0..tc {
@@ -849,7 +866,7 @@ fn decode_header(data: &[u8]) -> Result<StreamHeader, &'static str> {
         agg_pcm_bytes = agg_pcm_bytes
             .checked_add(track_mem)
             .ok_or("aggregate PCM size overflow")?;
-        if agg_pcm_bytes > MAX_DECODE_PCM_BYTES {
+        if check_pcm_cap && agg_pcm_bytes > MAX_DECODE_PCM_BYTES {
             return Err("declared aggregate PCM size exceeds resource limit");
         }
         let mut t_hash = [0u8; 32];
@@ -1190,6 +1207,9 @@ fn decode_seek(data: &[u8]) -> Result<Vec<SeekEntry>, &'static str> {
             chunk_total_len: read_u64_le(data, &mut pos)?,
         });
     }
+    if pos != data.len() {
+        return Err("trailing bytes in SEEK payload");
+    }
     Ok(out)
 }
 
@@ -1463,6 +1483,18 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
     let mut fec_stripes = 0usize;
     let mut file_digest_valid = false;
     let mut end_seen = false;
+    let mut asig_seen = false;
+    let mut meta_seen = false;
+    let mut stem_seen = false;
+    let mut objd_seen = false;
+    let mut objm_seen = false;
+    let mut drcp_seen = false;
+    let mut chap_seen = false;
+    let mut lyrc_seen = false;
+    let mut peak_seen = false;
+    let mut artw_seen = false;
+    let mut prov_seen = false;
+    let mut seek_offset_seen: Option<u64> = None;
 
     while pos + 12 <= bytes.len() {
         let chunk_start = pos;
@@ -1481,6 +1513,13 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
         let payload = &bytes[pos..end];
         pos = end;
 
+        if asig_seen && fourcc != b"END!" {
+            return Err("unexpected chunk after ASIG signature chunk".into());
+        }
+        if fourcc != b"AHDR" && header.is_none() {
+            return Err("chunk encountered before AHDR header".into());
+        }
+
         match fourcc {
             b"AHDR" => {
                 if header.is_some() {
@@ -1498,38 +1537,74 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
                 chunk_count += 1;
             }
             b"META" => {
+                if meta_seen {
+                    return Err("duplicate META chunk".into());
+                }
+                meta_seen = true;
                 metadata = Metadata::decode(payload).map_err(|e| format!("META: {e}"))?;
                 chunk_count += 1;
             }
             b"STEM" => {
+                if stem_seen {
+                    return Err("duplicate STEM chunk".into());
+                }
+                stem_seen = true;
                 stems = decode_stems(payload).map_err(|e| format!("STEM: {e}"))?;
                 chunk_count += 1;
             }
             b"OBJD" => {
+                if objd_seen {
+                    return Err("duplicate OBJD chunk".into());
+                }
+                objd_seen = true;
                 objects = decode_objects(payload).map_err(|e| format!("OBJD: {e}"))?;
                 chunk_count += 1;
             }
             b"OBJM" => {
+                if objm_seen {
+                    return Err("duplicate OBJM chunk".into());
+                }
+                objm_seen = true;
                 keyframes = decode_keyframes(payload).map_err(|e| format!("OBJM: {e}"))?;
                 chunk_count += 1;
             }
             b"DRCP" => {
+                if drcp_seen {
+                    return Err("duplicate DRCP chunk".into());
+                }
+                drcp_seen = true;
                 drc_profiles = decode_drc(payload).map_err(|e| format!("DRCP: {e}"))?;
                 chunk_count += 1;
             }
             b"CHAP" => {
+                if chap_seen {
+                    return Err("duplicate CHAP chunk".into());
+                }
+                chap_seen = true;
                 chapters = decode_chapters(payload).map_err(|e| format!("CHAP: {e}"))?;
                 chunk_count += 1;
             }
             b"LYRC" => {
+                if lyrc_seen {
+                    return Err("duplicate LYRC chunk".into());
+                }
+                lyrc_seen = true;
                 lyrics = decode_lyrics(payload).map_err(|e| format!("LYRC: {e}"))?;
                 chunk_count += 1;
             }
             b"PEAK" => {
+                if peak_seen {
+                    return Err("duplicate PEAK chunk".into());
+                }
+                peak_seen = true;
                 peaks = Some(decode_peaks(payload).map_err(|e| format!("PEAK: {e}"))?);
                 chunk_count += 1;
             }
             b"ARTW" => {
+                if artw_seen {
+                    return Err("duplicate ARTW chunk".into());
+                }
+                artw_seen = true;
                 artwork = Some(decode_artwork(payload).map_err(|e| format!("ARTW: {e}"))?);
                 chunk_count += 1;
             }
@@ -1553,6 +1628,10 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
                 chunk_count += 1;
             }
             b"PROV" => {
+                if prov_seen {
+                    return Err("duplicate PROV chunk".into());
+                }
+                prov_seen = true;
                 provenance = Metadata::decode(payload).map_err(|e| format!("PROV: {e}"))?;
                 chunk_count += 1;
             }
@@ -1623,11 +1702,20 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
                 chunk_count += 1;
             }
             b"SEEK" => {
+                if seek_offset_seen.is_some() {
+                    return Err("duplicate SEEK chunk".into());
+                }
+                seek_offset_seen = Some(chunk_start as u64);
                 seek_table = decode_seek(payload).map_err(|e| format!("SEEK: {e}"))?;
                 chunk_count += 1;
             }
             b"FPAR" => {
+                let _ = FecStripe::decode(payload).map_err(|e| format!("FPAR: {e}"))?;
                 fec_stripes += 1;
+                chunk_count += 1;
+            }
+            b"ASIG" => {
+                asig_seen = true;
                 chunk_count += 1;
             }
             b"END!" => {
@@ -1636,6 +1724,19 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
                 }
                 if pos != bytes.len() {
                     return Err("trailing bytes after END! footer".into());
+                }
+                let end_chunk_count = u64::from_le_bytes(payload[0..8].try_into().unwrap());
+                let end_seek_offset = u64::from_le_bytes(payload[8..16].try_into().unwrap());
+                if end_chunk_count != chunk_count {
+                    return Err(format!(
+                        "END! chunk_count mismatch (expected {end_chunk_count}, got {chunk_count})"
+                    ));
+                }
+                let expected_seek = seek_offset_seen.unwrap_or(0);
+                if end_seek_offset != expected_seek {
+                    return Err(format!(
+                        "END! seek_offset mismatch (expected {expected_seek}, got {end_seek_offset})"
+                    ));
                 }
                 let mut stored_digest = [0u8; 32];
                 stored_digest.copy_from_slice(&payload[16..48]);
@@ -1764,12 +1865,23 @@ pub fn decode_aura(bytes: &[u8]) -> Result<(AuraDocument, AuraIndex), String> {
     Ok((doc, index))
 }
 
+const MAX_AURA_FILE_READ_BYTES: u64 = 1024 * 1024 * 1024;
+
 pub fn read_aura_file(path: &Path) -> Result<(AuraDocument, AuraIndex), String> {
-    let mut bytes = Vec::new();
-    File::open(path)
-        .map_err(|e| format!("failed to open {}: {e}", path.display()))?
+    let f = File::open(path).map_err(|e| format!("failed to open {}: {e}", path.display()))?;
+    let meta_len = f.metadata().map_err(|e| e.to_string())?.len();
+    if meta_len > MAX_AURA_FILE_READ_BYTES {
+        return Err(
+            "AURA file exceeds 1 GiB in-memory read limit; use verify --stream or seek-test".into(),
+        );
+    }
+    let mut bytes = Vec::with_capacity(meta_len as usize);
+    f.take(MAX_AURA_FILE_READ_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    if bytes.len() as u64 > MAX_AURA_FILE_READ_BYTES {
+        return Err("AURA file grew past 1 GiB in-memory read limit".into());
+    }
     decode_aura(&bytes)
 }
 
@@ -1789,6 +1901,12 @@ pub fn read_seek_slice(
     let file_len = f.metadata().map_err(|e| e.to_string())?.len();
     if file_len < 68 {
         return Err("file too short".into());
+    }
+
+    let mut magic = [0u8; 8];
+    f.read_exact(&mut magic).map_err(|e| e.to_string())?;
+    if &magic != MAGIC {
+        return Err("bad AURA magic signature".into());
     }
 
     // Read END! footer (last 60 bytes: 4 FourCC + 8 len + 48 payload)
@@ -1825,7 +1943,8 @@ pub fn read_seek_slice(
     }
     let mut ahdr_buf = vec![0u8; ahdr_len];
     f.read_exact(&mut ahdr_buf).map_err(|e| e.to_string())?;
-    let hdr = decode_header(&ahdr_buf).map_err(|e| e.to_string())?;
+    let hdr = decode_header_inner(&ahdr_buf, false).map_err(|e| e.to_string())?;
+    check_master_track_agreement(&hdr)?;
     let tdesc = hdr
         .tracks
         .iter()
@@ -1980,6 +2099,7 @@ pub fn repair_aura_bytes(bytes: &[u8]) -> Result<(Vec<u8>, RepairReport), String
     let mut pos = 8usize;
     let mut afrm_positions: Vec<usize> = Vec::new();
     let mut fpar_positions: Vec<(usize, FecStripe)> = Vec::new();
+    let mut orig_end_payload: Option<[u8; 48]> = None;
 
     while pos + 12 <= bytes.len() {
         let mut fourcc = [0u8; 4];
@@ -1989,7 +2109,7 @@ pub fn repair_aura_bytes(bytes: &[u8]) -> Result<(Vec<u8>, RepairReport), String
         pos = pos.checked_add(12).ok_or("repair offset overflow")?;
         let end = pos.checked_add(len).ok_or("repair chunk offset overflow")?;
         if end > bytes.len() {
-            break;
+            return Err("truncated chunk encountered during repair (unrecoverable)".into());
         }
         let payload = bytes[pos..end].to_vec();
         pos = end;
@@ -1997,9 +2117,9 @@ pub fn repair_aura_bytes(bytes: &[u8]) -> Result<(Vec<u8>, RepairReport), String
         if &fourcc == b"AFRM" {
             afrm_positions.push(ci);
         } else if &fourcc == b"FPAR" {
-            if let Ok(stripe) = FecStripe::decode(&payload) {
-                fpar_positions.push((ci, stripe));
-            }
+            let stripe = FecStripe::decode(&payload)
+                .map_err(|e| format!("corrupt FPAR chunk prevents safe repair: {e}"))?;
+            fpar_positions.push((ci, stripe));
         }
         if &fourcc == b"END!" {
             if payload.len() != 48 {
@@ -2008,46 +2128,63 @@ pub fn repair_aura_bytes(bytes: &[u8]) -> Result<(Vec<u8>, RepairReport), String
             if pos != bytes.len() {
                 return Err("trailing bytes after END! footer".into());
             }
+            let mut ep = [0u8; 48];
+            ep.copy_from_slice(&payload);
+            orig_end_payload = Some(ep);
             chunks.push((fourcc, payload));
             break;
         }
         chunks.push((fourcc, payload));
     }
 
+    let orig_end = orig_end_payload
+        .ok_or("missing END! footer chunk (file truncated; refusing unsafe re-sign)")?;
     if fpar_positions.is_empty() {
         return Err("no valid FPAR Reed-Solomon parity chunks found in file".into());
     }
 
-    let mut total_repaired = 0usize;
+    // Reject duplicate/overlapping or out-of-range FPAR stripe coverage before repairing.
+    let mut covered = vec![false; afrm_positions.len()];
     for (_, stripe) in &fpar_positions {
         let first =
             usize::try_from(stripe.first_frame_idx).map_err(|_| "FPAR first_frame_idx overflow")?;
         let k = stripe.data_shards as usize;
+        let end_idx = first.checked_add(k).ok_or("FPAR stripe range overflow")?;
+        if end_idx > afrm_positions.len() {
+            return Err("FPAR stripe references missing AFRM frame beyond EOF".into());
+        }
+        for slot in &mut covered[first..end_idx] {
+            if *slot {
+                return Err("duplicate or overlapping FPAR stripe range".into());
+            }
+            *slot = true;
+        }
+    }
+
+    let mut total_repaired = 0usize;
+    for (_, stripe) in &fpar_positions {
+        let first = stripe.first_frame_idx as usize;
+        let k = stripe.data_shards as usize;
         let mut shards: Vec<Option<Vec<u8>>> = (0..k)
-            .map(|i| {
-                first
-                    .checked_add(i)
-                    .and_then(|idx| afrm_positions.get(idx))
-                    .map(|&ci| chunks[ci].1.clone())
-            })
+            .map(|i| Some(chunks[afrm_positions[first + i]].1.clone()))
             .collect();
         let repaired = stripe.repair(&mut shards)?;
         total_repaired += repaired;
         for (i, slot) in shards.into_iter().enumerate() {
-            if let (Some(idx), Some(data)) = (first.checked_add(i), slot) {
-                if let Some(&ci) = afrm_positions.get(idx) {
-                    chunks[ci].1 = data;
-                }
+            if let Some(data) = slot {
+                chunks[afrm_positions[first + i]].1 = data;
             }
         }
     }
 
-    // Rebuild container bytes, update SEEK offsets if lengths stayed identical, and re-sign END!.
+    // Rebuild container bytes preserving exact chunk framing and verify against original END! digest
+    // so non-AFRM corruption or ASIG invalidation can never be silently laundered.
     let mut out = Vec::with_capacity(bytes.len());
     out.extend_from_slice(MAGIC);
     let mut seek_offset = 0u64;
     let mut chunk_count = 0u64;
     let mut seek_entries = Vec::new();
+    let has_asig = chunks.iter().any(|(f, _)| f == b"ASIG");
 
     for (fourcc, payload) in &chunks {
         if fourcc == b"END!" {
@@ -2055,7 +2192,13 @@ pub fn repair_aura_bytes(bytes: &[u8]) -> Result<(Vec<u8>, RepairReport), String
         }
         if fourcc == b"SEEK" {
             seek_offset = out.len() as u64;
-            write_chunk(&mut out, b"SEEK", &encode_seek(&seek_entries));
+            let rebuilt_seek = encode_seek(&seek_entries);
+            if has_asig && rebuilt_seek != *payload {
+                return Err(
+                    "SEEK layout changed on signed container; refusing to invalidate ASIG".into(),
+                );
+            }
+            write_chunk(&mut out, b"SEEK", &rebuilt_seek);
             chunk_count += 1;
             continue;
         }
@@ -2077,6 +2220,12 @@ pub fn repair_aura_bytes(bytes: &[u8]) -> Result<(Vec<u8>, RepairReport), String
     }
 
     let file_digest = blake3::hash(&out);
+    if file_digest != orig_end[16..48] {
+        return Err(
+            "non-AFRM container bytes (header, metadata, SEEK, FPAR, or ASIG) are damaged beyond AFRM parity recovery; refusing to re-sign END!"
+                .into(),
+        );
+    }
     let mut end_payload = Vec::with_capacity(48);
     end_payload.extend_from_slice(&chunk_count.to_le_bytes());
     end_payload.extend_from_slice(&seek_offset.to_le_bytes());
@@ -2199,7 +2348,17 @@ pub fn decode_dsd_aura_full(bytes: &[u8]) -> Result<(DsdBuffer, DsdExtras), Stri
     let mut hdr: Option<StreamHeader> = None;
     let mut extras = DsdExtras::default();
     let mut dsd_out = None;
+    let mut end_seen = false;
     let mut end_valid = false;
+    let mut asig_seen = false;
+    let mut meta_seen = false;
+    let mut chap_seen = false;
+    let mut lyrc_seen = false;
+    let mut artw_seen = false;
+    let mut prov_seen = false;
+    let mut seek_offset_seen: Option<u64> = None;
+    let mut chunk_count = 0u64;
+
     while pos + 12 <= bytes.len() {
         let start = pos;
         let fourcc = &bytes[pos..pos + 4];
@@ -2212,17 +2371,54 @@ pub fn decode_dsd_aura_full(bytes: &[u8]) -> Result<(DsdBuffer, DsdExtras), Stri
         }
         let payload = &bytes[pos..end];
         pos = end;
+
+        if asig_seen && fourcc != b"END!" {
+            return Err("unexpected chunk after ASIG signature in DSD AURA".into());
+        }
+        if fourcc != b"AHDR" && hdr.is_none() {
+            return Err("chunk encountered before AHDR in DSD AURA".into());
+        }
+
         match fourcc {
             b"AHDR" => {
                 if hdr.is_some() {
                     return Err("duplicate AHDR in DSD AURA".into());
                 }
                 hdr = Some(decode_header(payload).map_err(|e| format!("AHDR: {e}"))?);
+                chunk_count += 1;
             }
-            b"META" => extras.metadata = Metadata::decode(payload).map_err(|e| e.to_string())?,
-            b"CHAP" => extras.chapters = decode_chapters(payload).map_err(|e| e.to_string())?,
-            b"LYRC" => extras.lyrics = decode_lyrics(payload).map_err(|e| e.to_string())?,
-            b"ARTW" => extras.artwork = Some(decode_artwork(payload).map_err(|e| e.to_string())?),
+            b"META" => {
+                if meta_seen {
+                    return Err("duplicate META in DSD AURA".into());
+                }
+                meta_seen = true;
+                extras.metadata = Metadata::decode(payload).map_err(|e| e.to_string())?;
+                chunk_count += 1;
+            }
+            b"CHAP" => {
+                if chap_seen {
+                    return Err("duplicate CHAP in DSD AURA".into());
+                }
+                chap_seen = true;
+                extras.chapters = decode_chapters(payload).map_err(|e| e.to_string())?;
+                chunk_count += 1;
+            }
+            b"LYRC" => {
+                if lyrc_seen {
+                    return Err("duplicate LYRC in DSD AURA".into());
+                }
+                lyrc_seen = true;
+                extras.lyrics = decode_lyrics(payload).map_err(|e| e.to_string())?;
+                chunk_count += 1;
+            }
+            b"ARTW" => {
+                if artw_seen {
+                    return Err("duplicate ARTW in DSD AURA".into());
+                }
+                artw_seen = true;
+                extras.artwork = Some(decode_artwork(payload).map_err(|e| e.to_string())?);
+                chunk_count += 1;
+            }
             b"XMET" => {
                 let mut blocks = decode_raw_metadata(payload).map_err(|e| e.to_string())?;
                 if extras.raw_metadata.len().saturating_add(blocks.len()) > MAX_RAW_META_BLOCKS {
@@ -2237,9 +2433,35 @@ pub fn decode_dsd_aura_full(bytes: &[u8]) -> Result<(DsdBuffer, DsdExtras), Stri
                     return Err("XMET: total raw metadata exceeds resource limit".into());
                 }
                 extras.raw_metadata.append(&mut blocks);
+                chunk_count += 1;
             }
-            b"PROV" => extras.provenance = Metadata::decode(payload).map_err(|e| e.to_string())?,
-            b"DSD1" => dsd_out = Some(decode_dsd_chunk(payload).map_err(|e| e.to_string())?),
+            b"PROV" => {
+                if prov_seen {
+                    return Err("duplicate PROV in DSD AURA".into());
+                }
+                prov_seen = true;
+                extras.provenance = Metadata::decode(payload).map_err(|e| e.to_string())?;
+                chunk_count += 1;
+            }
+            b"DSD1" => {
+                if dsd_out.is_some() {
+                    return Err("duplicate DSD1 chunk in DSD AURA".into());
+                }
+                dsd_out = Some(decode_dsd_chunk(payload).map_err(|e| e.to_string())?);
+                chunk_count += 1;
+            }
+            b"SEEK" => {
+                if seek_offset_seen.is_some() {
+                    return Err("duplicate SEEK chunk in DSD AURA".into());
+                }
+                seek_offset_seen = Some(start as u64);
+                let _ = decode_seek(payload).map_err(|e| format!("SEEK: {e}"))?;
+                chunk_count += 1;
+            }
+            b"ASIG" => {
+                asig_seen = true;
+                chunk_count += 1;
+            }
             b"END!" => {
                 if payload.len() != 48 {
                     return Err("invalid DSD AURA END! chunk length".into());
@@ -2247,25 +2469,48 @@ pub fn decode_dsd_aura_full(bytes: &[u8]) -> Result<(DsdBuffer, DsdExtras), Stri
                 if pos != bytes.len() {
                     return Err("trailing bytes after DSD AURA END! footer".into());
                 }
+                let end_chunk_count = u64::from_le_bytes(payload[0..8].try_into().unwrap());
+                let end_seek_offset = u64::from_le_bytes(payload[8..16].try_into().unwrap());
+                if end_chunk_count != chunk_count {
+                    return Err(format!(
+                        "DSD AURA END! chunk_count mismatch (expected {end_chunk_count}, got {chunk_count})"
+                    ));
+                }
+                let expected_seek = seek_offset_seen.unwrap_or(0);
+                if end_seek_offset != expected_seek {
+                    return Err(format!(
+                        "DSD AURA END! seek_offset mismatch (expected {expected_seek}, got {end_seek_offset})"
+                    ));
+                }
+                end_seen = true;
                 if blake3::hash(&bytes[..start]) == payload[16..48] {
                     end_valid = true;
                 }
                 break;
             }
-            _ => {}
+            _ => {
+                chunk_count += 1;
+            }
         }
+    }
+    if !end_seen {
+        return Err("missing END! footer in DSD AURA".into());
     }
     if !end_valid {
         return Err("DSD AURA footer digest invalid".into());
     }
+    let h = hdr.ok_or("missing AHDR in DSD AURA")?;
     let dsd = dsd_out.ok_or("no DSD1 chunk found")?;
-    if let Some(h) = hdr {
-        if (h.flags & 1) == 0
-            || h.sample_rate != dsd.sample_rate
-            || h.bed_channels as usize != dsd.num_channels()
-        {
-            return Err("DSD AURA AHDR disagrees with DSD1 stream header".into());
-        }
+    let dsd_hash = blake3::hash(&dsd.to_canonical_bytes());
+    if (h.flags & 1) == 0
+        || h.sample_rate != dsd.sample_rate
+        || h.bed_channels as usize != dsd.num_channels()
+        || h.total_frames != dsd.total_bits
+        || h.track_count != 0
+        || !h.tracks.is_empty()
+        || h.master_blake3 != dsd_hash
+    {
+        return Err("DSD AURA AHDR disagrees with DSD1 stream header or hash".into());
     }
     Ok((dsd, extras))
 }
@@ -2279,11 +2524,12 @@ pub fn decode_dsd_aura(bytes: &[u8]) -> Result<(DsdBuffer, Metadata), String> {
 /// Bounded-memory streaming verifier for multi-GB `.aura` archives.
 ///
 /// Streams chunk headers, validates every `AFRM` frame's `BLAKE3-128` digest and sequential sample
-/// coverage, validates `FPAR` parity framing, recomputes **every track's** `BLAKE3-256` and the
-/// canonical aggregate master `BLAKE3-256` hash, and checks the `END!` whole-file digest.
+/// coverage, validates `DSD1` streams, validates `FPAR` parity framing, recomputes **every track's**
+/// `BLAKE3-256` and the canonical aggregate master `BLAKE3-256` hash, and checks the `END!`
+/// `chunk_count`, `seek_offset`, and whole-file digest.
 ///
-/// Memory is bounded by `O(max_single_verified_chunk)` (specifically `AHDR`/`AFRM`/`FPAR`, capped
-/// by [`MAX_CHUNK_BYTES`]); metadata/unknown/SEEK chunks are stream-hashed in a fixed 64 KB buffer.
+/// Memory is bounded by `O(max_single_verified_chunk)` (specifically `AHDR`/`AFRM`/`FPAR`/`DSD1`,
+/// capped by [`MAX_CHUNK_BYTES`]); metadata/unknown/SEEK chunks are stream-hashed in a fixed 64 KB buffer.
 pub fn verify_aura_stream(path: &Path) -> Result<(u64, u64, usize, [u8; 32]), String> {
     let f = File::open(path).map_err(|e| format!("failed to open {}: {e}", path.display()))?;
     let mut r = BufReader::with_capacity(64 * 1024, f);
@@ -2296,8 +2542,12 @@ pub fn verify_aura_stream(path: &Path) -> Result<(u64, u64, usize, [u8; 32]), St
 
     let mut file_hasher = blake3::Hasher::new();
     file_hasher.update(&magic);
+    let mut offset = 8u64;
     let mut hdr: Option<StreamHeader> = None;
     let mut track_state: BTreeMap<u32, (u64, blake3::Hasher)> = BTreeMap::new();
+    let mut dsd_verified: Option<(u32, usize, u64, [u8; 32])> = None;
+    let mut seek_offset_seen: Option<u64> = None;
+    let mut asig_seen = false;
     let mut chunk_count = 0u64;
     let mut afrm_count = 0u64;
     let mut fpar_count = 0usize;
@@ -2309,8 +2559,16 @@ pub fn verify_aura_stream(path: &Path) -> Result<(u64, u64, usize, [u8; 32]), St
         if r.read_exact(&mut chdr).is_err() {
             break;
         }
+        let chunk_start = offset;
         let fourcc: [u8; 4] = chdr[0..4].try_into().unwrap();
         let len_u64 = u64::from_le_bytes(chdr[4..12].try_into().unwrap());
+
+        if asig_seen && &fourcc != b"END!" {
+            return Err("unexpected chunk after ASIG signature".into());
+        }
+        if &fourcc != b"AHDR" && &fourcc != b"END!" && hdr.is_none() {
+            return Err("chunk encountered before AHDR".into());
+        }
 
         if &fourcc == b"END!" {
             if len_u64 != 48 {
@@ -2323,6 +2581,19 @@ pub fn verify_aura_stream(path: &Path) -> Result<(u64, u64, usize, [u8; 32]), St
             if r.read(&mut trailing).map_err(|e| e.to_string())? != 0 {
                 return Err("trailing bytes after END! footer".into());
             }
+            let end_chunk_count = u64::from_le_bytes(payload[0..8].try_into().unwrap());
+            let end_seek_offset = u64::from_le_bytes(payload[8..16].try_into().unwrap());
+            if end_chunk_count != chunk_count {
+                return Err(format!(
+                    "streaming END! chunk_count mismatch (expected {end_chunk_count}, got {chunk_count})"
+                ));
+            }
+            let expected_seek = seek_offset_seen.unwrap_or(0);
+            if end_seek_offset != expected_seek {
+                return Err(format!(
+                    "streaming END! seek_offset mismatch (expected {expected_seek}, got {end_seek_offset})"
+                ));
+            }
             let expected_file = &payload[16..48];
             let got_file = file_hasher.finalize();
             if got_file.as_slice() != expected_file {
@@ -2333,10 +2604,14 @@ pub fn verify_aura_stream(path: &Path) -> Result<(u64, u64, usize, [u8; 32]), St
         }
 
         file_hasher.update(&chdr);
+        offset = offset
+            .checked_add(12)
+            .and_then(|v| v.checked_add(len_u64))
+            .ok_or("stream offset overflow")?;
         chunk_count += 1;
 
         match &fourcc {
-            b"AHDR" | b"AFRM" | b"FPAR" => {
+            b"AHDR" | b"AFRM" | b"FPAR" | b"DSD1" => {
                 let len = checked_chunk_len(len_u64).map_err(|e| format!("stream chunk: {e}"))?;
                 let mut payload = vec![0u8; len];
                 r.read_exact(&mut payload)
@@ -2347,7 +2622,7 @@ pub fn verify_aura_stream(path: &Path) -> Result<(u64, u64, usize, [u8; 32]), St
                     if hdr.is_some() {
                         return Err("duplicate AHDR chunk".into());
                     }
-                    let parsed = decode_header(&payload).map_err(|e| e.to_string())?;
+                    let parsed = decode_header_inner(&payload, false).map_err(|e| e.to_string())?;
                     for t in &parsed.tracks {
                         track_state.insert(t.track_id, (0u64, blake3::Hasher::new()));
                     }
@@ -2400,13 +2675,29 @@ pub fn verify_aura_stream(path: &Path) -> Result<(u64, u64, usize, [u8; 32]), St
                     thasher.update(&canon);
                     *next_off = new_off;
                     afrm_count += 1;
+                } else if &fourcc == b"DSD1" {
+                    if dsd_verified.is_some() {
+                        return Err("duplicate DSD1 chunk".into());
+                    }
+                    let dsd = decode_dsd_chunk(&payload).map_err(|e| e.to_string())?;
+                    let dhash = blake3::hash(&dsd.to_canonical_bytes());
+                    dsd_verified =
+                        Some((dsd.sample_rate, dsd.num_channels(), dsd.total_bits, dhash));
                 } else {
                     let _ = FecStripe::decode(&payload).map_err(|e| e.to_string())?;
                     fpar_count += 1;
                 }
             }
             _ => {
-                // Stream-hash metadata/SEEK/unknown chunks with fixed 64 KB buffer (no whole-chunk alloc).
+                if &fourcc == b"SEEK" {
+                    if seek_offset_seen.is_some() {
+                        return Err("duplicate SEEK chunk".into());
+                    }
+                    seek_offset_seen = Some(chunk_start);
+                } else if &fourcc == b"ASIG" {
+                    asig_seen = true;
+                }
+                // Stream-hash metadata/SEEK/ASIG/unknown chunks with fixed 64 KB buffer (no whole-chunk alloc).
                 let mut rem = len_u64;
                 while rem > 0 {
                     let take = rem.min(scratch.len() as u64) as usize;
@@ -2424,6 +2715,21 @@ pub fn verify_aura_stream(path: &Path) -> Result<(u64, u64, usize, [u8; 32]), St
     }
     let h = hdr.ok_or("missing AHDR")?;
     check_master_track_agreement(&h)?;
+
+    if (h.flags & 1) != 0 {
+        let (dsr, dch, dbits, dhash) =
+            dsd_verified.ok_or("DSD AHDR declared without DSD1 chunk")?;
+        if h.sample_rate != dsr
+            || h.bed_channels as usize != dch
+            || h.total_frames != dbits
+            || h.track_count != 0
+            || !h.tracks.is_empty()
+            || h.master_blake3 != dhash
+        {
+            return Err("streaming DSD AURA AHDR disagrees with DSD1 stream or hash".into());
+        }
+        return Ok((chunk_count, 0, fpar_count, h.master_blake3));
+    }
 
     // Verify per-track coverage + per-track BLAKE3-256 + canonical aggregate master BLAKE3-256!
     let mut master_hasher = blake3::Hasher::new();
@@ -2448,15 +2754,13 @@ pub fn verify_aura_stream(path: &Path) -> Result<(u64, u64, usize, [u8; 32]), St
         master_hasher.update(&got_track);
     }
 
-    if !h.tracks.is_empty() {
-        let expected_master = if h.tracks.len() == 1 {
-            h.tracks[0].master_blake3
-        } else {
-            master_hasher.finalize()
-        };
-        if expected_master != h.master_blake3 {
-            return Err("streaming whole-file master BLAKE3-256 mismatch".into());
-        }
+    let expected_master = if h.tracks.len() == 1 {
+        h.tracks[0].master_blake3
+    } else {
+        master_hasher.finalize()
+    };
+    if expected_master != h.master_blake3 {
+        return Err("streaming whole-file master BLAKE3-256 mismatch".into());
     }
     Ok((chunk_count, afrm_count, fpar_count, h.master_blake3))
 }
@@ -2501,6 +2805,11 @@ pub fn encode_wav_to_aura_stream_with_meta(
         validate_parity_params(k, p)?;
     }
 
+    if let (Ok(in_can), Ok(out_can)) = (wav_path.canonicalize(), aura_path.canonicalize()) {
+        if in_can == out_can {
+            return Err("refusing to stream-encode WAV onto itself (input == output)".into());
+        }
+    }
     let wf = File::open(wav_path).map_err(|e| format!("open WAV: {e}"))?;
     let wav_file_len = wf.metadata().map_err(|e| e.to_string())?.len();
     let mut wr = BufReader::with_capacity(64 * 1024, wf);
@@ -2521,6 +2830,7 @@ pub fn encode_wav_to_aura_stream_with_meta(
     let mut block_align = 0u16;
     let mut bps_bits = 0u16;
     let mut fmt_tag = 0u16;
+    let mut valid_bits = 0u16;
     let mut subfmt = [0u8; 16];
     let mut rf64_ds64: Option<(u64, u64, u64)> = None;
     let data_len: u64;
@@ -2586,6 +2896,9 @@ pub fn encode_wav_to_aura_stream_with_meta(
             }
             rf64_ds64 = Some(parse_ds64_chunk(&body)?);
         } else if id == b"fmt " {
+            if found_fmt {
+                return Err("duplicate WAV fmt chunk".into());
+            }
             if body.len() < 16 {
                 return Err("invalid WAV fmt chunk".into());
             }
@@ -2594,10 +2907,16 @@ pub fn encode_wav_to_aura_stream_with_meta(
             sr = u32::from_le_bytes(body[4..8].try_into().unwrap());
             block_align = u16::from_le_bytes(body[12..14].try_into().unwrap());
             bps_bits = u16::from_le_bytes(body[14..16].try_into().unwrap());
+            valid_bits = bps_bits;
             if fmt_tag == 0xFFFE {
                 if body.len() < 40 {
                     return Err("truncated WAVE_FORMAT_EXTENSIBLE fmt chunk".into());
                 }
+                let cb_size = u16::from_le_bytes(body[16..18].try_into().unwrap());
+                if cb_size < 22 {
+                    return Err("WAVE_FORMAT_EXTENSIBLE cbSize must be >= 22".into());
+                }
+                valid_bits = u16::from_le_bytes(body[18..20].try_into().unwrap());
                 subfmt.copy_from_slice(&body[24..40]);
             }
             found_fmt = true;
@@ -2605,6 +2924,11 @@ pub fn encode_wav_to_aura_stream_with_meta(
     }
     if !found_fmt || chs == 0 || (chs as usize) > MAX_CHANNELS || sr == 0 {
         return Err("invalid WAV fmt header".into());
+    }
+    if fmt_tag == 0xFFFE && valid_bits != 0 && valid_bits != bps_bits {
+        return Err(format!(
+            "unsupported WAVE_FORMAT_EXTENSIBLE valid_bits ({valid_bits}) != container bits_per_sample ({bps_bits})"
+        ));
     }
     let is_float = match fmt_tag {
         1 => false,

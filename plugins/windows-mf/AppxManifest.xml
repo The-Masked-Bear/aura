@@ -13,7 +13,7 @@
   <Identity
     Name="TheMaskedBear.AURAMediaExtension"
     Publisher="CN=ReplaceWithYourTrustedCert"
-    Version="0.2.2.0"
+    Version="0.3.2.0"
     ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>AURA Lossless Audio Extension</DisplayName>
@@ -40,7 +40,7 @@
             wincap3:ActivatableClassId="AuraMf.AuraByteStreamHandler">
             <uap4:MediaEncodingProperties>
               <uap4:InputTypes>
-                <uap4:InputType SubType="41555241-0000-0010-8000-00AA00389B71" />
+                <uap4:InputType SubType="41525541-0000-0010-8000-00AA00389B71" />
               </uap4:InputTypes>
               <uap4:OutputTypes>
                 <uap4:OutputType SubType="00000001-0000-0010-8000-00AA00389B71" />

@@ -195,84 +195,43 @@ fn lms_apply(input: &[i64], params: LmsParams, lo: i64, hi: i64, encode: bool) -
     let mut out = Vec::with_capacity(n);
     let mut head = 0usize;
     let mut env: u64 = 1;
-    let safe64 = is_safe_i64(lo, hi) && shift <= 16;
-
-    if safe64 {
-        let round = 1i64 << (shift - 1);
-        for &val in input {
-            let mut acc: i64 = 0;
-            let mut idx = head;
-            for &w in &weights {
-                acc += w * hist[idx];
-                idx = if idx == 0 { m - 1 } else { idx - 1 };
-            }
-            let pred = ((acc + round) >> shift).clamp(lo, hi);
-            let (orig, err) = if encode {
-                let e = val.wrapping_sub(pred);
-                out.push(e);
-                (val, e)
-            } else {
-                let o = val.wrapping_add(pred);
-                out.push(o);
-                (o, val)
-            };
-            if err != 0 {
-                let err_sign: i64 = if err > 0 { 1 } else { -1 };
-                let half_env = env >> 1;
-                let mut hidx = head;
-                for w in &mut weights {
-                    let h = hist[hidx];
-                    if h != 0 {
-                        let h_sign: i64 = if h > 0 { 1 } else { -1 };
-                        let boost = if h.unsigned_abs() > half_env { 2 } else { 1 };
-                        *w = (*w + err_sign * h_sign * step * boost).clamp(-w_max, w_max);
-                    }
-                    hidx = if hidx == 0 { m - 1 } else { hidx - 1 };
-                }
-            }
-            head = if head + 1 == m { 0 } else { head + 1 };
-            hist[head] = orig;
-            let a = orig.unsigned_abs();
-            env = (env - (env >> 6) + (a >> 6)).max(1);
+    let _ = is_safe_i64(lo, hi);
+    let round = 1i128 << (shift - 1);
+    for &val in input {
+        let mut acc: i128 = 0;
+        let mut idx = head;
+        for &w in &weights {
+            acc += (w as i128) * (hist[idx] as i128);
+            idx = if idx == 0 { m - 1 } else { idx - 1 };
         }
-    } else {
-        let round = 1i128 << (shift - 1);
-        for &val in input {
-            let mut acc: i128 = 0;
-            let mut idx = head;
-            for &w in &weights {
-                acc += (w as i128) * (hist[idx] as i128);
-                idx = if idx == 0 { m - 1 } else { idx - 1 };
-            }
-            let pred = ((acc + round) >> shift).clamp(lo as i128, hi as i128) as i64;
-            let (orig, err) = if encode {
-                let e = val.wrapping_sub(pred);
-                out.push(e);
-                (val, e)
-            } else {
-                let o = val.wrapping_add(pred);
-                out.push(o);
-                (o, val)
-            };
-            if err != 0 {
-                let err_sign: i64 = if err > 0 { 1 } else { -1 };
-                let half_env = env >> 1;
-                let mut hidx = head;
-                for w in &mut weights {
-                    let h = hist[hidx];
-                    if h != 0 {
-                        let h_sign: i64 = if h > 0 { 1 } else { -1 };
-                        let boost = if h.unsigned_abs() > half_env { 2 } else { 1 };
-                        *w = (*w + err_sign * h_sign * step * boost).clamp(-w_max, w_max);
-                    }
-                    hidx = if hidx == 0 { m - 1 } else { hidx - 1 };
+        let pred = ((acc + round) >> shift).clamp(lo as i128, hi as i128) as i64;
+        let (orig, err) = if encode {
+            let e = val.wrapping_sub(pred);
+            out.push(e);
+            (val, e)
+        } else {
+            let o = val.wrapping_add(pred);
+            out.push(o);
+            (o, val)
+        };
+        if err != 0 {
+            let err_sign: i64 = if err > 0 { 1 } else { -1 };
+            let half_env = env >> 1;
+            let mut hidx = head;
+            for w in &mut weights {
+                let h = hist[hidx];
+                if h != 0 {
+                    let h_sign: i64 = if h > 0 { 1 } else { -1 };
+                    let boost = if h.unsigned_abs() > half_env { 2 } else { 1 };
+                    *w = (*w + err_sign * h_sign * step * boost).clamp(-w_max, w_max);
                 }
+                hidx = if hidx == 0 { m - 1 } else { hidx - 1 };
             }
-            head = if head + 1 == m { 0 } else { head + 1 };
-            hist[head] = orig;
-            let a = orig.unsigned_abs();
-            env = (env - (env >> 6) + (a >> 6)).max(1);
         }
+        head = if head + 1 == m { 0 } else { head + 1 };
+        hist[head] = orig;
+        let a = orig.unsigned_abs();
+        env = (env - (env >> 6) + (a >> 6)).max(1);
     }
     out
 }
@@ -799,12 +758,17 @@ fn decode_subframe(data: &[u8], pos: &mut usize, count: usize) -> Result<Vec<i64
             vec![v; count]
         }
         PRED_VERBATIM => {
-            let ent_len = read_varint(data, pos)? as usize;
-            if *pos + ent_len > data.len() {
+            let ent_len_u64 = read_varint(data, pos)?;
+            let ent_len =
+                usize::try_from(ent_len_u64).map_err(|_| "verbatim payload length overflow")?;
+            let end = pos
+                .checked_add(ent_len)
+                .ok_or("verbatim payload offset overflow")?;
+            if end > data.len() {
                 return Err("truncated verbatim payload");
             }
-            let vals = decode_residuals(&data[*pos..*pos + ent_len], count)?;
-            *pos += ent_len;
+            let vals = decode_residuals(&data[*pos..end], count)?;
+            *pos = end;
             vals
         }
         PRED_FIXED | PRED_LPC => {
@@ -856,20 +820,27 @@ fn decode_subframe(data: &[u8], pos: &mut usize, count: usize) -> Result<Vec<i64
                 }
                 let mut c = Vec::with_capacity(order);
                 for _ in 0..order {
-                    c.push(read_svarint(data, pos)? as i32);
+                    let coef = i32::try_from(read_svarint(data, pos)?)
+                        .map_err(|_| "LPC coefficient out of i32 range")?;
+                    c.push(coef);
                 }
                 (c, sh)
             } else {
                 (Vec::new(), 12)
             };
 
-            let ent_len = read_varint(data, pos)? as usize;
-            if *pos + ent_len > data.len() {
+            let ent_len_u64 = read_varint(data, pos)?;
+            let ent_len =
+                usize::try_from(ent_len_u64).map_err(|_| "entropy payload length overflow")?;
+            let end = pos
+                .checked_add(ent_len)
+                .ok_or("entropy payload offset overflow")?;
+            if end > data.len() {
                 return Err("truncated entropy payload");
             }
             let res_count = count - order;
-            let stage2 = decode_residuals(&data[*pos..*pos + ent_len], res_count)?;
-            *pos += ent_len;
+            let stage2 = decode_residuals(&data[*pos..end], res_count)?;
+            *pos = end;
 
             let stage1 = if lms.order > 0 {
                 lms_apply(&stage2, lms, lo, hi, false)
@@ -881,17 +852,6 @@ fn decode_subframe(data: &[u8], pos: &mut usize, count: usize) -> Result<Vec<i64
                 for (k, &r) in stage1.iter().enumerate() {
                     let i = order + k;
                     let p = fixed_predict(order, &out, i).clamp(lo as i128, hi as i128) as i64;
-                    out.push(r.wrapping_add(p));
-                }
-            } else if is_safe_i64(lo, hi) && shift <= 16 {
-                let round = if shift > 0 { 1i64 << (shift - 1) } else { 0 };
-                for (k, &r) in stage1.iter().enumerate() {
-                    let i = order + k;
-                    let mut acc: i64 = 0;
-                    for (j, &c) in qlpc.iter().enumerate() {
-                        acc += (c as i64) * out[i - 1 - j];
-                    }
-                    let p = ((acc + round) >> shift).clamp(lo, hi);
                     out.push(r.wrapping_add(p));
                 }
             } else {
@@ -1589,12 +1549,16 @@ fn decode_block_core(
     let mut sidebands = Vec::new();
     if format.is_float() {
         for _ in 0..ch_count {
-            let slen = read_varint(payload, &mut pos)? as usize;
-            if pos + slen > payload.len() {
+            let slen_u64 = read_varint(payload, &mut pos)?;
+            let slen = usize::try_from(slen_u64).map_err(|_| "float sideband length overflow")?;
+            let end = pos
+                .checked_add(slen)
+                .ok_or("float sideband offset overflow")?;
+            if end > payload.len() {
                 return Err("truncated float sideband");
             }
-            sidebands.push(&payload[pos..pos + slen]);
-            pos += slen;
+            sidebands.push(&payload[pos..end]);
+            pos = end;
         }
     }
 
@@ -1615,6 +1579,9 @@ fn decode_block_core(
         if a >= ch_count || b >= ch_count || a == b {
             return Err("invalid pair channel indices");
         }
+        if channels[a].is_some() || channels[b].is_some() {
+            return Err("duplicate channel index in block pair");
+        }
         let (ca, cb) = decode_pair(payload, &mut pos, frame_count)?;
         channels[a] = Some(ca);
         channels[b] = Some(cb);
@@ -1634,8 +1601,14 @@ fn decode_block_core(
         if c >= ch_count {
             return Err("invalid single channel index");
         }
+        if channels[c].is_some() {
+            return Err("duplicate channel index in block single");
+        }
         let ch_data = decode_subframe(payload, &mut pos, frame_count)?;
         channels[c] = Some(ch_data);
+    }
+    if pos != payload.len() {
+        return Err("trailing bytes in block payload");
     }
 
     let mut out = Vec::with_capacity(ch_count);
@@ -1718,22 +1691,36 @@ pub fn decode_block(
             let mut out = vec![Vec::with_capacity(frame_count); ch_count];
             let mut acc_frames = 0usize;
             for _ in 0..num_subs {
-                let sub_frames = read_varint(payload, &mut pos)? as usize;
-                let sub_len = read_varint(payload, &mut pos)? as usize;
-                if pos + sub_len > payload.len() {
+                let sub_frames_u64 = read_varint(payload, &mut pos)?;
+                let sub_frames = usize::try_from(sub_frames_u64)
+                    .map_err(|_| "transient sub-block frame count overflow")?;
+                let remaining = frame_count
+                    .checked_sub(acc_frames)
+                    .ok_or("transient sub-block frame overflow")?;
+                if sub_frames == 0 || sub_frames > remaining {
+                    return Err("transient sub-block frame count exceeds remaining block frames");
+                }
+                let sub_len_u64 = read_varint(payload, &mut pos)?;
+                let sub_len = usize::try_from(sub_len_u64)
+                    .map_err(|_| "transient sub-block payload length overflow")?;
+                let end = pos
+                    .checked_add(sub_len)
+                    .ok_or("transient sub-block payload offset overflow")?;
+                if end > payload.len() {
                     return Err("truncated transient sub-block payload");
                 }
-                let sub_decoded = decode_block_core(
-                    format,
-                    expected_channels,
-                    sub_frames,
-                    &payload[pos..pos + sub_len],
-                )?;
-                pos += sub_len;
+                let sub_decoded =
+                    decode_block_core(format, expected_channels, sub_frames, &payload[pos..end])?;
+                pos = end;
                 for (c, ch_vec) in sub_decoded.into_iter().enumerate() {
                     out[c].extend_from_slice(&ch_vec);
                 }
-                acc_frames += sub_frames;
+                acc_frames = acc_frames
+                    .checked_add(sub_frames)
+                    .ok_or("transient sub-block frame accumulator overflow")?;
+            }
+            if pos != payload.len() {
+                return Err("trailing bytes in EXT_SPLIT block payload");
             }
             if acc_frames != frame_count {
                 return Err("transient sub-block frame count mismatch");

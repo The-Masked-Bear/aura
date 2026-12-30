@@ -360,7 +360,27 @@ fn resign_end_footer(file: &mut [u8]) {
     // Locate END! chunk at the tail (12-byte chunk header + 48-byte payload).
     let end_start = file.len() - 60;
     assert_eq!(&file[end_start..end_start + 4], b"END!");
+    let mut pos = 8usize;
+    let mut chunk_count = 0u64;
+    let mut seek_offset = 0u64;
+    while pos + 12 <= end_start {
+        let fcc = &file[pos..pos + 4];
+        let len = u64::from_le_bytes(file[pos + 4..pos + 12].try_into().unwrap()) as usize;
+        if fcc == b"SEEK" {
+            seek_offset = pos as u64;
+        }
+        chunk_count += 1;
+        let Some(next) = pos.checked_add(12).and_then(|n| n.checked_add(len)) else {
+            break;
+        };
+        if next > end_start {
+            break;
+        }
+        pos = next;
+    }
     let digest = blake3::hash(&file[..end_start]);
+    file[end_start + 12..end_start + 12 + 8].copy_from_slice(&chunk_count.to_le_bytes());
+    file[end_start + 12 + 8..end_start + 12 + 16].copy_from_slice(&seek_offset.to_le_bytes());
     file[end_start + 12 + 16..end_start + 12 + 48].copy_from_slice(&digest);
 }
 
@@ -1546,4 +1566,244 @@ fn v031_prov_chunk_separate_from_meta_for_pcm_and_dsd1() {
     assert_eq!(dec_extras.metadata.get("title"), Some("Original DSD"));
     assert!(dec_extras.metadata.get("aura_source_format").is_none());
     assert_eq!(dec_extras.provenance.get("aura_source_format"), Some("DSF"));
+}
+
+#[test]
+fn v032_bit_rw_64bit_aligned_roundtrip() {
+    use aura::bits::{BitReader, BitWriter};
+
+    let vals = [
+        0u64,
+        0xDEAD_BEEF_CAFE_BABEu64,
+        u64::MAX,
+        0x0123_4567_89AB_CDEFu64,
+    ];
+    let mut bw = BitWriter::new();
+    for &v in &vals {
+        bw.write_bits(v, 64);
+    }
+    let bytes = bw.finish();
+    let mut br = BitReader::new(&bytes);
+    for &expected in &vals {
+        assert_eq!(br.read_bits(64).unwrap(), expected);
+    }
+}
+
+#[test]
+fn v032_fec_decode_and_repair_reject_invalid_stripes_and_truncation() {
+    // Huge shard_len * k exceeds MAX_STRIPE_BYTES
+    let mut bad_fpar = Vec::new();
+    bad_fpar.extend_from_slice(&0u32.to_le_bytes()); // stripe_id
+    bad_fpar.extend_from_slice(&0u32.to_le_bytes()); // first_frame
+    bad_fpar.push(2); // k
+    bad_fpar.push(1); // p
+    bad_fpar.extend_from_slice(&0x4000_0000u32.to_le_bytes()); // shard_len = 1 GiB
+    assert!(FecStripe::decode(&bad_fpar).is_err());
+
+    // Truncated trailing chunk must be refused by repair_aura_bytes
+    let buf = generate_music_stereo(48_000, 0.08, SampleFormat::Int16, 3201);
+    let mut doc = AuraDocument::from_single_buffer(buf, 512);
+    let encoded = encode_aura_with_options(
+        &mut doc,
+        &EncodeOptions {
+            level: CompressionLevel::Default,
+            parity: Some((4, 1)),
+            threads: 1,
+        },
+    )
+    .unwrap();
+    let mut truncated = encoded.clone();
+    truncated.truncate(encoded.len() - 10);
+    assert!(repair_aura_bytes(&truncated).is_err());
+
+    // Corrupting a non-AFRM chunk (END! prefix still invalid) must be refused cleanly
+    let (meta_pos, _) = find_chunk(&encoded, b"AHDR").unwrap();
+    let mut bad_ahdr = encoded.clone();
+    bad_ahdr[meta_pos + 12] ^= 0xFF;
+    assert!(repair_aura_bytes(&bad_ahdr).is_err());
+}
+
+#[test]
+fn v032_container_rejects_duplicate_singletons_and_post_asig_chunks() {
+    use aura::container::{decode_dsd_aura_full, encode_dsd_aura_full, DsdExtras};
+
+    let buf = generate_music_stereo(48_000, 0.05, SampleFormat::Int16, 3202);
+    let mut doc = AuraDocument::from_single_buffer(buf, 1024);
+    doc.metadata.set("title", "Clean");
+    doc.provenance.set("aura_source_format", "WAV");
+    let encoded = encode_aura(&mut doc, CompressionLevel::Fast).unwrap();
+
+    let (end_pos, _) = find_chunk(&encoded, b"END!").unwrap();
+    // 1. Insert duplicate PROV chunk before END!
+    let (prov_pos, prov_len) = find_chunk(&encoded, b"PROV").unwrap();
+    let prov_chunk = encoded[prov_pos..prov_pos + 12 + prov_len].to_vec();
+    let mut dup_prov = Vec::new();
+    dup_prov.extend_from_slice(&encoded[..end_pos]);
+    dup_prov.extend_from_slice(&prov_chunk);
+    dup_prov.extend_from_slice(&encoded[end_pos..]);
+    resign_end_footer(&mut dup_prov);
+    assert!(decode_aura(&dup_prov).is_err());
+
+    // 2. Insert ASIG followed by extra PROV before END!
+    let sig_payload = br#"{"alg":"ECDSA-P256"}"#;
+    let mut post_asig = Vec::new();
+    post_asig.extend_from_slice(&encoded[..end_pos]);
+    post_asig.extend_from_slice(b"ASIG");
+    post_asig.extend_from_slice(&(sig_payload.len() as u64).to_le_bytes());
+    post_asig.extend_from_slice(sig_payload);
+    post_asig.extend_from_slice(&prov_chunk);
+    post_asig.extend_from_slice(&encoded[end_pos..]);
+    resign_end_footer(&mut post_asig);
+    assert!(decode_aura(&post_asig).is_err());
+    let p = PathBuf::from("/tmp/aura_v032_post_asig.aura");
+    fs::write(&p, &post_asig).unwrap();
+    assert!(verify_aura_stream(&p).is_err());
+    let _ = fs::remove_file(&p);
+
+    // 3. Same post-ASIG check for DSD1
+    let dsd = generate_demo_dsd64(0.01);
+    let mut extras = DsdExtras::default();
+    extras.metadata.set("title", "DSD");
+    let dsd_enc = encode_dsd_aura_full(&dsd, &extras);
+    let (dend_pos, _) = find_chunk(&dsd_enc, b"END!").unwrap();
+    let (dmeta_pos, dmeta_len) = find_chunk(&dsd_enc, b"META").unwrap();
+    let dmeta_chunk = dsd_enc[dmeta_pos..dmeta_pos + 12 + dmeta_len].to_vec();
+    let mut dsd_dup = Vec::new();
+    dsd_dup.extend_from_slice(&dsd_enc[..dend_pos]);
+    dsd_dup.extend_from_slice(b"ASIG");
+    dsd_dup.extend_from_slice(&(sig_payload.len() as u64).to_le_bytes());
+    dsd_dup.extend_from_slice(sig_payload);
+    dsd_dup.extend_from_slice(&dmeta_chunk);
+    dsd_dup.extend_from_slice(&dsd_enc[dend_pos..]);
+    resign_end_footer(&mut dsd_dup);
+    assert!(decode_dsd_aura_full(&dsd_dup).is_err());
+}
+
+#[test]
+fn v032_dsd_o10_rejects_truncation_bomb_and_wav_rejects_duplicates() {
+    // DSD1 O10 claiming 64 KiB output from 4 bytes of arithmetic input
+    let mut p = Vec::new();
+    p.extend_from_slice(&2_822_400u32.to_le_bytes());
+    p.extend_from_slice(&1u16.to_le_bytes());
+    p.extend_from_slice(&(65_536u64 * 8).to_le_bytes());
+    p.extend_from_slice(&65_536u64.to_le_bytes());
+    p.extend_from_slice(&[0u8; 32]);
+    p.push(1); // O10 arithmetic mode
+    p.extend_from_slice(&4u32.to_le_bytes());
+    p.extend_from_slice(&[0u8; 4]);
+    assert!(decode_dsd_chunk(&p).is_err());
+
+    // WAV with duplicate fmt chunk
+    let mut wav = Vec::from(&b"RIFF\x00\x00\x00\x00WAVE"[..]);
+    for _ in 0..2 {
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&48_000u32.to_le_bytes());
+        wav.extend_from_slice(&(48_000u32 * 4).to_le_bytes());
+        wav.extend_from_slice(&4u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+    }
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&4u32.to_le_bytes());
+    wav.extend_from_slice(&[0u8; 4]);
+    let sz = (wav.len() - 8) as u32;
+    wav[4..8].copy_from_slice(&sz.to_le_bytes());
+    assert!(parse_wav(&wav).is_err());
+}
+
+#[test]
+fn v032_peaks_nan_and_drc_inf_do_not_corrupt_or_latch_silence() {
+    use aura::container::WaveformPeaks;
+
+    let mut samples = vec![f32::NAN.to_bits() as u64 as i64; 128];
+    samples.extend(vec![0.5f32.to_bits() as u64 as i64; 128]);
+    let buf = AudioBuffer::new(
+        48_000,
+        SampleFormat::Float32,
+        ChannelLayout::Stereo,
+        vec![samples.clone(), samples],
+    );
+    let peaks = WaveformPeaks::compute(&buf, 8);
+    assert!(!peaks.bins.is_empty());
+    for &(mn, mx) in &peaks.bins {
+        assert!(mn <= mx, "inverted peak bin: min={mn}, max={mx}");
+    }
+
+    // One Inf sample followed by steady sine through DRC must recover to finite non-zero output.
+    let mut sig: Vec<i64> = (0..4096)
+        .map(|i| (0.4f32 * (i as f32 * 0.05).sin()).to_bits() as u64 as i64)
+        .collect();
+    sig[10] = f32::INFINITY.to_bits() as u64 as i64;
+    let inf_buf = AudioBuffer::new(
+        48_000,
+        SampleFormat::Float32,
+        ChannelLayout::Stereo,
+        vec![sig.clone(), sig],
+    );
+    let mut doc = AuraDocument::from_single_buffer(inf_buf, 1024);
+    doc.drc_profiles.push(DrcProfile {
+        name: "night".into(),
+        description: "test".into(),
+        threshold_db: -18.0,
+        ratio: 4.0,
+        knee_db: 6.0,
+        attack_ms: 5.0,
+        release_ms: 50.0,
+        makeup_db: 0.0,
+        target_lufs: -16.0,
+    });
+    let rendered = render_document(
+        &doc,
+        &RenderOptions {
+            target: RenderTarget::Stereo,
+            output_format: SampleFormat::Float32,
+            profile_name: "night".into(),
+            normalize_peak_db: None,
+            ..RenderOptions::default()
+        },
+    )
+    .unwrap();
+    let tail_energy: f64 = rendered.channels[0][2048..]
+        .iter()
+        .map(|&bits| {
+            let v = f32::from_bits(bits as u32) as f64;
+            assert!(v.is_finite());
+            v * v
+        })
+        .sum();
+    assert!(
+        tail_energy > 1.0,
+        "DRC latched silence after Inf: tail_energy={tail_energy}"
+    );
+}
+
+#[test]
+fn v032_decode_header_accepts_empty_track_label_and_stream_rejects_aliased_paths() {
+    let buf = generate_music_stereo(48_000, 0.02, SampleFormat::Int16, 3203);
+    let mut doc = AuraDocument::from_single_buffer(buf, 512);
+    let encoded = encode_aura(&mut doc, CompressionLevel::Fast).unwrap();
+    let (ahdr_pos, ahdr_len) = find_chunk(&encoded, b"AHDR").unwrap();
+    let ahdr_end = ahdr_pos + 12 + ahdr_len;
+    let needle = b"\x0aMaster Bed";
+    let rel = encoded[ahdr_pos + 12..ahdr_end]
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .expect("expected default Master Bed track label in AHDR");
+    let cut = ahdr_pos + 12 + rel;
+    let mut patched = Vec::with_capacity(encoded.len() - 10);
+    patched.extend_from_slice(&encoded[..cut]);
+    patched.push(0u8); // empty track label (53-byte minimum TrackDesc)
+    patched.extend_from_slice(&encoded[cut + needle.len()..]);
+    let new_ahdr_len = (ahdr_len - 10) as u64;
+    patched[ahdr_pos + 4..ahdr_pos + 12].copy_from_slice(&new_ahdr_len.to_le_bytes());
+    resign_end_footer(&mut patched);
+    let (_, idx) = decode_aura(&patched).unwrap();
+    assert_eq!(idx.header.tracks[0].label, "");
+
+    let p = PathBuf::from("/tmp/aura_v032_alias.wav");
+    fs::write(&p, b"RIFF\x00\x00\x00\x00WAVE").unwrap();
+    assert!(encode_wav_to_aura_stream(&p, &p, &EncodeOptions::default(), 512).is_err());
+    let _ = fs::remove_file(&p);
 }

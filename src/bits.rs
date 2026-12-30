@@ -37,7 +37,11 @@ impl BitWriter {
                 (1u64 << take) - 1
             };
             let chunk = (value >> shift) & mask;
-            self.acc = (self.acc << take) | chunk;
+            self.acc = if take == 64 {
+                chunk
+            } else {
+                (self.acc << take) | chunk
+            };
             self.bits_in_acc += take;
             count -= take;
             while self.bits_in_acc >= 8 {
@@ -131,7 +135,11 @@ impl<'a> BitReader<'a> {
                 (1u64 << take) - 1
             };
             let chunk = (self.acc >> shift) & mask;
-            out = (out << take) | chunk;
+            out = if take == 64 {
+                chunk
+            } else {
+                (out << take) | chunk
+            };
             self.bits_in_acc -= take;
             if self.bits_in_acc == 0 {
                 self.acc = 0;

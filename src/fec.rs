@@ -211,8 +211,14 @@ impl FecStripe {
         let k = data_shards as usize;
         let p = parity_shards as usize;
         let slen = shard_len as usize;
-        if k == 0 || p == 0 || k + p > 255 {
+        if validate_parity_params(k, p).is_err() {
             return Err("invalid FPAR shard counts");
+        }
+        let stripe_bytes = (k as u64)
+            .checked_mul(slen as u64)
+            .ok_or("FPAR stripe size overflow")?;
+        if stripe_bytes > MAX_STRIPE_BYTES {
+            return Err("FPAR stripe exceeds resource limit");
         }
 
         let mut orig_lens = Vec::with_capacity(k);
@@ -266,8 +272,18 @@ impl FecStripe {
         let k = self.data_shards as usize;
         let p = self.parity_shards as usize;
         let slen = self.shard_len as usize;
+        validate_parity_params(k, p)?;
+        let stripe_bytes = (k as u64)
+            .checked_mul(slen as u64)
+            .ok_or("FPAR stripe size overflow")?;
+        if stripe_bytes > MAX_STRIPE_BYTES {
+            return Err("FPAR stripe exceeds resource limit".into());
+        }
         if data_shards.len() != k {
             return Err("stripe length mismatch".into());
+        }
+        if self.orig_lens.len() != k || self.shard_hashes.len() != k || self.parities.len() != p {
+            return Err("FPAR stripe metadata length mismatch".into());
         }
 
         // Verify surviving shards against FPAR's exact BLAKE3-128 digests.

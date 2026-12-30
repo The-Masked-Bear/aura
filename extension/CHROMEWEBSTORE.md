@@ -1,7 +1,7 @@
 # CHROMEWEBSTORE.md — AURA Player & Verifier Extension
 
-**Last Updated:** 2026-12-27  
-**Version:** 1.0.0  
+**Last Updated:** 2026-12-30  
+**Version:** 1.1.2  
 **Manifest:** V3  
 **Category:** Music & Audio / Productivity
 
@@ -42,6 +42,10 @@ No broad `<all_urls>` host permissions are requested.
 - [ ] Add 1280×800 store screenshot before Chrome Web Store submission
 - [ ] Host live privacy policy URL matching the disclosure above
 
+> Note: The packaged `manifest.json` targets Chromium MV3 (`background.service_worker`). Firefox MV3 (`gecko`) requires `background.scripts` in place of `service_worker` if packaging separately for AMO.
+
 ## Version History
 
+- **1.1.2 (2026-12-30):** Hardened URL scheme and settings validation, async race guards across play/decode/artwork/verify, debounced fingerprint verification, Safari `< 15` chunk parser compatibility, separate synced + unsynced lyrics display, `XMET TRUNCATED` badge in Verify, and updated zero-dep Rust WASM decoder.
+- **1.1.1 (2026-12-29):** Locked zero-override converter preserving original `META` untouched and storing provenance separately in `PROV`.
 - **1.0.0 (2026-12-27):** Initial Manifest V3 release with offline `.aura` playback (Direct & 3D Spatial FFT-HRIR), automatic conversion of renamed audio files, desktop folder scanner, ECDSA P-256 `ASIG` signing, pinned-signer verification, and Reed-Solomon `FPAR` self-healing.

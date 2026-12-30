@@ -20,9 +20,9 @@
     </header>
 
     <nav class="tabs" role="tablist">
-      <button type="button" class="tab-btn active" data-tab="play">▶ Play &amp; Spatial</button>
-      <button type="button" class="tab-btn" data-tab="convert">⇄ Convert &amp; Watch Folder</button>
-      <button type="button" class="tab-btn" data-tab="verify">✓ Verify &amp; Signing Keys</button>
+      <button id="tabBtn-play" type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tab-play" data-tab="play">▶ Play &amp; Spatial</button>
+      <button id="tabBtn-convert" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-convert" data-tab="convert">⇄ Convert &amp; Watch Folder</button>
+      <button id="tabBtn-verify" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-verify" data-tab="verify">✓ Verify &amp; Signing Keys</button>
     </nav>
 
     <!-- TAB 1: PLAY & SPATIAL -->
@@ -118,6 +118,7 @@
           <label class="btn btn-mint" for="convFileInput">Select Music Files</label>
           <input id="convFileInput" type="file" multiple accept="audio/*,.flac,.wav,.rf64,.aiff,.aif,.aifc,.au,.snd,.dsf,.dff,.aura" hidden>
           <button id="btnWatchFolder" class="btn btn-yellow" type="button">Scan &amp; Auto-Convert Folder</button>
+          <button id="btnClearConv" class="btn btn-surface" type="button">Clear List</button>
         </div>
       </div>
 
