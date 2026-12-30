@@ -12,6 +12,18 @@ readme = "README.md"
 license = "MIT OR Apache-2.0"
 keywords = ["audio", "codec", "lossless", "spatial-audio", "dsp"]
 categories = ["multimedia::audio", "multimedia::encoding", "compression"]
+include = [
+    "/src/**/*.rs",
+    "/tests/**/*.rs",
+    "/Cargo.toml",
+    "/Cargo.lock",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE-MIT",
+    "/LICENSE-APACHE",
+    "/docs/SPEC.md",
+    "/docs/ARCHITECTURE.md",
+]
 
 [lib]
 name = "aura"
