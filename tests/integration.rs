@@ -21,7 +21,6 @@ use aura::wav::{encode_wav_header, parse_wav, write_wav};
 use std::collections::HashMap;
 use std::fs;
 use std::net::UdpSocket;
-use std::path::PathBuf;
 
 #[test]
 fn bit_exact_roundtrip_all_formats_and_presets() {
@@ -207,8 +206,8 @@ fn fpar_reed_solomon_self_heals_corrupted_frames() {
 
 #[test]
 fn streaming_wav_encode_and_constant_ram_verify() {
-    let wav_tmp = PathBuf::from("/tmp/aura_stream_in.wav");
-    let aura_tmp = PathBuf::from("/tmp/aura_stream_out.aura");
+    let wav_tmp = std::env::temp_dir().join("aura_stream_in.wav");
+    let aura_tmp = std::env::temp_dir().join("aura_stream_out.aura");
     let buf = generate_music_stereo(48_000, 0.4, SampleFormat::Int24, 303);
     write_wav(&wav_tmp, &buf).unwrap();
 
@@ -237,7 +236,7 @@ fn streaming_wav_encode_and_constant_ram_verify() {
 
 #[test]
 fn dsd64_dsf_and_aura_container_roundtrip() {
-    let dsf_tmp = PathBuf::from("/tmp/aura_test_dsd64.dsf");
+    let dsf_tmp = std::env::temp_dir().join("aura_test_dsd64.dsf");
     let dsd = generate_demo_dsd64(0.05);
     write_dsf(&dsf_tmp, &dsd).unwrap();
     let read_back = read_dsf(&dsf_tmp).unwrap();
@@ -254,7 +253,7 @@ fn dsd64_dsf_and_aura_container_roundtrip() {
 
 #[test]
 fn seek_table_random_access_is_bit_exact() {
-    let tmp = PathBuf::from("/tmp/aura_seek_test.aura");
+    let tmp = std::env::temp_dir().join("aura_seek_test.aura");
     let buf = generate_music_stereo(48_000, 0.5, SampleFormat::Int24, 99);
     let mut doc = AuraDocument::from_single_buffer(buf.clone(), 1024);
     write_aura_file(&tmp, &mut doc, CompressionLevel::Default).unwrap();
@@ -398,8 +397,8 @@ fn find_chunk(file: &[u8], fourcc: &[u8; 4]) -> Option<(usize, usize)> {
 
 #[test]
 fn aur01_streaming_encode_rejects_invalid_block_size() {
-    let wav_tmp = PathBuf::from("/tmp/aura_aur01_in.wav");
-    let aura_tmp = PathBuf::from("/tmp/aura_aur01_out.aura");
+    let wav_tmp = std::env::temp_dir().join("aura_aur01_in.wav");
+    let aura_tmp = std::env::temp_dir().join("aura_aur01_out.aura");
     let buf = generate_music_stereo(48_000, 0.05, SampleFormat::Int16, 11);
     write_wav(&wav_tmp, &buf).unwrap();
     let opts = EncodeOptions::default();
@@ -509,7 +508,7 @@ fn aur03_verify_stream_rejects_tampered_master_and_track_hashes() {
     let mut tampered_master = orig.clone();
     tampered_master[ahdr_pos + 12 + master_pos] ^= 0xFF;
     resign_end_footer(&mut tampered_master);
-    let p1 = PathBuf::from("/tmp/aura_aur03_master.aura");
+    let p1 = std::env::temp_dir().join("aura_aur03_master.aura");
     fs::write(&p1, &tampered_master).unwrap();
     assert!(
         verify_aura_stream(&p1).is_err(),
@@ -526,7 +525,7 @@ fn aur03_verify_stream_rejects_tampered_master_and_track_hashes() {
     let mut tampered_track = orig.clone();
     tampered_track[ahdr_pos + 12 + t1_pos] ^= 0x55;
     resign_end_footer(&mut tampered_track);
-    let p2 = PathBuf::from("/tmp/aura_aur03_track.aura");
+    let p2 = std::env::temp_dir().join("aura_aur03_track.aura");
     fs::write(&p2, &tampered_track).unwrap();
     assert!(
         verify_aura_stream(&p2).is_err(),
@@ -721,8 +720,8 @@ fn aur06_strict_wav_and_dsf_validation() {
             parse_wav(&bytes).is_err(),
             "parse_wav should reject {label}"
         );
-        let wp = PathBuf::from(format!("/tmp/aura_aur06_{label}.wav"));
-        let ap = PathBuf::from(format!("/tmp/aura_aur06_{label}.aura"));
+        let wp = std::env::temp_dir().join(format!("aura_aur06_{label}.wav"));
+        let ap = std::env::temp_dir().join(format!("aura_aur06_{label}.aura"));
         fs::write(&wp, &bytes).unwrap();
         assert!(
             encode_wav_to_aura_stream(&wp, &ap, &EncodeOptions::default(), 1024).is_err(),
@@ -734,7 +733,7 @@ fn aur06_strict_wav_and_dsf_validation() {
 
     // DSF validation: truncated header, bad fmt_version, bad block_size
     let dsd = generate_demo_dsd64(0.01);
-    let dp = PathBuf::from("/tmp/aura_aur06.dsf");
+    let dp = std::env::temp_dir().join("aura_aur06.dsf");
     write_dsf(&dp, &dsd).unwrap();
     let valid_dsf = fs::read(&dp).unwrap();
 
@@ -755,7 +754,7 @@ fn aur06_strict_wav_and_dsf_validation() {
 
 #[test]
 fn aur07_seek_slice_rejects_tampered_seek_table() {
-    let p = PathBuf::from("/tmp/aura_aur07.aura");
+    let p = std::env::temp_dir().join("aura_aur07.aura");
     let buf = generate_music_stereo(48_000, 0.25, SampleFormat::Int24, 707);
     let mut doc = AuraDocument::from_single_buffer(buf, 1024);
     write_aura_file(&p, &mut doc, CompressionLevel::Fast).unwrap();
@@ -790,7 +789,7 @@ fn aur07_seek_slice_rejects_tampered_seek_table() {
 
 #[test]
 fn aur08_hrir_ahri_validation_and_sr_mismatch_rejected() {
-    let p = PathBuf::from("/tmp/aura_aur08.ahri");
+    let p = std::env::temp_dir().join("aura_aur08.ahri");
     let cases: [(&str, u32, u32, u32, f32); 4] = [
         ("zero_sr", 0, 16, 1, 0.0),
         ("zero_ir", 48_000, 0, 1, 0.0),
@@ -832,9 +831,9 @@ fn aur08_hrir_ahri_validation_and_sr_mismatch_rejected() {
 
 #[test]
 fn aur09_aur10_stream_meta_preserved_and_no_spool_left_behind() {
-    let wav_tmp = PathBuf::from("/tmp/aura_aur10_in.wav");
-    let aura_tmp = PathBuf::from("/tmp/aura_aur10_out.aura");
-    let spool_tmp = PathBuf::from("/tmp/aura_aur10_out.aura.seek.tmp");
+    let wav_tmp = std::env::temp_dir().join("aura_aur10_in.wav");
+    let aura_tmp = std::env::temp_dir().join("aura_aur10_out.aura");
+    let spool_tmp = std::env::temp_dir().join("aura_aur10_out.aura.seek.tmp");
     let buf = generate_music_stereo(48_000, 0.15, SampleFormat::Int24, 1010);
     write_wav(&wav_tmp, &buf).unwrap();
 
@@ -973,8 +972,8 @@ fn r02_fec_parity_usize_max_overflow_rejected() {
 
     // Streaming encoder must fail before even opening a missing WAV file
     let res = encode_wav_to_aura_stream_with_meta(
-        &PathBuf::from("/tmp/does_not_exist_r02.wav"),
-        &PathBuf::from("/tmp/does_not_exist_r02.aura"),
+        &std::env::temp_dir().join("does_not_exist_r02.wav"),
+        &std::env::temp_dir().join("does_not_exist_r02.aura"),
         &bad_opts,
         512,
         None,
@@ -986,8 +985,8 @@ fn r02_fec_parity_usize_max_overflow_rejected() {
         threads: 1,
     };
     assert!(encode_wav_to_aura_stream_with_meta(
-        &PathBuf::from("/tmp/does_not_exist_r02.wav"),
-        &PathBuf::from("/tmp/does_not_exist_r02.aura"),
+        &std::env::temp_dir().join("does_not_exist_r02.wav"),
+        &std::env::temp_dir().join("does_not_exist_r02.aura"),
         &bad_p_opts,
         512,
         None,
@@ -1022,7 +1021,7 @@ fn r03_full_decode_and_stream_reject_incomplete_track_and_header_mismatch() {
         decode_aura(&shortened).is_err(),
         "decode_aura must reject incomplete AFRM coverage"
     );
-    let p_short = PathBuf::from("/tmp/aura_r03_short.aura");
+    let p_short = std::env::temp_dir().join("aura_r03_short.aura");
     fs::write(&p_short, &shortened).unwrap();
     assert!(
         verify_aura_stream(&p_short).is_err(),
@@ -1048,7 +1047,7 @@ fn r03_full_decode_and_stream_reject_incomplete_track_and_header_mismatch() {
     mismatch[t0_sr_off..t0_sr_off + 4].copy_from_slice(&96_000u32.to_le_bytes());
     resign_end_footer(&mut mismatch);
     assert!(decode_aura(&mismatch).is_err());
-    let p_mis = PathBuf::from("/tmp/aura_r03_mis.aura");
+    let p_mis = std::env::temp_dir().join("aura_r03_mis.aura");
     fs::write(&p_mis, &mismatch).unwrap();
     assert!(verify_aura_stream(&p_mis).is_err());
     let _ = fs::remove_file(&p_mis);
@@ -1071,7 +1070,7 @@ fn r04_all_verifiers_reject_bytes_after_end() {
 
     assert!(decode_aura(&pcm_bytes).is_err());
     assert!(repair_aura_bytes(&pcm_bytes).is_err());
-    let p_pcm = PathBuf::from("/tmp/aura_r04_trailing.aura");
+    let p_pcm = std::env::temp_dir().join("aura_r04_trailing.aura");
     fs::write(&p_pcm, &pcm_bytes).unwrap();
     assert!(verify_aura_stream(&p_pcm).is_err());
     assert!(read_seek_slice(&p_pcm, 0, 0, 512).is_err());
@@ -1085,8 +1084,8 @@ fn r04_all_verifiers_reject_bytes_after_end() {
 
 #[test]
 fn r05_streaming_encode_preserves_preexisting_seek_tmp_file() {
-    let wav_tmp = PathBuf::from("/tmp/aura_r05_in.wav");
-    let aura_tmp = PathBuf::from("/tmp/aura_r05_out.aura");
+    let wav_tmp = std::env::temp_dir().join("aura_r05_in.wav");
+    let aura_tmp = std::env::temp_dir().join("aura_r05_out.aura");
     let legacy_spool = aura_tmp.with_extension("aura.seek.tmp");
     let sentinel = b"DO NOT OVERWRITE OR DELETE USER FILE";
     fs::write(&legacy_spool, sentinel).unwrap();
@@ -1100,7 +1099,7 @@ fn r05_streaming_encode_preserves_preexisting_seek_tmp_file() {
 
     // Failure path must also leave legacy spool path untouched
     let fail = encode_wav_to_aura_stream(
-        &PathBuf::from("/tmp/aura_r05_missing.wav"),
+        &std::env::temp_dir().join("aura_r05_missing.wav"),
         &aura_tmp,
         &EncodeOptions::default(),
         1024,
@@ -1146,8 +1145,8 @@ fn r07_rf64_rejects_missing_undersized_and_inconsistent_ds64_in_both_parsers() {
     };
     let check_both = |name: &str, bytes: Vec<u8>| {
         assert!(parse_wav(&bytes).is_err(), "{name}: parse_wav must fail");
-        let wp = PathBuf::from(format!("/tmp/aura_r07_{name}.wav"));
-        let ap = PathBuf::from(format!("/tmp/aura_r07_{name}.aura"));
+        let wp = std::env::temp_dir().join(format!("aura_r07_{name}.wav"));
+        let ap = std::env::temp_dir().join(format!("aura_r07_{name}.aura"));
         fs::write(&wp, &bytes).unwrap();
         assert!(
             encode_wav_to_aura_stream(&wp, &ap, &EncodeOptions::default(), 512).is_err(),
@@ -1405,7 +1404,7 @@ fn v03_xmet_pcm_fpar_repair_and_stream_verify_roundtrip() {
     );
 
     // verify_aura_stream accepts XMET chunks seamlessly.
-    let p_stream = PathBuf::from("/tmp/aura_v03_xmet_stream.aura");
+    let p_stream = std::env::temp_dir().join("aura_v03_xmet_stream.aura");
     fs::write(&p_stream, &encoded).unwrap();
     let (_chunks, _frames, stripes, hash) = verify_aura_stream(&p_stream).unwrap();
     assert!(stripes > 0);
@@ -1655,7 +1654,7 @@ fn v032_container_rejects_duplicate_singletons_and_post_asig_chunks() {
     post_asig.extend_from_slice(&encoded[end_pos..]);
     resign_end_footer(&mut post_asig);
     assert!(decode_aura(&post_asig).is_err());
-    let p = PathBuf::from("/tmp/aura_v032_post_asig.aura");
+    let p = std::env::temp_dir().join("aura_v032_post_asig.aura");
     fs::write(&p, &post_asig).unwrap();
     assert!(verify_aura_stream(&p).is_err());
     let _ = fs::remove_file(&p);
@@ -1802,7 +1801,7 @@ fn v032_decode_header_accepts_empty_track_label_and_stream_rejects_aliased_paths
     let (_, idx) = decode_aura(&patched).unwrap();
     assert_eq!(idx.header.tracks[0].label, "");
 
-    let p = PathBuf::from("/tmp/aura_v032_alias.wav");
+    let p = std::env::temp_dir().join("aura_v032_alias.wav");
     fs::write(&p, b"RIFF\x00\x00\x00\x00WAVE").unwrap();
     assert!(encode_wav_to_aura_stream(&p, &p, &EncodeOptions::default(), 512).is_err());
     let _ = fs::remove_file(&p);

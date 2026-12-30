@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::str::FromStr;
 use std::time::Instant;
@@ -1001,7 +1001,7 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
         .unwrap_or_else(|| level.default_block_size());
     validate_block_size(block_size)?;
 
-    let tmp_dir = PathBuf::from("/tmp/aura_bench");
+    let tmp_dir = std::env::temp_dir().join("aura_bench");
     fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
 
     let cases: Vec<(&str, aura::format::AudioBuffer)> = vec![
