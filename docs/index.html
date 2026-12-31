@@ -950,6 +950,9 @@
       background: var(--glass-surface-alt);
       padding: 22px;
       text-align: center;
+      min-width: 0;
+      max-width: 100%;
+      overflow-wrap: anywhere;
       transition: background 0.15s, border-color 0.15s, transform 0.15s;
       margin-bottom: 16px;
     }
@@ -962,8 +965,11 @@
     }
     .wasm-dropzone p {
       font-size: 0.86rem;
+      line-height: 1.5;
       margin-bottom: 14px;
       color: var(--text-secondary);
+      overflow-wrap: anywhere;
+      text-wrap: pretty;
     }
     .wasm-dropzone.dragover p { color: #111111; font-weight: 700; }
     .wasm-actions {
@@ -971,6 +977,10 @@
       flex-wrap: wrap;
       justify-content: center;
       gap: 10px;
+    }
+    .wasm-actions .brutal-btn {
+      max-width: 100%;
+      overflow-wrap: anywhere;
     }
     .wasm-btn-row {
       display: flex;
@@ -2189,7 +2199,7 @@
         <div id="wb-play" class="wb-pane" role="tabpanel">
           <div id="wasmDrop" class="wasm-dropzone">
             <p><strong>Drag &amp; drop any <code>.aura</code> file — or any music file renamed to <code>.aura</code>.</strong><br>
-            Renamed FLAC/WAV/AIFF/AU/DSF/DFF/MP3/M4A/OGG/Opus files are detected by magic bytes, <strong>automatically converted into real signed <code>.aura</code> containers</strong> right in your browser (zero uploads), and played in full quality or 3D spatial FFT-HRIR.</p>
+            Renamed FLAC / WAV / AIFF / AU / DSF / DFF / MP3 / M4A / OGG / Opus files are detected by magic bytes, <strong>automatically converted into real signed <code>.aura</code> containers</strong> right in your browser (zero uploads), and played in full quality or 3D spatial FFT-HRIR.</p>
             <div class="wasm-actions">
               <button id="wasmLoadDemo" class="brutal-btn color-pink btn-small">LOAD 1.7 MB orbital_horizon_fec.aura</button>
               <label class="brutal-btn color-yellow btn-small" for="wasmFileInput" style="cursor:pointer;">CHOOSE .AURA / AUDIO</label>
