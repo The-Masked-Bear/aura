@@ -5,10 +5,21 @@
 <p align="center">
   <a href="https://github.com/The-Masked-Bear/aura/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/The-Masked-Bear/aura/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="https://crates.io/crates/aura-audio"><img src="https://img.shields.io/crates/v/aura-audio?style=flat-square&label=crates.io&color=FF7A00&labelColor=111111" alt="crates.io" /></a>
+  <a href="https://docs.rs/aura-audio"><img src="https://img.shields.io/docsrs/aura-audio?style=flat-square&label=docs.rs&color=8CFFFB&labelColor=111111" alt="docs.rs" /></a>
+  <a href="https://github.com/The-Masked-Bear/aura"><img src="https://img.shields.io/badge/GitHub-The--Masked--Bear%2Faura-FFFFFF?style=flat-square&logo=github&labelColor=111111" alt="GitHub Repository" /></a>
   <img src="https://img.shields.io/badge/Rust-1.78%2B%20%7C%200%20deps-8CFFFB?style=flat-square&labelColor=111111" alt="Zero-dependency Pure Rust" />
   <img src="https://img.shields.io/badge/WASM-634%20KB-FFDE59?style=flat-square&labelColor=111111" alt="WASM Decoder" />
   <img src="https://img.shields.io/badge/Lossless-100%25%20Bit--Exact-B2FF9E?style=flat-square&labelColor=111111" alt="100% Bit-Exact Lossless" />
   <img src="https://img.shields.io/badge/License-MIT%20%7C%20Apache--2.0-FF90E8?style=flat-square&labelColor=111111" alt="MIT OR Apache-2.0 License" />
+</p>
+
+<p align="center">
+  <strong>Also available on:</strong>
+  <a href="https://github.com/The-Masked-Bear/aura">GitHub</a> ·
+  <a href="https://crates.io/crates/aura-audio">crates.io (<code>aura-audio</code>)</a> ·
+  <a href="https://docs.rs/aura-audio">docs.rs</a> ·
+  <a href="https://github.com/The-Masked-Bear/aura/releases/latest">GitHub Releases</a> ·
+  <a href="https://the-masked-bear.github.io/aura/">AURA Studio</a>
 </p>
 
 <p align="center">
