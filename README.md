@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/The-Masked-Bear/aura/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/The-Masked-Bear/aura/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+  <a href="https://crates.io/crates/aura-audio"><img src="https://img.shields.io/crates/v/aura-audio?style=flat-square&label=crates.io&color=FF7A00&labelColor=111111" alt="crates.io" /></a>
   <img src="https://img.shields.io/badge/Rust-1.78%2B%20%7C%200%20deps-8CFFFB?style=flat-square&labelColor=111111" alt="Zero-dependency Pure Rust" />
   <img src="https://img.shields.io/badge/WASM-634%20KB-FFDE59?style=flat-square&labelColor=111111" alt="WASM Decoder" />
   <img src="https://img.shields.io/badge/Lossless-100%25%20Bit--Exact-B2FF9E?style=flat-square&labelColor=111111" alt="100% Bit-Exact Lossless" />
@@ -71,7 +72,7 @@ Built around one non-negotiable rule: **no lossy layers, no psychoacoustic disca
 | **Cryptographic Bit-Rot Protection** | No | MD5 | MD5 | No | **Yes (`BLAKE3-128` + `256`)** |
 | **Zero-Dep WASM Browser Decoder** | — | External | External | Proprietary | **Yes (pure Rust)** |
 
-> **Honest scope note:** On pure objective audio fidelity, discrete lossless beds + moving 3D objects surpass lossy streaming Atmos (`E-AC-3 JOC`). Commercially, Atmos's moat is DAW licensing and AV receiver hardware—AURA focuses on open, verifiable reference fidelity. Default FFT HRIR uses a built-in analytical/parametric pinna model (pass `--hrtf custom.ahri` for measured KEMAR/CIPIC/SOFA responses). No `crates.io` publish or upstream FFmpeg patch is claimed yet.
+> **Honest scope note:** On pure objective audio fidelity, discrete lossless beds + moving 3D objects surpass lossy streaming Atmos (`E-AC-3 JOC`). Commercially, Atmos's moat is DAW licensing and AV receiver hardware—AURA focuses on open, verifiable reference fidelity. Default FFT HRIR uses a built-in analytical/parametric pinna model (pass `--hrtf custom.ahri` for measured KEMAR/CIPIC/SOFA responses). Published on [crates.io](https://crates.io/crates/aura-audio) as `aura-audio`; no upstream FFmpeg patch is claimed yet.
 
 ---
 
@@ -113,6 +114,10 @@ Measured with `aura bench --duration 6 --level default --block-size 4096` (multi
 Requires **Rust 1.78+**. Zero external crates to fetch.
 
 ```bash
+# Install directly from crates.io
+cargo install aura-audio
+
+# Or build from source
 git clone https://github.com/The-Masked-Bear/aura.git
 cd aura
 cargo build --release
